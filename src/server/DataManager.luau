@@ -89,7 +89,9 @@ end
 
 function DataManager.SyncAttributes(player: Player)
 	local profile = profiles[player.UserId]
-	if not profile then return end
+	if not profile then
+		return
+	end
 
 	player:SetAttribute("Upper", profile.Stats.Upper)
 	player:SetAttribute("Lower", profile.Stats.Lower)
@@ -133,7 +135,6 @@ local function loadPlayerProfile(player: Player)
 				if type(oldRecord) == "table" and type(oldRecord._Lock) == "table" then
 					local lockAge = now - (tonumber(oldRecord._Lock.Timestamp) or 0)
 					if oldRecord._Lock.SessionId ~= mySessionId and lockAge < SESSION_LOCK_TIMEOUT then
-						-- Active lock held by another server; abort update to retry
 						return nil
 					end
 				end
@@ -181,10 +182,12 @@ function DataManager.SaveProfile(player: Player, releaseLock: boolean): boolean
 	local key = "Player_" .. tostring(userId)
 
 	for attempt = 1, 4 do
-		local ok = pcall(function()
-			dataStore:UpdateAsync(key, function(oldRecord: any)
+		local lockAborted = false
+		local ok, result = pcall(function()
+			return dataStore:UpdateAsync(key, function(oldRecord: any)
 				if type(oldRecord) == "table" and type(oldRecord._Lock) == "table" then
 					if oldRecord._Lock.SessionId ~= mySessionId then
+						lockAborted = true
 						return nil
 					end
 				end
@@ -201,9 +204,15 @@ function DataManager.SaveProfile(player: Player, releaseLock: boolean): boolean
 			end)
 		end)
 
-		if ok then
+		if lockAborted then
+			warn(("[DataManager] Save aborted for %s due to session lock mismatch"):format(player.Name))
+			return false
+		end
+
+		if ok and type(result) == "table" and type(result.Data) == "table" then
 			return true
 		end
+
 		task.wait(1.5 ^ attempt)
 	end
 

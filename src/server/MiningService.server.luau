@@ -16,6 +16,7 @@ type NodeState = {
 	Mutation: string,
 	HP: number,
 	MaxHP: number,
+	IsActive: boolean,
 	RespawnAt: number,
 }
 
@@ -38,6 +39,8 @@ local function rollMutation(): string
 end
 
 local function applyNodeVisualState(node: NodeState, active: boolean)
+	node.IsActive = active
+
 	local part = node.Instance
 	part:SetAttribute("NodeId", node.Id)
 	part:SetAttribute("HP", node.HP)
@@ -71,6 +74,7 @@ local function registerMineNode(inst: Instance)
 		Mutation = mutation,
 		HP = oreDef.MaxHP,
 		MaxHP = oreDef.MaxHP,
+		IsActive = true,
 		RespawnAt = 0,
 	}
 
@@ -108,7 +112,7 @@ mineEvent.OnServerEvent:Connect(function(player: Player, nodeId: any)
 	end
 
 	local now = os.clock()
-	if now < node.RespawnAt then
+	if not node.IsActive or node.HP <= 0 or now < node.RespawnAt then
 		return
 	end
 
@@ -145,14 +149,16 @@ mineEvent.OnServerEvent:Connect(function(player: Player, nodeId: any)
 	node.Instance:SetAttribute("HP", node.HP)
 
 	if node.HP == 0 then
+		-- Immediately deactivate before granting rewards to eliminate any respawn race window
+		node.IsActive = false
+		node.RespawnAt = now + oreDef.RespawnSeconds
+		applyNodeVisualState(node, false)
+
 		local mutDef = GameConfig.NodeMutations[node.Mutation] or GameConfig.NodeMutations.Normal
 		local gained = math.max(1, math.floor(oreDef.BaseYield * mutDef.YieldMultiplier))
 
 		profile.Ores[node.OreType] = (profile.Ores[node.OreType] or 0) + gained
 		DataManager.SyncAttributes(player)
-
-		node.RespawnAt = now + oreDef.RespawnSeconds
-		applyNodeVisualState(node, false)
 
 		feedbackEvent:FireClient(player, "Broke", node.Id, node.OreType, gained, node.Mutation)
 
