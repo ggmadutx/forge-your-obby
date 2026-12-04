@@ -1,0 +1,57 @@
+--!strict
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+
+local Remotes = {}
+
+local REMOTE_EVENTS = {
+	"MineNode",
+	"MiningFeedback",
+	"ProfileSynced",
+	"TrainRep",
+}
+
+local REMOTE_FUNCTIONS = {
+	"CraftEquip",
+}
+
+function Remotes.GetFolder(): Folder
+	if RunService:IsServer() then
+		local folder = ReplicatedStorage:FindFirstChild("Remotes") :: Folder?
+		if not folder then
+			folder = Instance.new("Folder")
+			folder.Name = "Remotes"
+			folder.Parent = ReplicatedStorage
+		end
+
+		for _, name in ipairs(REMOTE_EVENTS) do
+			if not folder:FindFirstChild(name) then
+				local ev = Instance.new("RemoteEvent")
+				ev.Name = name
+				ev.Parent = folder
+			end
+		end
+
+		for _, name in ipairs(REMOTE_FUNCTIONS) do
+			if not folder:FindFirstChild(name) then
+				local fn = Instance.new("RemoteFunction")
+				fn.Name = name
+				fn.Parent = folder
+			end
+		end
+
+		return folder
+	else
+		return ReplicatedStorage:WaitForChild("Remotes") :: Folder
+	end
+end
+
+function Remotes.GetEvent(name: string): RemoteEvent
+	return Remotes.GetFolder():WaitForChild(name) :: RemoteEvent
+end
+
+function Remotes.GetFunction(name: string): RemoteFunction
+	return Remotes.GetFolder():WaitForChild(name) :: RemoteFunction
+end
+
+return Remotes
