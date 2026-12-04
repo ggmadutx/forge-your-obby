@@ -1,0 +1,46 @@
+# Roblox Luau + Rojo Architecture Rules (Mine -> Forge -> Train -> Obby)
+
+## 1. Project Structure & Rojo Conventions
+- Code lives under `src/` and syncs via Rojo (`default.project.json`):
+  - `src/shared/` -> `ReplicatedStorage.Shared` (pure data configs, types, utility functions, Remote setup).
+  - `src/server/` -> `ServerScriptService.Server` (authoritative game services, DataStore, validation).
+  - `src/client/` -> `StarterPlayer.StarterPlayerScripts.Client` (UI controllers, input, local VFX/SFX, movement prediction).
+- Use strict Luau typing (`--!strict`) at the top of every new module and script.
+- Keep all item definitions, ore stats, equipment recipes, ability thresholds, and obby piece costs in `src/shared/GameConfig.luau` as the single source of truth. Never hardcode duplicate stat tables or prices in server or client scripts.
+- Use `task.wait`, `task.spawn`, `task.delay`, and `task.defer`. Never use deprecated `wait()`, `spawn()`, or `delay()`.
+
+## 2. Server Authority & Anti-Exploit Rules
+- **Never trust the client.** Treat all `RemoteEvent` and `RemoteFunction` arguments as untrusted (`any`) and validate their types (`typeof(...) == "string"`, finite numbers, non-NaN) before processing.
+- **Mining validation:** Verify node existence, active state (`os.clock() >= node.RespawnAt`), per-player swing cooldown, and spatial distance (`(root.Position - node.Position).Magnitude <= MAX_REACH`) on the server before applying pickaxe damage or awarding ores.
+- **Forging & Training validation:** Verify inventory balances and rep cooldowns on the server before mutating `Ores`, `Stats`, or `UnlockedAbilities`. Replicate player stats and unlocked abilities to clients via `Player:SetAttribute(...)` (`Upper`, `Lower`, `Cardio`, `Core`, `Ability_<Name>`).
+- **Obby Checkpoint validation:** Never accept client-reported obby completions. Validate sequential checkpoint order (`Checkpoint 1 -> 2 -> ... -> Finish`), minimum elapsed segment time, and server-side spatial overlap/touch before awarding trophies or blueprints.
+- **Monetization (`MarketplaceService`):** Handle all Developer Products via a single server-side `MarketplaceService.ProcessReceipt` callback. Make receipt processing idempotent (track processed `PurchaseId`s) and only return `Enum.ProductPurchaseDecision.PurchaseGranted` after the reward and DataStore save succeed.
+
+## 3. CollectionService Tagging (Decoupled Studio World)
+- Never hardcode deep workspace paths (e.g., `workspace.Map.Mine.Area1.Rock4`) in scripts.
+- Bind gameplay logic to workspace instances using `CollectionService` tags and instance attributes:
+  - `MineNode` (Attributes: `OreType: string`, `Mutation: string?`)
+  - `GymStation` (Attributes: `EquipId: string`, `OwnerUserId: number?`)
+  - `ObbyCheckpoint` (Attributes: `Order: number`, `PlotId: string`)
+  - `ObbyObstacle` (Attributes: `ObstacleType: string`, `RequiredAbility: string?`, `RequiredStat: number?`)
+- Always listen to both `CollectionService:GetTagged(tag)` and `CollectionService:GetInstanceAddedSignal(tag)` (plus `GetInstanceRemovedSignal(tag)` for cleanup) so streaming-enabled instances and runtime-placed obby/gym pieces bind automatically.
+
+## 4. DataStore Safety & Persistence
+- Centralize all persistence inside `src/server/DataManager.server.luau`. Other server services must read/write cached session profiles in memory rather than calling `DataStoreService` directly.
+- Implement:
+  - Exponential backoff `pcall` retries for `GetAsync` and `UpdateAsync`.
+  - Session locking (reject or wait if an active session lock is fresh) to prevent duplication across server hops.
+  - Schema versioning and default-field migration so adding new ores, stats, or obby fields never breaks existing player saves.
+  - Auto-save intervals plus `game:BindToClose` flush with a timeout guard so shutdowns save all active profiles cleanly.
+
+## 5. Client Movement Prediction & Responsiveness
+- Run all movement physics and ability impulses (`WalkSpeed`, `JumpPower`, `AirDash`, `GroundPound`, local hit-stop, camera shake, and rock-chip VFX) immediately on the client for zero-latency responsiveness.
+- Drive movement scaling reactively from `player:GetAttributeChangedSignal(...)` (`Cardio`, `Lower`, `Upper`, `Core`) and re-apply on `player.CharacterAdded`.
+- Enforce ability preconditions (`player:GetAttribute("Ability_<Name>") == true`) and local cooldowns on the client while letting the server validate stat/ability gates on interactive obstacles (e.g., `HeavyPush` gates).
+- Keep `RunService.Heartbeat` / `RenderStepped` loops lightweight: disconnect listeners on character death or instance destruction (`Maid` or `Janitor` cleanup pattern) to prevent memory leaks.
+
+## 6. Cross-System Handoff Rule
+- Whenever you create or modify a script that relies on Studio instances, `CollectionService` tags, instance Attributes, or `StarterGui` elements, end your response with a concise **Studio Setup Checklist** listing:
+  1. Exact `CollectionService` tag names to apply.
+  2. Exact Attribute names, types (`string`, `number`, `boolean`), and example values.
+  3. Exact `StarterGui` hierarchy/element names expected by client UI scripts.
