@@ -41,6 +41,7 @@ local function createDefaultProfile()
 		LastLogoutUnix = 0,
 		PendingOffline = { Trophies = 0, Iron = 0, Runs = 0 },
 		MerchantPurchases = { Rotation = -1, Counts = {} },
+		FoundEasterEggs = {},
 	}
 end
 
@@ -112,6 +113,15 @@ local function reconcileProfile(data: any)
 	data.MerchantPurchases = if type(data.MerchantPurchases) == "table" then data.MerchantPurchases else defaults.MerchantPurchases
 	data.MerchantPurchases.Rotation = math.floor(tonumber(data.MerchantPurchases.Rotation) or -1)
 	data.MerchantPurchases.Counts = if type(data.MerchantPurchases.Counts) == "table" then data.MerchantPurchases.Counts else {}
+
+	data.FoundEasterEggs = if type(data.FoundEasterEggs) == "table" then data.FoundEasterEggs else {}
+	local cleanedEggs: { [string]: boolean } = {}
+	for eggId, claimed in pairs(data.FoundEasterEggs) do
+		if type(eggId) == "string" and claimed == true then
+			cleanedEggs[eggId] = true
+		end
+	end
+	data.FoundEasterEggs = cleanedEggs
 
 	data.LegacyV1Migrated = data.LegacyV1Migrated == true
 
@@ -276,6 +286,17 @@ function DataManager.SyncAttributes(player: Player)
 	player:SetAttribute("PendingOfflineTrophies", if pending then pending.Trophies else 0)
 	player:SetAttribute("PendingOfflineIron", if pending then pending.Iron else 0)
 	player:SetAttribute("PendingOfflineRuns", if pending then pending.Runs else 0)
+
+	local foundEggs = if type(profile.FoundEasterEggs) == "table" then profile.FoundEasterEggs else {}
+	local knownEggs = {
+		"UnderBridgeTroll",
+		"ArchitectsTrialSummit",
+		"WaterfallCrystalShrine",
+		"SkyIslandAnvil",
+	}
+	for _, eggId in ipairs(knownEggs) do
+		player:SetAttribute("EggFound_" .. eggId, foundEggs[eggId] == true)
+	end
 end
 
 local function loadPlayer(player: Player)

@@ -746,5 +746,11 @@ feedbackEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any,
 			local v = root.AssemblyLinearVelocity
 			root.AssemblyLinearVelocity = Vector3.new(v.X, 85, v.Z)
 		end
+	elseif kind == "EasterEgg" then
+		local reward = tonumber(arg1) or 0
+		local label = tostring(arg2 or "Secret Relic")
+		showToast(("SECRET: %s (+%d Trophies)"):format(label, reward), Color3.fromRGB(255, 170, 255))
+	elseif kind == "Info" then
+		showToast(tostring(arg2 or arg1 or ""), Color3.fromRGB(180, 200, 230))
 	end
 end)
