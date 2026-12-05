@@ -10,10 +10,14 @@ local REMOTE_EVENTS = {
 	"ProfileSynced",
 	"TrainRep",
 	"TrainingFeedback",
+	"AbilityUsed",
+	"ObbyFeedback",
 }
 
 local REMOTE_FUNCTIONS = {
 	"CraftEquip",
+	"PlaceObbyPiece",
+	"ClearObby",
 }
 
 function Remotes.GetFolder(): Folder
