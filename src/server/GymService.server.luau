@@ -140,17 +140,16 @@ craftFunc.OnServerInvoke = function(player: Player, equipName: any): (boolean, s
 
 	-- Validate ore balance atomically before deducting
 	for oreName, requiredQty in pairs(equipDef.Cost) do
-		local currentQty = profile.Ores[oreName] or 0
+		local currentQty = DataManager.GetMaterial(profile, oreName)
 		if currentQty < requiredQty then
 			return false, ("Need %d %s (have %d)."):format(requiredQty, oreName, currentQty)
 		end
 	end
 
 	DataManager.SetProfileBusy(player, true)
-	local prevOres: { [string]: number } = {}
+	local prevOres = DataManager.SnapshotMaterials(profile, equipDef.Cost)
 	for oreName, requiredQty in pairs(equipDef.Cost) do
-		prevOres[oreName] = profile.Ores[oreName] or 0
-		profile.Ores[oreName] = prevOres[oreName] - requiredQty
+		DataManager.AddMaterial(profile, oreName, -requiredQty)
 	end
 
 	if type(profile.OwnedEquipment) ~= "table" then
@@ -164,9 +163,7 @@ craftFunc.OnServerInvoke = function(player: Player, equipName: any): (boolean, s
 
 	local saved = DataManager.SaveProfileNow(player)
 	if not saved then
-		for oreName, qty in pairs(prevOres) do
-			profile.Ores[oreName] = qty
-		end
+		DataManager.RestoreMaterials(profile, prevOres)
 		profile.OwnedEquipment[equipName] = nil
 		profile.GymEquipment[equipName] = nil
 		DataManager.SetProfileBusy(player, false)

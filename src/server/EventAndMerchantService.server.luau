@@ -170,6 +170,11 @@ buyMerchantFunc.OnServerInvoke = function(player: Player, itemId: any): (boolean
 		return false, ("Need %d Trophies (have %d)."):format(selectedItem.TrophyCost, profile.Currency.Trophies)
 	end
 
+	local pieceDef = GameConfig.ObbyPieces[itemId]
+	if pieceDef and pieceDef.Unbuyable == true then
+		return false, "That mastery piece cannot be bought."
+	end
+
 	if DataManager.IsProfileBusy(player) then
 		return false, "Please wait for current save to finish."
 	end
@@ -177,16 +182,16 @@ buyMerchantFunc.OnServerInvoke = function(player: Player, itemId: any): (boolean
 
 	local prevTrophies = profile.Currency.Trophies
 	local prevBought = bought
-	local prevObs = profile.Ores.Obsidian or 0
-	local prevTi = profile.Ores.Titanium or 0
+	local prevObs = DataManager.GetMaterial(profile, "Obsidian")
+	local prevTi = DataManager.GetMaterial(profile, "Titanium")
 	local prevBp = profile.BlueprintInventory[itemId] or 0
 
 	profile.Currency.Trophies -= selectedItem.TrophyCost
 	profile.MerchantPurchases.Counts[itemId] = bought + 1
 
 	if itemId == "VoidCrystalPack" then
-		profile.Ores.Obsidian = prevObs + 5
-		profile.Ores.Titanium = prevTi + 10
+		DataManager.SetMaterial(profile, "Obsidian", prevObs + 5)
+		DataManager.SetMaterial(profile, "Titanium", prevTi + 10)
 	else
 		profile.BlueprintInventory[itemId] = prevBp + 1
 	end
@@ -196,8 +201,8 @@ buyMerchantFunc.OnServerInvoke = function(player: Player, itemId: any): (boolean
 		profile.Currency.Trophies = prevTrophies
 		profile.MerchantPurchases.Counts[itemId] = prevBought
 		if itemId == "VoidCrystalPack" then
-			profile.Ores.Obsidian = math.max(0, (profile.Ores.Obsidian or 0) - 5)
-			profile.Ores.Titanium = math.max(0, (profile.Ores.Titanium or 0) - 10)
+			DataManager.SetMaterial(profile, "Obsidian", prevObs)
+			DataManager.SetMaterial(profile, "Titanium", prevTi)
 		else
 			local curBp = profile.BlueprintInventory[itemId] or 0
 			profile.BlueprintInventory[itemId] = if curBp > 1 then curBp - 1 else nil
@@ -221,8 +226,12 @@ giftPieceFunc.OnServerInvoke = function(player: Player, targetUserId: any, piece
 		return false, "Select another player and a valid blueprint."
 	end
 
-	if not GameConfig.ObbyPieces[pieceType] then
+	local giftPieceDef = GameConfig.ObbyPieces[pieceType]
+	if not giftPieceDef then
 		return false, "Invalid obby piece blueprint."
+	end
+	if giftPieceDef.Unbuyable == true then
+		return false, "Mastery pieces cannot be gifted."
 	end
 
 	local senderProfile = DataManager.GetProfile(player)
@@ -572,7 +581,9 @@ rebirthFunc.OnServerInvoke = function(player: Player): (boolean, string)
 
 	local prevRebirths = profile.Rebirths
 	local prevStats = table.clone(profile.Stats)
-	local prevOres = table.clone(profile.Ores)
+	local prevMaterials = table.clone(if type(profile.Materials) == "table" then profile.Materials else {})
+	local prevOres = table.clone(if type(profile.Ores) == "table" then profile.Ores else {})
+	local prevMutated = table.clone(if type(profile.MutatedOres) == "table" then profile.MutatedOres else {})
 	local prevOwnedEquip = table.clone(profile.OwnedEquipment)
 	local prevGymEquip = table.clone(profile.GymEquipment)
 	local prevAbilities = table.clone(profile.UnlockedAbilities)
@@ -584,9 +595,14 @@ rebirthFunc.OnServerInvoke = function(player: Player): (boolean, string)
 	profile.Stats.Upper = 5
 	profile.Stats.Lower = 5
 	profile.Stats.Cardio = 5
-	profile.Ores.Iron = 0
-	profile.Ores.Titanium = 0
-	profile.Ores.Obsidian = 0
+	for matKey, _ in pairs(GameConfig.Materials) do
+		DataManager.SetMaterial(profile, matKey, 0)
+	end
+	if type(profile.MutatedOres) == "table" then
+		profile.MutatedOres.Molten = 0
+		profile.MutatedOres.Prismatic = 0
+		profile.MutatedOres.VoidTouched = 0
+	end
 	table.clear(profile.OwnedEquipment)
 	table.clear(profile.GymEquipment)
 	table.clear(profile.UnlockedAbilities)
@@ -598,7 +614,9 @@ rebirthFunc.OnServerInvoke = function(player: Player): (boolean, string)
 	if not saved then
 		profile.Rebirths = prevRebirths
 		profile.Stats = prevStats
+		profile.Materials = prevMaterials
 		profile.Ores = prevOres
+		profile.MutatedOres = prevMutated
 		profile.OwnedEquipment = prevOwnedEquip
 		profile.GymEquipment = prevGymEquip
 		profile.UnlockedAbilities = prevAbilities

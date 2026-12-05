@@ -34,6 +34,19 @@ GameConfig.Mining = {
 	ObsidianRock = { Ore = "Obsidian", MaxHP = 100, BaseYield = 2, RespawnSeconds = 8, MinUpperStat = 30 },
 }
 
+-- Expanded Material Registry (Mined, Scavenged, Elemental, Event-Dropped)
+-- Canonical inventory: profile.Materials[materialId] (Iron/Ti/Obs mirrored to profile.Ores).
+GameConfig.Materials = {
+	Iron = { Label = "Iron", Tier = 1, Source = "Quarry" },
+	Titanium = { Label = "Titanium", Tier = 2, Source = "Quarry" },
+	Obsidian = { Label = "Obsidian", Tier = 3, Source = "Quarry" },
+	Hardwood = { Label = "Hardwood", Tier = 1, Source = "PerimeterTrees" },
+	ScrapGears = { Label = "Scrap Gears", Tier = 2, Source = "MapCrates" },
+	MagmaCore = { Label = "Magma Core", Tier = 3, Source = "LavaVent" },
+	FrostCrystal = { Label = "Frost Crystal", Tier = 3, Source = "GlacierPeak" },
+	AetherShard = { Label = "Aether Shard", Tier = 4, Source = "MeteorEvent" },
+}
+
 -- MiningService reads ore defs from GameConfig.Ores (MaxHP / MinUpperStat / BaseYield / RespawnSeconds)
 GameConfig.Ores = {
 	Iron = { MaxHP = 30, BaseYield = 2, RespawnSeconds = 4, MinUpperStat = 0 },
@@ -52,6 +65,13 @@ GameConfig.NodeMutations = {
 GameConfig.NodeMutations.Normal = GameConfig.NodeMutations.Standard
 GameConfig.NodeMutations.Gold = GameConfig.NodeMutations.Rich
 GameConfig.NodeMutations.Supercharged = GameConfig.NodeMutations.Overcharged
+
+-- Rare Mutated Ore Variants (catalog; piece placement still uses GameConfig.Mutations + RollMutation)
+GameConfig.OreMutations = {
+	Molten = { Label = "Molten", Chance = 0.06, RoyaltyMultiplier = 1.5 },
+	Prismatic = { Label = "Prismatic", Chance = 0.025, RoyaltyMultiplier = 2.0 },
+	VoidTouched = { Label = "Void-Touched", Chance = 0.01, RoyaltyMultiplier = 3.0 },
+}
 
 GameConfig.GymEquipment = {
 	AnvilDumbbells = {
@@ -88,19 +108,212 @@ GameConfig.AbilityThresholds = {
 	AirDash = { Stat = "Cardio", Required = 25 },
 }
 
+-- Placement keys used by ObbyService / client hotkeys (stable IDs)
 GameConfig.ObbyPieces = {
-	StoneBlock = { Cost = { Iron = 2 }, RequiredAbility = nil, RequiredObbyCapTier = 1 },
-	HeavyPushGate = { Cost = { Iron = 6, Titanium = 1 }, RequiredAbility = "HeavyPush", RequiredObbyCapTier = 1 },
-	HighLedge = { Cost = { Titanium = 3 }, RequiredAbility = "HighJump", RequiredObbyCapTier = 1 },
-	DashGap = { Cost = { Titanium = 4, Obsidian = 1 }, RequiredAbility = "AirDash", RequiredObbyCapTier = 1 },
-	BouncePad = { Cost = { Titanium = 2, Obsidian = 1 }, RequiredAbility = nil, RequiredObbyCapTier = 1 },
-	SpeedStrip = { Cost = { Iron = 3, Titanium = 2 }, RequiredAbility = nil, RequiredObbyCapTier = 1 },
+	StoneBlock = {
+		Label = "Stone Block",
+		Category = "Starter",
+		Cost = { Iron = 2 },
+		RequiredAbility = nil,
+		RequiredObbyCapTier = 1,
+		Unbuyable = false,
+	},
+	HeavyPushGate = {
+		Label = "Iron Gate",
+		Category = "Starter",
+		Cost = { Iron = 6, Titanium = 1 },
+		RequiredAbility = "HeavyPush",
+		RequiredObbyCapTier = 1,
+		Unbuyable = false,
+	},
+	HighLedge = {
+		Label = "Narrow Ledge",
+		Category = "Starter",
+		Cost = { Titanium = 3 },
+		RequiredAbility = "HighJump",
+		RequiredObbyCapTier = 1,
+		Unbuyable = false,
+	},
+	DashGap = {
+		Label = "Dash Gap",
+		Category = "Starter",
+		Cost = { Titanium = 4, Obsidian = 1 },
+		RequiredAbility = "AirDash",
+		RequiredObbyCapTier = 1,
+		Unbuyable = false,
+	},
+	BouncePad = {
+		Label = "Bounce Pad",
+		Category = "Starter",
+		Cost = { Titanium = 2, Obsidian = 1 },
+		RequiredAbility = nil,
+		RequiredObbyCapTier = 1,
+		Unbuyable = false,
+	},
+	SpeedStrip = {
+		Label = "Speed Strip",
+		Category = "Starter",
+		Cost = { Iron = 3, Titanium = 2 },
+		RequiredAbility = nil,
+		RequiredObbyCapTier = 1,
+		Unbuyable = false,
+	},
 	GoldenTrophyRing = {
+		Label = "Golden Trophy Ring",
+		Category = "Merchant",
 		Cost = { Titanium = 5, Obsidian = 3 },
 		RequiredAbility = nil,
 		RequiredObbyCapTier = 1,
 		MerchantExclusive = true,
 		TrophyMultiplier = 2.0,
+		Unbuyable = false,
+	},
+
+	-- Tier 2 Dynamic & Vertical
+	SweeperBeam = {
+		Label = "Spinning Sweeper",
+		Category = "Dynamic",
+		Cost = { Iron = 6, ScrapGears = 2 },
+		RequiredAbility = nil,
+		RequiredObbyCapTier = 2,
+		Unbuyable = false,
+	},
+	ConveyorBridge = {
+		Label = "Conveyor Bridge",
+		Category = "Dynamic",
+		Cost = { Iron = 5, Hardwood = 4 },
+		RequiredAbility = nil,
+		RequiredObbyCapTier = 2,
+		Unbuyable = false,
+	},
+	CollapsingMagma = {
+		Label = "Collapsing Magma",
+		Category = "Dynamic",
+		Cost = { Obsidian = 3, MagmaCore = 1 },
+		RequiredAbility = nil,
+		RequiredObbyCapTier = 2,
+		Unbuyable = false,
+	},
+	WindUpdraft = {
+		Label = "Wind Updraft",
+		Category = "Vertical",
+		Cost = { Titanium = 4, AetherShard = 1 },
+		RequiredAbility = nil,
+		RequiredObbyCapTier = 3,
+		Unbuyable = false,
+		RequiresBlueprint = true,
+	},
+
+	-- Tier 3 Ability-Gated & Chaos
+	BoulderPushGate = {
+		Label = "Boulder Push-Gate",
+		Category = "Ability",
+		Cost = { Obsidian = 4, Iron = 6 },
+		RequiredAbility = "HeavyPush",
+		RequiredObbyCapTier = 3,
+		Unbuyable = false,
+	},
+	GlacierSlalom = {
+		Label = "Glacier Ice Slalom",
+		Category = "Ability",
+		Cost = { Titanium = 4, FrostCrystal = 2 },
+		RequiredAbility = nil,
+		RequiredObbyCapTier = 3,
+		Unbuyable = false,
+	},
+	GravityInverter = {
+		Label = "Gravity Inverter",
+		Category = "Chaos",
+		Cost = { AetherShard = 2, MagmaCore = 1 },
+		RequiredAbility = nil,
+		RequiredObbyCapTier = 4,
+		Unbuyable = false,
+		RequiresBlueprint = true,
+	},
+
+	-- Tier 4 Unbuyable Mastery (no Robux / merchant bypass)
+	WraparoundWall = {
+		Label = "Wraparound Wall",
+		Category = "Mastery",
+		Cost = { Obsidian = 5, ScrapGears = 3 },
+		RequiredAbility = nil,
+		RequiredObbyCapTier = 1,
+		Unbuyable = true,
+		UnlockRule = "ArchitectsTrialSummit",
+	},
+	HeadhitterArch = {
+		Label = "Headhitter Arch",
+		Category = "Mastery",
+		Cost = { Obsidian = 6, FrostCrystal = 2 },
+		RequiredAbility = nil,
+		RequiredObbyCapTier = 1,
+		Unbuyable = true,
+		UnlockRule = "SkyIslandAnvil",
+	},
+	IllusionSplitBridge = {
+		Label = "Illusion Split-Bridge",
+		Category = "Mastery",
+		Cost = { AetherShard = 2, Obsidian = 5 },
+		RequiredAbility = nil,
+		RequiredObbyCapTier = 1,
+		Unbuyable = true,
+		UnlockRule = "GuestCompletions_100",
+		UnlockGuestCompletions = 100,
+	},
+}
+
+-- Catalog aliases (design names → placement IDs)
+GameConfig.ObstacleCatalog = {
+	Stone = "StoneBlock",
+	Gate = "HeavyPushGate",
+	Ledge = "HighLedge",
+	Bounce = "BouncePad",
+	DashGap = "DashGap",
+	SweeperBeam = "SweeperBeam",
+	ConveyorBridge = "ConveyorBridge",
+	CollapsingMagma = "CollapsingMagma",
+	WindUpdraft = "WindUpdraft",
+	BoulderPushGate = "BoulderPushGate",
+	GlacierSlalom = "GlacierSlalom",
+	GravityInverter = "GravityInverter",
+	WraparoundWall = "WraparoundWall",
+	HeadhitterArch = "HeadhitterArch",
+	IllusionSplitBridge = "IllusionSplitBridge",
+}
+
+-- Time-Gated Ancient Forge Recipes (ForgeQueue jobs: { RecipeId, ReadyAt, Unbuyable })
+GameConfig.ForgeRecipes = {
+	WindUpdraftBlueprint = {
+		Label = "Wind Updraft Blueprint",
+		OutputPiece = "WindUpdraft",
+		DurationSeconds = 1800,
+		Inputs = { Titanium = 6, AetherShard = 1 },
+		Unbuyable = false,
+	},
+	GravityInverterBlueprint = {
+		Label = "Gravity Inverter Blueprint",
+		OutputPiece = "GravityInverter",
+		DurationSeconds = 7200,
+		Inputs = { AetherShard = 2, MagmaCore = 2 },
+		Unbuyable = false,
+	},
+	ChronoBootsRelic = {
+		Label = "Chrono Boots Relic",
+		OutputRelic = "ChronoBoots",
+		DurationSeconds = 14400,
+		Unbuyable = true,
+		Inputs = { AetherShard = 3, FrostCrystal = 3, Obsidian = 8 },
+	},
+}
+
+GameConfig.MasteryUnlocks = {
+	TrialSummitEggId = "ArchitectsTrialSummit",
+	EggPieceUnlocks = {
+		ArchitectsTrialSummit = "WraparoundWall",
+		SkyIslandAnvil = "HeadhitterArch",
+	},
+	GuestCompletionPieces = {
+		IllusionSplitBridge = 100,
 	},
 }
 
@@ -171,6 +384,26 @@ GameConfig.Rebirth = {
 	TrophyBonusPerRebirth = 0.5,
 }
 
+function GameConfig.GetMaterialIds(): { string }
+	local ids = {}
+	for materialId, _ in pairs(GameConfig.Materials) do
+		table.insert(ids, materialId)
+	end
+	table.sort(ids)
+	return ids
+end
+
+function GameConfig.CreateEmptyMaterialsBag(): { [string]: number }
+	local materials: { [string]: number } = {}
+	for materialId, _ in pairs(GameConfig.Materials) do
+		materials[materialId] = 0
+	end
+	return materials
+end
+
+-- Back-compat alias
+GameConfig.CreateEmptyOreBag = GameConfig.CreateEmptyMaterialsBag
+
 function GameConfig.GetMaxObbyPieces(obbyCapTier: number): number
 	local tier = math.clamp(obbyCapTier, 1, GameConfig.Upgrades.ObbyCapTier.MaxTier)
 	return GameConfig.Upgrades.ObbyCapTier.BaseMaxPieces + (tier - 1) * GameConfig.Upgrades.ObbyCapTier.PiecesPerTier
@@ -188,6 +421,52 @@ end
 
 function GameConfig.GetRebirthTrophyMultiplier(rebirths: number): number
 	return 1 + math.max(0, rebirths) * GameConfig.Rebirth.TrophyBonusPerRebirth
+end
+
+function GameConfig.ResolveObstacleId(catalogOrPieceId: string): string?
+	if GameConfig.ObbyPieces[catalogOrPieceId] then
+		return catalogOrPieceId
+	end
+	local mapped = GameConfig.ObstacleCatalog[catalogOrPieceId]
+	if type(mapped) == "string" and GameConfig.ObbyPieces[mapped] then
+		return mapped
+	end
+	return nil
+end
+
+function GameConfig.IsMasteryPieceUnlocked(profile: any, pieceId: string): boolean
+	local pieceDef = GameConfig.ObbyPieces[pieceId]
+	if not pieceDef or pieceDef.Unbuyable ~= true then
+		return true
+	end
+
+	local unlocked = if type(profile) == "table" and type(profile.UnlockedMasteryPieces) == "table"
+		then profile.UnlockedMasteryPieces
+		else nil
+	if unlocked and unlocked[pieceId] == true then
+		return true
+	end
+
+	local rule = pieceDef.UnlockRule
+	local eggs = if type(profile) == "table" and type(profile.FoundEasterEggs) == "table"
+		then profile.FoundEasterEggs
+		else nil
+
+	-- UnlockRule may be an Easter egg id (ArchitectsTrialSummit / SkyIslandAnvil)
+	if type(rule) == "string" and eggs and eggs[rule] == true then
+		return true
+	end
+	if rule == "TrialSummit" then
+		return eggs ~= nil and eggs[GameConfig.MasteryUnlocks.TrialSummitEggId] == true
+	end
+
+	if rule == "GuestCompletions_100" then
+		local needed = tonumber(pieceDef.UnlockGuestCompletions) or 100
+		local completions = if type(profile) == "table" then tonumber(profile.GuestCompletions) or 0 else 0
+		return completions >= needed
+	end
+
+	return false
 end
 
 function GameConfig.RollMutation(isSolarFlare: boolean): string

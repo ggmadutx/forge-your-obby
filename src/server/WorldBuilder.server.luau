@@ -4,17 +4,17 @@
 local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local ServerScriptService = game:GetService("ServerScriptService")
 local Workspace = game:GetService("Workspace")
 
+local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
-local DataManager = require(ServerScriptService.Server.DataManager)
+local DataManager = require(script.Parent:WaitForChild("DataManager"))
 
 local feedbackEvent = Remotes.GetEvent("ObbyFeedback")
 
 -- 1. Lighting & Atmosphere (Bright, warm, high-contrast daylight)
 local function setupLighting()
-	Lighting.Technology = Enum.Technology.ShadowMap
+	-- Lighting.Technology is RobloxScript-only; leave Studio/place default (ShadowMap/Future).
 	Lighting.Ambient = Color3.fromRGB(95, 92, 118)
 	Lighting.OutdoorAmbient = Color3.fromRGB(145, 152, 175)
 	Lighting.Brightness = 2.4
@@ -28,6 +28,7 @@ local function setupLighting()
 		end
 	end
 
+	-- Default Sky (no custom Skybox* asset IDs — invalid rbxassetids fail to load in Studio)
 	local sky = Instance.new("Sky")
 	sky.Name = "VibrantDaySky"
 	sky.Parent = Lighting
@@ -131,43 +132,7 @@ local function makeSign(parent: Instance, name: string, position: Vector3, title
 	subLabel.Parent = frame
 end
 
-local function claimEasterEgg(player: Player, eggId: string, trophyReward: number, toastLabel: string)
-	local profile = DataManager.GetProfile(player)
-	if not profile then
-		return
-	end
-	if DataManager.IsProfileBusy(player) then
-		feedbackEvent:FireClient(player, "Info", 0, "Please wait for current save to finish.")
-		return
-	end
-
-	if type(profile.FoundEasterEggs) ~= "table" then
-		profile.FoundEasterEggs = {}
-	end
-	if profile.FoundEasterEggs[eggId] == true then
-		feedbackEvent:FireClient(player, "Info", 0, "Already claimed: " .. toastLabel)
-		return
-	end
-
-	DataManager.SetProfileBusy(player, true)
-	profile.FoundEasterEggs[eggId] = true
-	profile.Currency.Trophies += trophyReward
-	local saved = DataManager.SaveProfileNow(player)
-	if not saved then
-		profile.FoundEasterEggs[eggId] = nil
-		profile.Currency.Trophies = math.max(0, (profile.Currency.Trophies or 0) - trophyReward)
-		DataManager.SetProfileBusy(player, false)
-		DataManager.SyncAttributes(player)
-		feedbackEvent:FireClient(player, "Info", 0, "Claim failed to save. Try again.")
-		return
-	end
-
-	DataManager.SetProfileBusy(player, false)
-	DataManager.SyncAttributes(player)
-	feedbackEvent:FireClient(player, "EasterEgg", trophyReward, toastLabel)
-end
-
-local function attachEasterEggPrompt(part: BasePart, eggId: string, rewardLabel: string, trophyReward: number, toastLabel: string)
+local function attachEasterEggPrompt(part: BasePart, eggId: string, rewardLabel: string, trophyReward: number, toastLabel: string, unlockPieceId: string?)
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.Name = "EasterEggPrompt"
 	prompt.ObjectText = "SECRET RELIC"
@@ -184,7 +149,17 @@ local function attachEasterEggPrompt(part: BasePart, eggId: string, rewardLabel:
 			return
 		end
 		debounceByUser[player.UserId] = now + 2
-		claimEasterEgg(player, eggId, trophyReward, toastLabel)
+
+		local ok, msg = DataManager.ClaimEasterEgg(player, eggId, trophyReward, unlockPieceId)
+		if ok then
+			feedbackEvent:FireClient(player, "EasterEgg", trophyReward, toastLabel)
+			if unlockPieceId then
+				local label = if GameConfig.ObbyPieces[unlockPieceId] then GameConfig.ObbyPieces[unlockPieceId].Label else unlockPieceId
+				feedbackEvent:FireClient(player, "Info", 0, ("Mastery unlocked: %s"):format(tostring(label)))
+			end
+		else
+			feedbackEvent:FireClient(player, "Info", 0, tostring(msg))
+		end
 	end)
 end
 
@@ -361,7 +336,7 @@ local function buildWorldZones()
 		Enum.Material.SmoothPlastic
 	)
 	makeSign(hub, "TrollSign", Vector3.new(0, -10, 38), "NO SHORTCUTS!", "Secret Troll Relic", Color3.fromRGB(195, 115, 255))
-	attachEasterEggPrompt(trollLedge, "UnderBridgeTroll", "+25 Trophies", 25, "Found 'No Shortcuts!' Troll Relic")
+	attachEasterEggPrompt(trollLedge, "UnderBridgeTroll", "+25 Trophies", 25, "Found 'No Shortcuts!' Troll Relic", nil)
 
 	-- 3. ARCHITECT'S TRIAL TOWER
 	local tower = Instance.new("Folder")
@@ -396,7 +371,7 @@ local function buildWorldZones()
 		Color3.fromRGB(255, 215, 72),
 		Enum.Material.Neon
 	)
-	attachEasterEggPrompt(crownPad, "ArchitectsTrialSummit", "+50 Trophies", 50, "Conquered Architect's Trial Summit!")
+	attachEasterEggPrompt(crownPad, "ArchitectsTrialSummit", "+50 Trophies", 50, "Conquered Architect's Trial Summit!", "WraparoundWall")
 
 	-- 4. QUARRY ZONE + WATERFALL CAVE EASTER EGG
 	local quarry = Instance.new("Folder")
@@ -428,7 +403,7 @@ local function buildWorldZones()
 		Color3.fromRGB(48, 245, 210),
 		Enum.Material.Neon
 	)
-	attachEasterEggPrompt(caveShrine, "WaterfallCrystalShrine", "+35 Trophies", 35, "Discovered Waterfall Crystal Shrine")
+	attachEasterEggPrompt(caveShrine, "WaterfallCrystalShrine", "+35 Trophies", 35, "Discovered Waterfall Crystal Shrine", nil)
 
 	-- Reposition Studio-placed mine rocks into the new quarry footprint
 	local oreMeta: { [string]: { Label: string, Sub: string, Color: Color3, Pos: Vector3 } } = {
@@ -520,7 +495,7 @@ local function buildWorldZones()
 		Color3.fromRGB(255, 214, 92),
 		Enum.Material.Neon
 	)
-	attachEasterEggPrompt(skyIsland, "SkyIslandAnvil", "+40 Trophies", 40, "Reached the Sky-Island Anvil")
+	attachEasterEggPrompt(skyIsland, "SkyIslandAnvil", "+40 Trophies", 40, "Reached the Sky-Island Anvil", "HeadhitterArch")
 end
 
 setupLighting()

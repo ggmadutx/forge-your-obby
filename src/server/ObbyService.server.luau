@@ -65,6 +65,57 @@ local PIECE_SPECS: { [string]: { Size: Vector3, Color: Color3, YOffset: number }
 		Color = Color3.fromRGB(255, 205, 50),
 		YOffset = 3,
 	},
+	-- Phase 7 M2 placeholders (full behavior in M3)
+	SweeperBeam = {
+		Size = Vector3.new(12, 1.5, 3),
+		Color = Color3.fromRGB(255, 120, 70),
+		YOffset = 4,
+	},
+	ConveyorBridge = {
+		Size = Vector3.new(10, 1, 16),
+		Color = Color3.fromRGB(90, 110, 130),
+		YOffset = 0.6,
+	},
+	CollapsingMagma = {
+		Size = Vector3.new(10, 1.2, 10),
+		Color = Color3.fromRGB(255, 70, 35),
+		YOffset = 0.7,
+	},
+	WindUpdraft = {
+		Size = Vector3.new(8, 1, 8),
+		Color = Color3.fromRGB(140, 230, 255),
+		YOffset = 0.5,
+	},
+	BoulderPushGate = {
+		Size = Vector3.new(10, 12, 4),
+		Color = Color3.fromRGB(120, 95, 75),
+		YOffset = 7,
+	},
+	GlacierSlalom = {
+		Size = Vector3.new(10, 1, 14),
+		Color = Color3.fromRGB(170, 230, 255),
+		YOffset = 0.55,
+	},
+	GravityInverter = {
+		Size = Vector3.new(10, 1.4, 10),
+		Color = Color3.fromRGB(190, 100, 255),
+		YOffset = 0.8,
+	},
+	WraparoundWall = {
+		Size = Vector3.new(14, 8, 2),
+		Color = Color3.fromRGB(80, 90, 110),
+		YOffset = 5,
+	},
+	HeadhitterArch = {
+		Size = Vector3.new(10, 3, 8),
+		Color = Color3.fromRGB(210, 180, 120),
+		YOffset = 9,
+	},
+	IllusionSplitBridge = {
+		Size = Vector3.new(5, 1, 14),
+		Color = Color3.fromRGB(180, 160, 255),
+		YOffset = 0.6,
+	},
 }
 
 local function getSegmentMutation(segment: any): string
@@ -190,12 +241,16 @@ local function getLaneOrigin(laneIndex: number): Vector3
 	return Vector3.new(40 + (laneIndex * 24), 1, -20)
 end
 
+local function isPushGateType(pieceType: any): boolean
+	return pieceType == "HeavyPushGate" or pieceType == "BoulderPushGate"
+end
+
 local function resetFolderGates(folder: Folder?)
 	if not folder then
 		return
 	end
 	for _, child in ipairs(folder:GetChildren()) do
-		if child:IsA("BasePart") and child:GetAttribute("PieceType") == "HeavyPushGate" then
+		if child:IsA("BasePart") and isPushGateType(child:GetAttribute("PieceType")) then
 			child.CanCollide = true
 			child.Transparency = 0
 		end
@@ -431,16 +486,38 @@ local function tryCompleteRun(runner: Player)
 				local currentOwnerProfile = DataManager.GetProfile(currentOwner)
 				if currentOwnerProfile and not DataManager.IsProfileBusy(currentOwner) then
 					DataManager.SetProfileBusy(currentOwner, true)
-					currentOwnerProfile.Currency.Trophies += 1
+					local prevTrophies = currentOwnerProfile.Currency.Trophies or 0
+					local prevGuestCompletions = tonumber(currentOwnerProfile.GuestCompletions) or 0
+					local prevMastery = table.clone(if type(currentOwnerProfile.UnlockedMasteryPieces) == "table" then currentOwnerProfile.UnlockedMasteryPieces else {})
+
+					currentOwnerProfile.Currency.Trophies = prevTrophies + 1
+					currentOwnerProfile.GuestCompletions = prevGuestCompletions + 1
+					if type(currentOwnerProfile.UnlockedMasteryPieces) ~= "table" then
+						currentOwnerProfile.UnlockedMasteryPieces = {}
+					end
+					local newlyUnlocked: { string } = {}
+					for pieceId, needed in pairs(GameConfig.MasteryUnlocks.GuestCompletionPieces) do
+						if currentOwnerProfile.GuestCompletions >= needed and currentOwnerProfile.UnlockedMasteryPieces[pieceId] ~= true then
+							currentOwnerProfile.UnlockedMasteryPieces[pieceId] = true
+							table.insert(newlyUnlocked, pieceId)
+						end
+					end
+
 					local ownerSaved = DataManager.SaveProfileNow(currentOwner)
 					if ownerSaved then
 						DataManager.SetProfileBusy(currentOwner, false)
 						DataManager.SyncAttributes(currentOwner)
 						feedbackEvent:FireClient(currentOwner, "CreatorRoyalty", 1, runner.Name)
+						for _, pieceId in ipairs(newlyUnlocked) do
+							local label = if GameConfig.ObbyPieces[pieceId] then GameConfig.ObbyPieces[pieceId].Label else pieceId
+							feedbackEvent:FireClient(currentOwner, "Info", 0, ("Mastery unlocked: %s"):format(tostring(label)))
+						end
 						return
 					end
 
-					currentOwnerProfile.Currency.Trophies = math.max(0, (currentOwnerProfile.Currency.Trophies or 0) - 1)
+					currentOwnerProfile.Currency.Trophies = prevTrophies
+					currentOwnerProfile.GuestCompletions = prevGuestCompletions
+					currentOwnerProfile.UnlockedMasteryPieces = prevMastery
 					DataManager.SetProfileBusy(currentOwner, false)
 					DataManager.SyncAttributes(currentOwner)
 				end
@@ -696,9 +773,23 @@ placeFunc.OnServerInvoke = function(player: Player, pieceType: any): (boolean, s
 		return false, ("Requires %s ability first!"):format(pieceDef.RequiredAbility)
 	end
 
+	if pieceDef.Unbuyable == true and not GameConfig.IsMasteryPieceUnlocked(profile, pieceType) then
+		local rule = tostring(pieceDef.UnlockRule or "Mastery")
+		return false, ("Locked mastery piece (%s)."):format(rule)
+	end
+
+	-- Unbuyable mastery pieces can never be placed via merchant / Robux blueprints
+	local blueprintStock = if type(profile.BlueprintInventory) == "table" then (profile.BlueprintInventory[pieceType] or 0) else 0
+	if pieceDef.Unbuyable == true then
+		blueprintStock = 0
+	end
+
+	if pieceDef.RequiresBlueprint == true and blueprintStock <= 0 then
+		return false, ("Forge the %s blueprint first (Ancient Forge)."):format(pieceDef.Label or pieceType)
+	end
+
 	DataManager.SetProfileBusy(player, true)
 
-	local blueprintStock = if type(profile.BlueprintInventory) == "table" then (profile.BlueprintInventory[pieceType] or 0) else 0
 	local usedBlueprint = false
 	local prevBlueprint = blueprintStock
 	local prevOres: { [string]: number }? = nil
@@ -710,17 +801,16 @@ placeFunc.OnServerInvoke = function(player: Player, pieceType: any): (boolean, s
 		return false, ("Buy %s from the Forge Merchant first!"):format(pieceType)
 	else
 		for oreName, requiredQty in pairs(pieceDef.Cost) do
-			local currentQty = profile.Ores[oreName] or 0
+			local currentQty = DataManager.GetMaterial(profile, oreName)
 			if currentQty < requiredQty then
 				DataManager.SetProfileBusy(player, false)
 				return false, ("Need %d %s (have %d)."):format(requiredQty, oreName, currentQty)
 			end
 		end
 
-		prevOres = {}
+		prevOres = DataManager.SnapshotMaterials(profile, pieceDef.Cost)
 		for oreName, requiredQty in pairs(pieceDef.Cost) do
-			prevOres[oreName] = profile.Ores[oreName] or 0
-			profile.Ores[oreName] = prevOres[oreName] - requiredQty
+			DataManager.AddMaterial(profile, oreName, -requiredQty)
 		end
 	end
 
@@ -734,9 +824,7 @@ placeFunc.OnServerInvoke = function(player: Player, pieceType: any): (boolean, s
 		if usedBlueprint then
 			profile.BlueprintInventory[pieceType] = if prevBlueprint > 0 then prevBlueprint else nil
 		elseif prevOres then
-			for oreName, qty in pairs(prevOres) do
-				profile.Ores[oreName] = qty
-			end
+			DataManager.RestoreMaterials(profile, prevOres)
 		end
 		while #profile.ObbySegments > prevSegmentCount do
 			table.remove(profile.ObbySegments)
@@ -765,7 +853,7 @@ placeFunc.OnServerInvoke = function(player: Player, pieceType: any): (boolean, s
 						if folder then
 							for _, child in ipairs(folder:GetChildren()) do
 								if child:IsA("BasePart")
-									and child:GetAttribute("PieceType") == "HeavyPushGate"
+									and isPushGateType(child:GetAttribute("PieceType"))
 									and child:GetAttribute("SegmentIndex") == segIdx
 								then
 									child.CanCollide = false
@@ -874,7 +962,7 @@ abilityEvent.OnServerEvent:Connect(function(player: Player, abilityName: any)
 
 		-- Re-open a nearby gate that was already pushed then resealed by a mid-run rebuild
 		for _, child in ipairs(folder:GetChildren()) do
-			if child:IsA("BasePart") and child:GetAttribute("PieceType") == "HeavyPushGate" and child.CanCollide then
+			if child:IsA("BasePart") and isPushGateType(child:GetAttribute("PieceType")) and child.CanCollide then
 				local segIdx = tonumber(child:GetAttribute("SegmentIndex"))
 				if segIdx
 					and state.PushedGates[segIdx]
@@ -890,7 +978,7 @@ abilityEvent.OnServerEvent:Connect(function(player: Player, abilityName: any)
 
 		for _, child in ipairs(folder:GetChildren()) do
 			if child:IsA("BasePart")
-				and child:GetAttribute("PieceType") == "HeavyPushGate"
+				and isPushGateType(child:GetAttribute("PieceType"))
 				and child:GetAttribute("SegmentIndex") == expectedIndex
 				and not state.PushedGates[expectedIndex]
 				and (child.Position - root.Position).Magnitude <= PUSH_REACH

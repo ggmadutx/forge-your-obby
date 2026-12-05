@@ -170,7 +170,7 @@ mineEvent.OnServerEvent:Connect(function(player: Player, nodeId: any)
 		local eventMult = if workspace:GetAttribute("ActiveArenaEvent") == "DoubleOreStorm" then 2 else 1
 		local finalYield = math.max(1, math.floor((awardedYield + pickaxeBonus) * eventMult + 0.5))
 
-		profile.Ores[node.OreType] = (profile.Ores[node.OreType] or 0) + finalYield
+		DataManager.AddMaterial(profile, node.OreType, finalYield)
 		DataManager.SyncAttributes(player)
 
 		feedbackEvent:FireClient(player, "Broke", node.Id, node.OreType, finalYield, node.Mutation)

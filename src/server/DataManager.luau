@@ -16,9 +16,20 @@ local releasingByUserId: { [number]: boolean } = {}
 local busyByUserId: { [number]: boolean } = {}
 local loadingByUserId: { [number]: boolean } = {}
 
+local function createEmptyMaterials(): { [string]: number }
+	local materials: { [string]: number } = {}
+	for matKey, _ in pairs(GameConfig.Materials) do
+		materials[matKey] = 0
+	end
+	return materials
+end
+
 local function createDefaultProfile()
 	return {
+		-- Legacy quarry bag (kept mirrored for older readers); Materials is canonical
 		Ores = { Iron = 0, Titanium = 0, Obsidian = 0 },
+		Materials = createEmptyMaterials(),
+		MutatedOres = { Molten = 0, Prismatic = 0, VoidTouched = 0 },
 		Stats = { Upper = 5, Lower = 5, Cardio = 5 },
 		OwnedEquipment = {},
 		GymEquipment = {},
@@ -42,90 +53,207 @@ local function createDefaultProfile()
 		PendingOffline = { Trophies = 0, Iron = 0, Runs = 0 },
 		MerchantPurchases = { Rotation = -1, Counts = {} },
 		FoundEasterEggs = {},
+		UnlockedMasteryPieces = {},
+		UnlockedRelics = {},
+		ForgeQueue = {},
+		MaxForgeSlots = 2,
+		GuestCompletions = 0,
+		CourseVerified = false,
+		ProcessedReceipts = {},
 	}
 end
 
-local function reconcileProfile(data: any)
+local function mirrorQuarryOres(profile: any)
+	if type(profile.Ores) ~= "table" then
+		profile.Ores = { Iron = 0, Titanium = 0, Obsidian = 0 }
+	end
+	if type(profile.Materials) ~= "table" then
+		profile.Materials = createEmptyMaterials()
+	end
+	for _, oreKey in ipairs({ "Iron", "Titanium", "Obsidian" }) do
+		local matQty = math.max(0, math.floor(tonumber(profile.Materials[oreKey]) or 0))
+		profile.Materials[oreKey] = matQty
+		profile.Ores[oreKey] = matQty
+	end
+end
+
+local function hydrateProfile(raw: any)
 	local defaults = createDefaultProfile()
-	if type(data) ~= "table" then
+	local profile = if type(raw) == "table" then raw else defaults
+	if type(raw) ~= "table" then
 		return defaults
 	end
 
-	data.Ores = if type(data.Ores) == "table" then data.Ores else defaults.Ores
-	data.Ores.Iron = tonumber(data.Ores.Iron) or 0
-	data.Ores.Titanium = tonumber(data.Ores.Titanium) or 0
-	data.Ores.Obsidian = tonumber(data.Ores.Obsidian) or 0
-
-	data.Stats = if type(data.Stats) == "table" then data.Stats else defaults.Stats
-	data.Stats.Upper = tonumber(data.Stats.Upper) or 5
-	data.Stats.Lower = tonumber(data.Stats.Lower) or 5
-	data.Stats.Cardio = tonumber(data.Stats.Cardio) or 5
-
-	data.OwnedEquipment = if type(data.OwnedEquipment) == "table" then data.OwnedEquipment else {}
-	data.GymEquipment = if type(data.GymEquipment) == "table" then data.GymEquipment else {}
-
-	for k, v in pairs(data.OwnedEquipment) do
-		if type(k) == "string" and v == true then
-			data.GymEquipment[k] = true
-		elseif type(v) == "string" then
-			data.OwnedEquipment[v] = true
-			data.GymEquipment[v] = true
+	-- Materials inventory (migrate from legacy profile.Ores when needed)
+	profile.Materials = if type(profile.Materials) == "table" then profile.Materials else {}
+	local legacyOres = if type(profile.Ores) == "table" then profile.Ores else nil
+	for matKey in pairs(GameConfig.Materials) do
+		if type(profile.Materials[matKey]) ~= "number" then
+			local legacyOre = if legacyOres then legacyOres[matKey] else nil
+			profile.Materials[matKey] = if type(legacyOre) == "number" then math.max(0, math.floor(legacyOre)) else 0
+		else
+			profile.Materials[matKey] = math.max(0, math.floor(tonumber(profile.Materials[matKey]) or 0))
 		end
 	end
-	for k, v in pairs(data.GymEquipment) do
+	mirrorQuarryOres(profile)
+
+	profile.MutatedOres = if type(profile.MutatedOres) == "table" then profile.MutatedOres else {
+		Molten = 0,
+		Prismatic = 0,
+		VoidTouched = 0,
+	}
+	for mutKey, _ in pairs(GameConfig.OreMutations) do
+		profile.MutatedOres[mutKey] = math.max(0, math.floor(tonumber(profile.MutatedOres[mutKey]) or 0))
+	end
+	profile.MutatedOres.Molten = math.max(0, math.floor(tonumber(profile.MutatedOres.Molten) or 0))
+	profile.MutatedOres.Prismatic = math.max(0, math.floor(tonumber(profile.MutatedOres.Prismatic) or 0))
+	profile.MutatedOres.VoidTouched = math.max(0, math.floor(tonumber(profile.MutatedOres.VoidTouched) or 0))
+
+	profile.Stats = if type(profile.Stats) == "table" then profile.Stats else defaults.Stats
+	profile.Stats.Upper = tonumber(profile.Stats.Upper) or 5
+	profile.Stats.Lower = tonumber(profile.Stats.Lower) or 5
+	profile.Stats.Cardio = tonumber(profile.Stats.Cardio) or 5
+
+	profile.OwnedEquipment = if type(profile.OwnedEquipment) == "table" then profile.OwnedEquipment else {}
+	profile.GymEquipment = if type(profile.GymEquipment) == "table" then profile.GymEquipment else {}
+
+	for k, v in pairs(profile.OwnedEquipment) do
 		if type(k) == "string" and v == true then
-			data.OwnedEquipment[k] = true
+			profile.GymEquipment[k] = true
 		elseif type(v) == "string" then
-			data.OwnedEquipment[v] = true
-			data.GymEquipment[v] = true
+			profile.OwnedEquipment[v] = true
+			profile.GymEquipment[v] = true
+		end
+	end
+	for k, v in pairs(profile.GymEquipment) do
+		if type(k) == "string" and v == true then
+			profile.OwnedEquipment[k] = true
+		elseif type(v) == "string" then
+			profile.OwnedEquipment[v] = true
+			profile.GymEquipment[v] = true
 		end
 	end
 
-	data.UnlockedAbilities = if type(data.UnlockedAbilities) == "table" then data.UnlockedAbilities else {}
+	profile.UnlockedAbilities = if type(profile.UnlockedAbilities) == "table" then profile.UnlockedAbilities else {}
 
-	data.Currency = if type(data.Currency) == "table" then data.Currency else defaults.Currency
-	data.Currency.Trophies = tonumber(data.Currency.Trophies) or 0
+	profile.Currency = if type(profile.Currency) == "table" then profile.Currency else defaults.Currency
+	profile.Currency.Trophies = tonumber(profile.Currency.Trophies) or 0
 
-	data.ObbySegments = if type(data.ObbySegments) == "table" then data.ObbySegments else {}
-	data.BlueprintInventory = if type(data.BlueprintInventory) == "table" then data.BlueprintInventory else {}
+	profile.ObbySegments = if type(profile.ObbySegments) == "table" then profile.ObbySegments else {}
+	profile.BlueprintInventory = if type(profile.BlueprintInventory) == "table" then profile.BlueprintInventory else {}
 
-	data.Upgrades = if type(data.Upgrades) == "table" then data.Upgrades else defaults.Upgrades
-	data.Upgrades.PickaxeTier = math.clamp(tonumber(data.Upgrades.PickaxeTier) or 1, 1, GameConfig.Upgrades.PickaxeTier.MaxTier)
-	data.Upgrades.GymTier = math.clamp(tonumber(data.Upgrades.GymTier) or 1, 1, GameConfig.Upgrades.GymTier.MaxTier)
-	data.Upgrades.ObbyCapTier = math.clamp(tonumber(data.Upgrades.ObbyCapTier) or 1, 1, GameConfig.Upgrades.ObbyCapTier.MaxTier)
+	profile.Upgrades = if type(profile.Upgrades) == "table" then profile.Upgrades else defaults.Upgrades
+	profile.Upgrades.PickaxeTier = math.clamp(tonumber(profile.Upgrades.PickaxeTier) or 1, 1, GameConfig.Upgrades.PickaxeTier.MaxTier)
+	profile.Upgrades.GymTier = math.clamp(tonumber(profile.Upgrades.GymTier) or 1, 1, GameConfig.Upgrades.GymTier.MaxTier)
+	profile.Upgrades.ObbyCapTier = math.clamp(tonumber(profile.Upgrades.ObbyCapTier) or 1, 1, GameConfig.Upgrades.ObbyCapTier.MaxTier)
 
-	data.OwnedTrails = if type(data.OwnedTrails) == "table" then data.OwnedTrails else { None = true }
-	data.OwnedTrails.None = true
-	data.EquippedTrail = if type(data.EquippedTrail) == "string" and data.OwnedTrails[data.EquippedTrail] then data.EquippedTrail else "None"
+	profile.OwnedTrails = if type(profile.OwnedTrails) == "table" then profile.OwnedTrails else { None = true }
+	profile.OwnedTrails.None = true
+	profile.EquippedTrail = if type(profile.EquippedTrail) == "string" and profile.OwnedTrails[profile.EquippedTrail] then profile.EquippedTrail else "None"
 
-	data.Rebirths = math.max(0, math.floor(tonumber(data.Rebirths) or 0))
-	data.ObbyLikes = math.max(0, math.floor(tonumber(data.ObbyLikes) or 0))
-	data.LikedOwnerIds = if type(data.LikedOwnerIds) == "table" then data.LikedOwnerIds else {}
-	data.BestTime = math.max(0, tonumber(data.BestTime) or 0)
-	data.BestRunner = if type(data.BestRunner) == "string" then data.BestRunner else ""
-	data.LastLogoutUnix = math.max(0, math.floor(tonumber(data.LastLogoutUnix) or 0))
+	profile.Rebirths = math.max(0, math.floor(tonumber(profile.Rebirths) or 0))
+	profile.ObbyLikes = math.max(0, math.floor(tonumber(profile.ObbyLikes) or 0))
+	profile.LikedOwnerIds = if type(profile.LikedOwnerIds) == "table" then profile.LikedOwnerIds else {}
+	profile.BestTime = math.max(0, tonumber(profile.BestTime) or 0)
+	profile.BestRunner = if type(profile.BestRunner) == "string" then profile.BestRunner else ""
+	profile.LastLogoutUnix = math.max(0, math.floor(tonumber(profile.LastLogoutUnix) or 0))
 
-	data.PendingOffline = if type(data.PendingOffline) == "table" then data.PendingOffline else defaults.PendingOffline
-	data.PendingOffline.Trophies = math.max(0, math.floor(tonumber(data.PendingOffline.Trophies) or 0))
-	data.PendingOffline.Iron = math.max(0, math.floor(tonumber(data.PendingOffline.Iron) or 0))
-	data.PendingOffline.Runs = math.max(0, math.floor(tonumber(data.PendingOffline.Runs) or 0))
+	profile.PendingOffline = if type(profile.PendingOffline) == "table" then profile.PendingOffline else defaults.PendingOffline
+	profile.PendingOffline.Trophies = math.max(0, math.floor(tonumber(profile.PendingOffline.Trophies) or 0))
+	profile.PendingOffline.Iron = math.max(0, math.floor(tonumber(profile.PendingOffline.Iron) or 0))
+	profile.PendingOffline.Runs = math.max(0, math.floor(tonumber(profile.PendingOffline.Runs) or 0))
 
-	data.MerchantPurchases = if type(data.MerchantPurchases) == "table" then data.MerchantPurchases else defaults.MerchantPurchases
-	data.MerchantPurchases.Rotation = math.floor(tonumber(data.MerchantPurchases.Rotation) or -1)
-	data.MerchantPurchases.Counts = if type(data.MerchantPurchases.Counts) == "table" then data.MerchantPurchases.Counts else {}
+	profile.MerchantPurchases = if type(profile.MerchantPurchases) == "table" then profile.MerchantPurchases else defaults.MerchantPurchases
+	profile.MerchantPurchases.Rotation = math.floor(tonumber(profile.MerchantPurchases.Rotation) or -1)
+	profile.MerchantPurchases.Counts = if type(profile.MerchantPurchases.Counts) == "table" then profile.MerchantPurchases.Counts else {}
 
-	data.FoundEasterEggs = if type(data.FoundEasterEggs) == "table" then data.FoundEasterEggs else {}
+	profile.FoundEasterEggs = if type(profile.FoundEasterEggs) == "table" then profile.FoundEasterEggs else {}
 	local cleanedEggs: { [string]: boolean } = {}
-	for eggId, claimed in pairs(data.FoundEasterEggs) do
+	for eggId, claimed in pairs(profile.FoundEasterEggs) do
 		if type(eggId) == "string" and claimed == true then
 			cleanedEggs[eggId] = true
 		end
 	end
-	data.FoundEasterEggs = cleanedEggs
+	profile.FoundEasterEggs = cleanedEggs
 
-	data.LegacyV1Migrated = data.LegacyV1Migrated == true
+	profile.UnlockedMasteryPieces = if type(profile.UnlockedMasteryPieces) == "table" then profile.UnlockedMasteryPieces else {}
+	local cleanedMastery: { [string]: boolean } = {}
+	for pieceId, unlocked in pairs(profile.UnlockedMasteryPieces) do
+		if type(pieceId) == "string" and unlocked == true and GameConfig.ObbyPieces[pieceId] then
+			cleanedMastery[pieceId] = true
+		end
+	end
+	local eggPieceUnlocks = GameConfig.MasteryUnlocks.EggPieceUnlocks
+	if type(eggPieceUnlocks) == "table" then
+		for eggId, pieceId in pairs(eggPieceUnlocks) do
+			if cleanedEggs[eggId] == true and type(pieceId) == "string" then
+				cleanedMastery[pieceId] = true
+			end
+		end
+	end
+	profile.UnlockedMasteryPieces = cleanedMastery
 
-	return data
+	-- Prefer UnlockedRelics; migrate OwnedRelics if present
+	profile.UnlockedRelics = if type(profile.UnlockedRelics) == "table" then profile.UnlockedRelics else {}
+	if type(profile.OwnedRelics) == "table" then
+		for relicId, owned in pairs(profile.OwnedRelics) do
+			if type(relicId) == "string" and owned == true then
+				profile.UnlockedRelics[relicId] = true
+			end
+		end
+		profile.OwnedRelics = nil
+	end
+	local cleanedRelics: { [string]: boolean } = {}
+	for relicId, owned in pairs(profile.UnlockedRelics) do
+		if type(relicId) == "string" and owned == true then
+			cleanedRelics[relicId] = true
+		end
+	end
+	profile.UnlockedRelics = cleanedRelics
+
+	profile.ForgeQueue = if type(profile.ForgeQueue) == "table" then profile.ForgeQueue else {}
+	local cleanedQueue = {}
+	for _, job in ipairs(profile.ForgeQueue) do
+		if type(job) == "table" and type(job.RecipeId) == "string" and GameConfig.ForgeRecipes[job.RecipeId] then
+			local readyAt = tonumber(job.ReadyAt) or tonumber(job.CompletesAt)
+			if readyAt then
+				local recipe = GameConfig.ForgeRecipes[job.RecipeId]
+				table.insert(cleanedQueue, {
+					RecipeId = job.RecipeId,
+					ReadyAt = math.floor(readyAt),
+					Unbuyable = job.Unbuyable == true or recipe.Unbuyable == true,
+				})
+			end
+		end
+	end
+	profile.ForgeQueue = cleanedQueue
+
+	profile.MaxForgeSlots = math.max(1, math.floor(tonumber(profile.MaxForgeSlots) or 2))
+	profile.GuestCompletions = math.max(0, math.floor(tonumber(profile.GuestCompletions) or 0))
+	profile.CourseVerified = profile.CourseVerified == true
+
+	profile.ProcessedReceipts = if type(profile.ProcessedReceipts) == "table" then profile.ProcessedReceipts else {}
+	local cleanedReceipts: { [string]: boolean } = {}
+	for purchaseId, processed in pairs(profile.ProcessedReceipts) do
+		if type(purchaseId) == "string" and processed == true then
+			cleanedReceipts[purchaseId] = true
+		end
+	end
+	profile.ProcessedReceipts = cleanedReceipts
+
+	for pieceId, needed in pairs(GameConfig.MasteryUnlocks.GuestCompletionPieces) do
+		if profile.GuestCompletions >= needed then
+			profile.UnlockedMasteryPieces[pieceId] = true
+		end
+	end
+
+	profile.LegacyV1Migrated = profile.LegacyV1Migrated == true
+
+	return profile
+end
+
+local function reconcileProfile(data: any)
+	return hydrateProfile(data)
 end
 
 local function updateWithRetry(store: DataStore, key: string, transformFn: (any) -> any): (boolean, any)
@@ -147,6 +275,116 @@ local savePlayer: (Player, boolean) -> boolean
 
 function DataManager.GetProfile(player: Player)
 	return profilesByUserId[player.UserId]
+end
+
+function DataManager.GetMaterial(profile: any, matKey: string): number
+	if type(profile) ~= "table" then
+		return 0
+	end
+	if type(profile.Materials) == "table" then
+		return math.max(0, math.floor(tonumber(profile.Materials[matKey]) or 0))
+	end
+	if type(profile.Ores) == "table" then
+		return math.max(0, math.floor(tonumber(profile.Ores[matKey]) or 0))
+	end
+	return 0
+end
+
+function DataManager.SetMaterial(profile: any, matKey: string, amount: number)
+	if type(profile) ~= "table" or type(matKey) ~= "string" then
+		return
+	end
+	if type(profile.Materials) ~= "table" then
+		profile.Materials = createEmptyMaterials()
+	end
+	local qty = math.max(0, math.floor(tonumber(amount) or 0))
+	profile.Materials[matKey] = qty
+	if matKey == "Iron" or matKey == "Titanium" or matKey == "Obsidian" then
+		if type(profile.Ores) ~= "table" then
+			profile.Ores = { Iron = 0, Titanium = 0, Obsidian = 0 }
+		end
+		profile.Ores[matKey] = qty
+	end
+end
+
+function DataManager.AddMaterial(profile: any, matKey: string, delta: number)
+	local nextQty = DataManager.GetMaterial(profile, matKey) + (tonumber(delta) or 0)
+	DataManager.SetMaterial(profile, matKey, nextQty)
+	return DataManager.GetMaterial(profile, matKey)
+end
+
+function DataManager.SnapshotMaterials(profile: any, costTable: { [string]: number }): { [string]: number }
+	local snap: { [string]: number } = {}
+	for matKey, _ in pairs(costTable) do
+		snap[matKey] = DataManager.GetMaterial(profile, matKey)
+	end
+	return snap
+end
+
+function DataManager.RestoreMaterials(profile: any, snapshot: { [string]: number })
+	for matKey, qty in pairs(snapshot) do
+		DataManager.SetMaterial(profile, matKey, qty)
+	end
+end
+
+function DataManager.ClaimEasterEgg(player: Player, eggId: string, trophyReward: number, unlockPieceId: string?): (boolean, string)
+	if type(eggId) ~= "string" or eggId == "" then
+		return false, "Invalid relic id."
+	end
+	local reward = math.max(0, math.floor(tonumber(trophyReward) or 0))
+	if reward ~= reward or reward == math.huge then
+		return false, "Invalid trophy reward."
+	end
+	if unlockPieceId ~= nil and (type(unlockPieceId) ~= "string" or unlockPieceId == "") then
+		return false, "Invalid mastery unlock."
+	end
+
+	if DataManager.IsProfileBusy(player) then
+		return false, "Please wait for current save to finish."
+	end
+
+	local profile = profilesByUserId[player.UserId]
+	if not profile then
+		return false, "Profile not loaded."
+	end
+
+	if type(profile.FoundEasterEggs) ~= "table" then
+		profile.FoundEasterEggs = {}
+	end
+	if type(profile.UnlockedMasteryPieces) ~= "table" then
+		profile.UnlockedMasteryPieces = {}
+	end
+
+	if profile.FoundEasterEggs[eggId] == true then
+		return false, "Secret relic already claimed."
+	end
+
+	DataManager.SetProfileBusy(player, true)
+
+	local prevTrophies = profile.Currency.Trophies or 0
+	local prevMastery = table.clone(profile.UnlockedMasteryPieces)
+
+	profile.FoundEasterEggs[eggId] = true
+	profile.Currency.Trophies = prevTrophies + reward
+
+	if unlockPieceId then
+		profile.UnlockedMasteryPieces[unlockPieceId] = true
+	end
+
+	local saved = DataManager.SaveProfileNow(player)
+	if not saved then
+		profile.FoundEasterEggs[eggId] = nil
+		profile.Currency.Trophies = prevTrophies
+		profile.UnlockedMasteryPieces = prevMastery
+		DataManager.SetProfileBusy(player, false)
+		DataManager.SyncAttributes(player)
+		return false, "Failed to save discovery. Try again."
+	end
+
+	DataManager.SetProfileBusy(player, false)
+	player:SetAttribute("EggFound_" .. eggId, true)
+	DataManager.SyncAttributes(player)
+	return true, ("Discovered secret relic! (+%d Trophies)"):format(reward)
 end
 
 function DataManager.GetPendingOffline(player: Player)
@@ -196,7 +434,7 @@ function DataManager.ClaimOfflineRewards(player: Player)
 	profile.PendingOffline.Iron = 0
 	profile.PendingOffline.Runs = 0
 	profile.Currency.Trophies += claimed.Trophies
-	profile.Ores.Iron += claimed.Iron
+	DataManager.AddMaterial(profile, "Iron", claimed.Iron)
 
 	local saved = savePlayer(player, false)
 	if not saved then
@@ -204,7 +442,7 @@ function DataManager.ClaimOfflineRewards(player: Player)
 		profile.PendingOffline.Iron = claimed.Iron
 		profile.PendingOffline.Runs = claimed.Runs
 		profile.Currency.Trophies -= claimed.Trophies
-		profile.Ores.Iron -= claimed.Iron
+		DataManager.AddMaterial(profile, "Iron", -claimed.Iron)
 		busyByUserId[userId] = nil
 		return nil
 	end
@@ -224,9 +462,16 @@ function DataManager.SyncAttributes(player: Player)
 	local lower = profile.Stats.Lower or 5
 	local cardio = profile.Stats.Cardio or 5
 
-	player:SetAttribute("Ore_Iron", profile.Ores.Iron or 0)
-	player:SetAttribute("Ore_Titanium", profile.Ores.Titanium or 0)
-	player:SetAttribute("Ore_Obsidian", profile.Ores.Obsidian or 0)
+	mirrorQuarryOres(profile)
+	for materialId, _ in pairs(GameConfig.Materials) do
+		local qty = DataManager.GetMaterial(profile, materialId)
+		player:SetAttribute("Ore_" .. materialId, qty)
+		player:SetAttribute("Mat_" .. materialId, qty)
+	end
+	local mutated = if type(profile.MutatedOres) == "table" then profile.MutatedOres else {}
+	player:SetAttribute("Mutated_Molten", tonumber(mutated.Molten) or 0)
+	player:SetAttribute("Mutated_Prismatic", tonumber(mutated.Prismatic) or 0)
+	player:SetAttribute("Mutated_VoidTouched", tonumber(mutated.VoidTouched) or 0)
 
 	player:SetAttribute("Stat_Upper", upper)
 	player:SetAttribute("Stat_Lower", lower)
@@ -288,6 +533,7 @@ function DataManager.SyncAttributes(player: Player)
 	player:SetAttribute("PendingOfflineRuns", if pending then pending.Runs else 0)
 
 	local foundEggs = if type(profile.FoundEasterEggs) == "table" then profile.FoundEasterEggs else {}
+	-- Baseline known relics so unclaimed eggs clear to false across sessions
 	local knownEggs = {
 		"UnderBridgeTroll",
 		"ArchitectsTrialSummit",
@@ -297,6 +543,33 @@ function DataManager.SyncAttributes(player: Player)
 	for _, eggId in ipairs(knownEggs) do
 		player:SetAttribute("EggFound_" .. eggId, foundEggs[eggId] == true)
 	end
+	-- Hydrate every persisted discovery key (including future eggs)
+	for eggId, claimed in pairs(foundEggs) do
+		if type(eggId) == "string" and claimed == true then
+			player:SetAttribute("EggFound_" .. eggId, true)
+		end
+	end
+
+	local mastery = if type(profile.UnlockedMasteryPieces) == "table" then profile.UnlockedMasteryPieces else {}
+	for pieceId, pieceDef in pairs(GameConfig.ObbyPieces) do
+		if pieceDef.Unbuyable == true then
+			player:SetAttribute("Mastery_" .. pieceId, mastery[pieceId] == true or GameConfig.IsMasteryPieceUnlocked(profile, pieceId))
+		end
+	end
+
+	local relics = if type(profile.UnlockedRelics) == "table" then profile.UnlockedRelics else {}
+	player:SetAttribute("Relic_ChronoBoots", relics.ChronoBoots == true)
+	player:SetAttribute("GuestCompletions", tonumber(profile.GuestCompletions) or 0)
+	player:SetAttribute("CourseVerified", profile.CourseVerified == true)
+	player:SetAttribute("MaxForgeSlots", tonumber(profile.MaxForgeSlots) or 2)
+
+	local queue = if type(profile.ForgeQueue) == "table" then profile.ForgeQueue else {}
+	player:SetAttribute("ForgeQueueCount", #queue)
+	local nextReadyAt = 0
+	if #queue > 0 then
+		nextReadyAt = tonumber(queue[1].ReadyAt) or tonumber(queue[1].CompletesAt) or 0
+	end
+	player:SetAttribute("ForgeQueueNextAt", nextReadyAt)
 end
 
 local function loadPlayer(player: Player)
