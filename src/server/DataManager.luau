@@ -387,6 +387,156 @@ function DataManager.ClaimEasterEgg(player: Player, eggId: string, trophyReward:
 	return true, ("Discovered secret relic! (+%d Trophies)"):format(reward)
 end
 
+function DataManager.StartForgeRecipe(player: Player, recipeId: string): (boolean, string)
+	if type(recipeId) ~= "string" or recipeId == "" then
+		return false, "Invalid forge recipe."
+	end
+
+	if DataManager.IsProfileBusy(player) then
+		return false, "Please wait for current save to finish."
+	end
+
+	local recipe = GameConfig.ForgeRecipes[recipeId]
+	if not recipe then
+		return false, "Unknown forge recipe."
+	end
+
+	if recipe.Unbuyable == true then
+		return false, "This relic cannot be started via standard queue."
+	end
+
+	local profile = profilesByUserId[player.UserId]
+	if not profile then
+		return false, "Profile not loaded."
+	end
+
+	if type(profile.ForgeQueue) ~= "table" then
+		profile.ForgeQueue = {}
+	end
+	if type(profile.Materials) ~= "table" then
+		profile.Materials = createEmptyMaterials()
+	end
+
+	local maxSlots = math.max(1, math.floor(tonumber(profile.MaxForgeSlots) or 2))
+	if #profile.ForgeQueue >= maxSlots then
+		return false, ("Forge queue full (%d/%d slots)."):format(#profile.ForgeQueue, maxSlots)
+	end
+
+	local inputs = if type(recipe.Inputs) == "table" then recipe.Inputs else {}
+	for matKey, requiredQty in pairs(inputs) do
+		if type(matKey) ~= "string" or type(requiredQty) ~= "number" or requiredQty ~= requiredQty or requiredQty < 0 then
+			return false, "Invalid recipe inputs."
+		end
+		if DataManager.GetMaterial(profile, matKey) < requiredQty then
+			return false, ("Need %d %s."):format(requiredQty, matKey)
+		end
+	end
+
+	DataManager.SetProfileBusy(player, true)
+
+	local prevMats = DataManager.SnapshotMaterials(profile, inputs)
+	local prevQueueLen = #profile.ForgeQueue
+	local duration = math.max(1, math.floor(tonumber(recipe.DurationSeconds) or 1))
+
+	for matKey, requiredQty in pairs(inputs) do
+		DataManager.AddMaterial(profile, matKey, -requiredQty)
+	end
+
+	table.insert(profile.ForgeQueue, {
+		RecipeId = recipeId,
+		ReadyAt = os.time() + duration,
+		Unbuyable = recipe.Unbuyable == true,
+	})
+
+	local saved = DataManager.SaveProfileNow(player)
+	if not saved then
+		DataManager.RestoreMaterials(profile, prevMats)
+		while #profile.ForgeQueue > prevQueueLen do
+			table.remove(profile.ForgeQueue)
+		end
+		DataManager.SetProfileBusy(player, false)
+		DataManager.SyncAttributes(player)
+		return false, "Failed to start forge timer. Please try again."
+	end
+
+	DataManager.SetProfileBusy(player, false)
+	DataManager.SyncAttributes(player)
+	return true, ("Forging %s (%ds)."):format(tostring(recipe.Label or recipeId), duration)
+end
+
+function DataManager.ClaimCompletedForge(player: Player, slotIndex: number): (boolean, string)
+	local idx = math.floor(tonumber(slotIndex) or 0)
+	if idx < 1 then
+		return false, "Invalid forge slot."
+	end
+
+	if DataManager.IsProfileBusy(player) then
+		return false, "Please wait for current save to finish."
+	end
+
+	local profile = profilesByUserId[player.UserId]
+	if not profile then
+		return false, "Profile not loaded."
+	end
+
+	if type(profile.ForgeQueue) ~= "table" then
+		profile.ForgeQueue = {}
+	end
+	if type(profile.BlueprintInventory) ~= "table" then
+		profile.BlueprintInventory = {}
+	end
+	if type(profile.UnlockedRelics) ~= "table" then
+		profile.UnlockedRelics = {}
+	end
+
+	local entry = profile.ForgeQueue[idx]
+	if type(entry) ~= "table" or type(entry.RecipeId) ~= "string" then
+		return false, "Invalid forge slot."
+	end
+
+	local readyAt = tonumber(entry.ReadyAt) or tonumber(entry.CompletesAt) or 0
+	if os.time() < readyAt then
+		local remaining = math.max(1, readyAt - os.time())
+		return false, ("Forge still cooking (%ds left)."):format(remaining)
+	end
+
+	local recipe = GameConfig.ForgeRecipes[entry.RecipeId]
+	if not recipe then
+		return false, "Recipe missing."
+	end
+
+	DataManager.SetProfileBusy(player, true)
+
+	local prevQueue = table.clone(profile.ForgeQueue)
+	local prevBlueprints = table.clone(profile.BlueprintInventory)
+	local prevRelics = table.clone(profile.UnlockedRelics)
+	local outputPiece = if type(recipe.OutputPiece) == "string" then recipe.OutputPiece else nil
+	local outputRelic = if type(recipe.OutputRelic) == "string" then recipe.OutputRelic else nil
+	local prevPieceStock = if outputPiece then (profile.BlueprintInventory[outputPiece] or 0) else 0
+
+	table.remove(profile.ForgeQueue, idx)
+	if outputPiece then
+		profile.BlueprintInventory[outputPiece] = prevPieceStock + 1
+	end
+	if outputRelic then
+		profile.UnlockedRelics[outputRelic] = true
+	end
+
+	local saved = DataManager.SaveProfileNow(player)
+	if not saved then
+		profile.ForgeQueue = prevQueue
+		profile.BlueprintInventory = prevBlueprints
+		profile.UnlockedRelics = prevRelics
+		DataManager.SetProfileBusy(player, false)
+		DataManager.SyncAttributes(player)
+		return false, "Failed to claim forged item. Please try again."
+	end
+
+	DataManager.SetProfileBusy(player, false)
+	DataManager.SyncAttributes(player)
+	return true, ("Claimed %s!"):format(tostring(recipe.Label or entry.RecipeId))
+end
+
 function DataManager.GetPendingOffline(player: Player)
 	local profile = profilesByUserId[player.UserId]
 	if not profile or not profile.PendingOffline or profile.PendingOffline.Trophies <= 0 then

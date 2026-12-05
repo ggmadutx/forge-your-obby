@@ -746,6 +746,59 @@ feedbackEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any,
 			local v = root.AssemblyLinearVelocity
 			root.AssemblyLinearVelocity = Vector3.new(v.X, 85, v.Z)
 		end
+	elseif kind == "WindUpdraft" then
+		local character = player.Character
+		local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+		local hum = character and character:FindFirstChildOfClass("Humanoid")
+		if root and hum then
+			hum:ChangeState(Enum.HumanoidStateType.Jumping)
+			local v = root.AssemblyLinearVelocity
+			root.AssemblyLinearVelocity = Vector3.new(v.X, 78, v.Z)
+		end
+	elseif kind == "ConveyorBoost" then
+		local character = player.Character
+		local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if root then
+			local dx = tonumber(arg1) or 0
+			local dy = tonumber(arg2) or 0
+			local dz = tonumber(arg3) or 0
+			local dir = Vector3.new(dx, dy, dz)
+			if dir.Magnitude > 0.05 then
+				dir = dir.Unit
+				local v = root.AssemblyLinearVelocity
+				root.AssemblyLinearVelocity = v + dir * 22
+			end
+		end
+	elseif kind == "GravityInvert" then
+		local duration = math.clamp(tonumber(arg1) or 3.5, 0.5, 8)
+		local character = player.Character
+		local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+		local hum = character and character:FindFirstChildOfClass("Humanoid")
+		if root and hum then
+			local oldForce = root:FindFirstChild("GravityInvertForce")
+			if oldForce then
+				oldForce:Destroy()
+			end
+			local attachment = root:FindFirstChild("GravityInvertAtt") :: Attachment?
+			if not attachment then
+				attachment = Instance.new("Attachment")
+				attachment.Name = "GravityInvertAtt"
+				attachment.Parent = root
+			end
+			local force = Instance.new("VectorForce")
+			force.Name = "GravityInvertForce"
+			force.Attachment0 = attachment
+			force.RelativeTo = Enum.ActuatorRelativeTo.World
+			-- Cancel default gravity and push upward lightly for the invert window
+			local mass = root.AssemblyMass
+			force.Force = Vector3.new(0, workspace.Gravity * mass * 1.65, 0)
+			force.Parent = root
+			task.delay(duration, function()
+				if force.Parent then
+					force:Destroy()
+				end
+			end)
+		end
 	elseif kind == "EasterEgg" then
 		local reward = tonumber(arg1) or 0
 		local label = tostring(arg2 or "Secret Relic")

@@ -341,7 +341,22 @@ GameConfig.ArenaEvents = {
 		{ Id = "SolarFlare", Name = "SOLAR FLARE", Desc = "3x Mutation Chance & +50% Trophy Payouts!" },
 		{ Id = "ZeroGravity", Name = "ZERO GRAVITY", Desc = "Low Gravity in the Obby Arena!" },
 		{ Id = "DoubleOreStorm", Name = "METEOR ORE STORM", Desc = "2x Ore Drops in The Quarry!" },
+		{ Id = "LowGravityMeteor", Name = "LOW GRAVITY METEOR", Desc = "Chaos low-g in the arena — Aether shards rain!" },
 	},
+}
+
+GameConfig.ChaosEvents = {
+	LowGravityMeteor = {
+		DurationSeconds = 90,
+		LiftFactor = 0.55, -- counteract 55% of gravity (~88/196 effective feel without mutating Workspace.Gravity)
+		Name = "LOW GRAVITY METEOR",
+		Desc = "Chaos low-g surge across the Obby Arena!",
+	},
+}
+
+GameConfig.CourseVerification = {
+	MinPieces = 5,
+	TrophyBonus = 3,
 }
 
 GameConfig.Offline = {

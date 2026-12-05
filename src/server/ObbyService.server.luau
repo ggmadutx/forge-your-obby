@@ -7,6 +7,7 @@ local ServerScriptService = game:GetService("ServerScriptService")
 local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 local DataManager = require(ServerScriptService.Server.DataManager)
+local ObstacleRuntime = require(script.Parent:WaitForChild("ObstacleRuntime"))
 
 -- Shared server-side BindableEvent helpers
 local rebirthBindable = ServerScriptService:FindFirstChild("PlayerRebirthedEvent") :: BindableEvent?
@@ -628,8 +629,9 @@ local function rebuildPlayerObby(ownerPlayer: Player, clearActiveRuns: boolean?)
 		part:SetAttribute("Mutation", mutationName)
 		part.Parent = folder
 		applyMutationVisual(part, mutationName)
+		ObstacleRuntime.AttachBehavior(part, pieceType, CFrame.new(origin))
 
-		if pieceType ~= "HeavyPushGate" then
+		if not isPushGateType(pieceType) then
 			part.Touched:Connect(function(hit: BasePart)
 				local character = hit.Parent
 				local toucher = character and Players:GetPlayerFromCharacter(character)
@@ -817,7 +819,9 @@ placeFunc.OnServerInvoke = function(player: Player, pieceType: any): (boolean, s
 	local isSolarFlare = workspace:GetAttribute("ActiveArenaEvent") == "SolarFlare"
 	local mutation = GameConfig.RollMutation(isSolarFlare)
 	local prevSegmentCount = #profile.ObbySegments
+	local prevVerified = profile.CourseVerified == true
 	table.insert(profile.ObbySegments, { Type = pieceType, Mutation = mutation })
+	profile.CourseVerified = false
 
 	local saved = DataManager.SaveProfileNow(player)
 	if not saved then
@@ -829,6 +833,7 @@ placeFunc.OnServerInvoke = function(player: Player, pieceType: any): (boolean, s
 		while #profile.ObbySegments > prevSegmentCount do
 			table.remove(profile.ObbySegments)
 		end
+		profile.CourseVerified = prevVerified
 		DataManager.SetProfileBusy(player, false)
 		DataManager.SyncAttributes(player)
 		return false, "Place failed to save. Please try again."
@@ -897,14 +902,17 @@ clearFunc.OnServerInvoke = function(player: Player): (boolean, string)
 	local prevSegments = table.clone(profile.ObbySegments)
 	local prevBestTime = profile.BestTime
 	local prevBestRunner = profile.BestRunner
+	local prevVerified = profile.CourseVerified == true
 	table.clear(profile.ObbySegments)
 	profile.BestTime = 0
 	profile.BestRunner = ""
+	profile.CourseVerified = false
 	local saved = DataManager.SaveProfileNow(player)
 	if not saved then
 		profile.ObbySegments = prevSegments
 		profile.BestTime = prevBestTime
 		profile.BestRunner = prevBestRunner
+		profile.CourseVerified = prevVerified
 		DataManager.SetProfileBusy(player, false)
 		DataManager.SyncAttributes(player)
 		return false, "Clear failed to save. Please try again."

@@ -25,6 +25,9 @@ local REMOTE_FUNCTIONS = {
 	"BuyUpgrade",
 	"EquipTrail",
 	"Rebirth",
+	"StartForgeRecipe",
+	"ClaimCompletedForge",
+	"VerifyCourse",
 }
 
 function Remotes.GetFolder(): Folder

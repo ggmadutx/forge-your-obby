@@ -96,6 +96,9 @@ local likeFunc = Remotes.GetFunction("LikeObby")
 local buyUpgradeFunc = Remotes.GetFunction("BuyUpgrade")
 local equipTrailFunc = Remotes.GetFunction("EquipTrail")
 local rebirthFunc = Remotes.GetFunction("Rebirth")
+local startForgeFunc = Remotes.GetFunction("StartForgeRecipe")
+local claimForgeFunc = Remotes.GetFunction("ClaimCompletedForge")
+local verifyCourseFunc = Remotes.GetFunction("VerifyCourse")
 local feedbackEvent = Remotes.GetEvent("ObbyFeedback")
 
 local function getCurrentRotationIndex(): number
@@ -124,6 +127,22 @@ claimOfflineFunc.OnServerInvoke = function(player: Player): (boolean, string)
 		claimed.Iron,
 		claimed.Runs
 	)
+end
+
+-- 1b. Ancient Forge queue (time-gated recipes)
+startForgeFunc.OnServerInvoke = function(player: Player, recipeId: any): (boolean, string)
+	if type(recipeId) ~= "string" then
+		return false, "Invalid forge recipe."
+	end
+	return DataManager.StartForgeRecipe(player, recipeId)
+end
+
+claimForgeFunc.OnServerInvoke = function(player: Player, slotIndex: any): (boolean, string)
+	local idx = tonumber(slotIndex)
+	if not idx or idx ~= idx or idx == math.huge or idx == -math.huge then
+		return false, "Invalid forge slot."
+	end
+	return DataManager.ClaimCompletedForge(player, idx)
 end
 
 -- 2. 5-Minute Rotating Forge Merchant Purchase
@@ -639,6 +658,105 @@ workspace:SetAttribute("ActiveArenaEvent", "None")
 workspace:SetAttribute("ActiveArenaEventDesc", "")
 workspace:SetAttribute("ArenaEventEndsAt", 0)
 
+-- Milestone 3 Chaos Event flags (ReplicatedStorage — never mutate Workspace.Gravity globally)
+ReplicatedStorage:SetAttribute("ChaosEvent", "")
+ReplicatedStorage:SetAttribute("ChaosEventSource", "")
+ReplicatedStorage:SetAttribute("ChaosEventEndsAt", 0)
+
+local activeChaosUntil = 0
+local chaosForceConn: RBXScriptConnection? = nil
+local chaosForces: { [number]: { Force: VectorForce, Att: Attachment } } = {}
+local chaosLiftFactor = 0.55
+local isInObbyArena: (Vector3) -> boolean
+
+local function clearChaosForce(userId: number)
+	local entry = chaosForces[userId]
+	if entry then
+		entry.Force:Destroy()
+		entry.Att:Destroy()
+		chaosForces[userId] = nil
+	end
+end
+
+local function clearAllChaosForces()
+	for userId in pairs(chaosForces) do
+		clearChaosForce(userId)
+	end
+end
+
+local function ensureChaosLowG(player: Player)
+	local character = player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not root then
+		clearChaosForce(player.UserId)
+		return
+	end
+
+	local entry = chaosForces[player.UserId]
+	if not entry or entry.Att.Parent ~= root then
+		clearChaosForce(player.UserId)
+		local att = Instance.new("Attachment")
+		att.Name = "ChaosLowGAtt"
+		att.Parent = root
+
+		local force = Instance.new("VectorForce")
+		force.Name = "ChaosLowGForce"
+		force.Attachment0 = att
+		force.RelativeTo = Enum.ActuatorRelativeTo.World
+		force.ApplyAtCenterOfMass = true
+		force.Parent = root
+
+		entry = { Force = force, Att = att }
+		chaosForces[player.UserId] = entry
+	end
+
+	entry.Force.Force = Vector3.new(0, root.AssemblyMass * workspace.Gravity * chaosLiftFactor, 0)
+end
+
+local function activateChaosEvent(eventName: string, durationSeconds: number, triggeredBy: string)
+	local duration = math.max(1, math.floor(tonumber(durationSeconds) or 1))
+	activeChaosUntil = os.clock() + duration
+	ReplicatedStorage:SetAttribute("ChaosEvent", eventName)
+	ReplicatedStorage:SetAttribute("ChaosEventSource", triggeredBy)
+	ReplicatedStorage:SetAttribute("ChaosEventEndsAt", workspace:GetServerTimeNow() + duration)
+
+	if chaosForceConn then
+		chaosForceConn:Disconnect()
+		chaosForceConn = nil
+	end
+	clearAllChaosForces()
+
+	if eventName == "LowGravityMeteor" then
+		local chaosDef = GameConfig.ChaosEvents.LowGravityMeteor
+		chaosLiftFactor = if chaosDef then (tonumber(chaosDef.LiftFactor) or 0.55) else 0.55
+		chaosForceConn = RunService.Heartbeat:Connect(function()
+			for _, plr in ipairs(Players:GetPlayers()) do
+				local character = plr.Character
+				local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+				if root and isInObbyArena(root.Position) then
+					ensureChaosLowG(plr)
+				else
+					clearChaosForce(plr.UserId)
+				end
+			end
+		end)
+	end
+
+	task.delay(duration, function()
+		if os.clock() + 0.05 < activeChaosUntil then
+			return
+		end
+		if chaosForceConn then
+			chaosForceConn:Disconnect()
+			chaosForceConn = nil
+		end
+		clearAllChaosForces()
+		ReplicatedStorage:SetAttribute("ChaosEvent", "")
+		ReplicatedStorage:SetAttribute("ChaosEventSource", "")
+		ReplicatedStorage:SetAttribute("ChaosEventEndsAt", 0)
+	end)
+end
+
 -- ZeroGravity is arena-scoped via VectorForce (not workspace.Gravity)
 local arenaZeroGForces: { [number]: { Force: VectorForce, Att: Attachment } } = {}
 local ZERO_G_LIFT = 0.52 -- counteract 52% of gravity → ~48% effective weight
@@ -658,7 +776,7 @@ local function clearAllArenaZeroG()
 	end
 end
 
-local function isInObbyArena(pos: Vector3): boolean
+isInObbyArena = function(pos: Vector3): boolean
 	local root = workspace:FindFirstChild("PlayerObbies")
 	if not root then
 		return false
@@ -727,6 +845,7 @@ end
 
 Players.PlayerRemoving:Connect(function(player)
 	clearArenaZeroG(player.UserId)
+	clearChaosForce(player.UserId)
 end)
 
 task.spawn(function()
@@ -753,6 +872,10 @@ task.spawn(function()
 					end
 				end
 			end)
+		elseif chosen.Id == "LowGravityMeteor" then
+			local chaosDef = GameConfig.ChaosEvents.LowGravityMeteor
+			local chaosDuration = if chaosDef then (tonumber(chaosDef.DurationSeconds) or GameConfig.ArenaEvents.DurationSeconds) else GameConfig.ArenaEvents.DurationSeconds
+			activateChaosEvent("LowGravityMeteor", chaosDuration, "ArenaSurge")
 		end
 
 		for _, plr in ipairs(Players:GetPlayers()) do
@@ -772,6 +895,50 @@ task.spawn(function()
 		workspace:SetAttribute("ArenaEventEndsAt", 0)
 	end
 end)
+
+-- Course Verification (marks a lane as skill-checked; cannot be bought)
+verifyCourseFunc.OnServerInvoke = function(player: Player): (boolean, string)
+	local profile = DataManager.GetProfile(player)
+	if not profile then
+		return false, "Profile still loading."
+	end
+
+	if DataManager.IsProfileBusy(player) then
+		return false, "Please wait for current save to finish."
+	end
+
+	local segments = if type(profile.ObbySegments) == "table" then profile.ObbySegments else {}
+	local minPieces = tonumber(GameConfig.CourseVerification.MinPieces) or 5
+	if #segments < minPieces then
+		return false, ("Need at least %d pieces to verify (have %d)."):format(minPieces, #segments)
+	end
+
+	if profile.CourseVerified == true then
+		return true, "Course already verified."
+	end
+
+	DataManager.SetProfileBusy(player, true)
+	local prevVerified = profile.CourseVerified == true
+	local prevTrophies = profile.Currency.Trophies or 0
+	local bonus = math.max(0, math.floor(tonumber(GameConfig.CourseVerification.TrophyBonus) or 0))
+
+	profile.CourseVerified = true
+	profile.Currency.Trophies = prevTrophies + bonus
+
+	local saved = DataManager.SaveProfileNow(player)
+	if not saved then
+		profile.CourseVerified = prevVerified
+		profile.Currency.Trophies = prevTrophies
+		DataManager.SetProfileBusy(player, false)
+		DataManager.SyncAttributes(player)
+		return false, "Verification failed to save. Try again."
+	end
+
+	DataManager.SetProfileBusy(player, false)
+	DataManager.SyncAttributes(player)
+	feedbackEvent:FireClient(player, "Info", 0, ("Course Verified! +%d Trophies"):format(bonus))
+	return true, ("Course verified (+%d Trophies)."):format(bonus)
+end
 
 -- Live NPC Visitor Runners (Keep player lanes alive even in small servers)
 local NPC_COOLDOWN_SECONDS = 180
