@@ -17,9 +17,9 @@ local ABILITY_COOLDOWN = 1.5
 
 local PIECE_SPECS: { [string]: { Size: Vector3, Color: Color3, YOffset: number } } = {
 	StoneBlock = {
-		Size = Vector3.new(10, 2, 10),
+		Size = Vector3.new(10, 1, 10),
 		Color = Color3.fromRGB(130, 134, 142),
-		YOffset = 1.5,
+		YOffset = 0.6,
 	},
 	HeavyPushGate = {
 		Size = Vector3.new(10, 10, 3),
@@ -227,7 +227,7 @@ local function rebuildPlayerObby(player: Player)
 	local finishPad = Instance.new("Part")
 	finishPad.Name = "FinishTrophyPad"
 	finishPad.Size = Vector3.new(12, 1.5, 12)
-	finishPad.Position = origin + Vector3.new(0, 3, finishZ)
+	finishPad.Position = origin + Vector3.new(0, 1.25, finishZ)
 	finishPad.Anchored = true
 	finishPad.Material = Enum.Material.Neon
 	finishPad.Color = Color3.fromRGB(255, 205, 50)
