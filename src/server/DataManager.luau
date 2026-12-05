@@ -537,6 +537,125 @@ function DataManager.ClaimCompletedForge(player: Player, slotIndex: number): (bo
 	return true, ("Claimed %s!"):format(tostring(recipe.Label or entry.RecipeId))
 end
 
+function DataManager.HasProcessedReceipt(player: Player, receiptId: string): boolean
+	if type(receiptId) ~= "string" or receiptId == "" then
+		return false
+	end
+	local profile = profilesByUserId[player.UserId]
+	if not profile then
+		return false
+	end
+	if type(profile.ProcessedReceipts) ~= "table" then
+		profile.ProcessedReceipts = {}
+	end
+	return profile.ProcessedReceipts[receiptId] == true
+end
+
+function DataManager.ApplyDevProductGrant(
+	player: Player,
+	receiptId: string,
+	mutateFn: (profile: any) -> boolean
+): boolean
+	if type(receiptId) ~= "string" or receiptId == "" then
+		return false
+	end
+	if type(mutateFn) ~= "function" then
+		return false
+	end
+
+	if DataManager.HasProcessedReceipt(player, receiptId) then
+		return true
+	end
+
+	local waitDeadline = os.clock() + 5.0
+	while player.Parent and DataManager.IsProfileBusy(player) and os.clock() < waitDeadline do
+		task.wait(0.1)
+	end
+
+	local profile = profilesByUserId[player.UserId]
+	if not profile or not player.Parent then
+		return false
+	end
+	if DataManager.IsProfileBusy(player) then
+		return false
+	end
+
+	if type(profile.ProcessedReceipts) ~= "table" then
+		profile.ProcessedReceipts = {}
+	end
+	if type(profile.Materials) ~= "table" then
+		profile.Materials = createEmptyMaterials()
+	end
+	if type(profile.Ores) ~= "table" then
+		profile.Ores = { Iron = 0, Titanium = 0, Obsidian = 0 }
+	end
+	if type(profile.ForgeQueue) ~= "table" then
+		profile.ForgeQueue = {}
+	end
+	if type(profile.BlueprintInventory) ~= "table" then
+		profile.BlueprintInventory = {}
+	end
+	if type(profile.UnlockedRelics) ~= "table" then
+		profile.UnlockedRelics = {}
+	end
+	if type(profile.Currency) ~= "table" then
+		profile.Currency = { Trophies = 0 }
+	end
+
+	-- Idempotent re-check after wait
+	if profile.ProcessedReceipts[receiptId] == true then
+		return true
+	end
+
+	DataManager.SetProfileBusy(player, true)
+
+	local prevTrophies = profile.Currency.Trophies or 0
+	local prevOres = table.clone(profile.Ores)
+	local prevMaterials = table.clone(profile.Materials)
+	local prevQueue = table.clone(profile.ForgeQueue)
+	local prevMaxSlots = tonumber(profile.MaxForgeSlots) or 2
+	local prevBlueprints = table.clone(profile.BlueprintInventory)
+	local prevRelics = table.clone(profile.UnlockedRelics)
+	local prevMutated = table.clone(if type(profile.MutatedOres) == "table" then profile.MutatedOres else {})
+
+	local okMutate, appliedOrErr = pcall(mutateFn, profile)
+	if not okMutate or appliedOrErr ~= true then
+		profile.Currency.Trophies = prevTrophies
+		profile.Ores = prevOres
+		profile.Materials = prevMaterials
+		profile.ForgeQueue = prevQueue
+		profile.MaxForgeSlots = prevMaxSlots
+		profile.BlueprintInventory = prevBlueprints
+		profile.UnlockedRelics = prevRelics
+		profile.MutatedOres = prevMutated
+		DataManager.SetProfileBusy(player, false)
+		DataManager.SyncAttributes(player)
+		return false
+	end
+
+	profile.ProcessedReceipts[receiptId] = true
+
+	local saved = DataManager.SaveProfileNow(player)
+	if not saved then
+		profile.ProcessedReceipts[receiptId] = nil
+		profile.Currency.Trophies = prevTrophies
+		profile.Ores = prevOres
+		profile.Materials = prevMaterials
+		profile.ForgeQueue = prevQueue
+		profile.MaxForgeSlots = prevMaxSlots
+		profile.BlueprintInventory = prevBlueprints
+		profile.UnlockedRelics = prevRelics
+		profile.MutatedOres = prevMutated
+		DataManager.SetProfileBusy(player, false)
+		DataManager.SyncAttributes(player)
+		return false
+	end
+
+	DataManager.SetProfileBusy(player, false)
+	DataManager.SyncAttributes(player)
+	return true
+end
+
 function DataManager.GetPendingOffline(player: Player)
 	local profile = profilesByUserId[player.UserId]
 	if not profile or not profile.PendingOffline or profile.PendingOffline.Trophies <= 0 then

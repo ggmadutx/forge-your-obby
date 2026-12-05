@@ -168,7 +168,10 @@ mineEvent.OnServerEvent:Connect(function(player: Player, nodeId: any)
 		local pickaxeTier = if type(profile.Upgrades) == "table" then (tonumber(profile.Upgrades.PickaxeTier) or 1) else 1
 		local pickaxeBonus = GameConfig.GetPickaxeBonus(pickaxeTier)
 		local eventMult = if workspace:GetAttribute("ActiveArenaEvent") == "DoubleOreStorm" then 2 else 1
-		local finalYield = math.max(1, math.floor((awardedYield + pickaxeBonus) * eventMult + 0.5))
+		local passMult = if player:GetAttribute("Gamepass_DoubleOre") == true
+			then (tonumber(GameConfig.Monetization.DoubleOreMultiplier) or 2)
+			else 1
+		local finalYield = math.max(1, math.floor((awardedYield + pickaxeBonus) * eventMult * passMult + 0.5))
 
 		DataManager.AddMaterial(profile, node.OreType, finalYield)
 		DataManager.SyncAttributes(player)

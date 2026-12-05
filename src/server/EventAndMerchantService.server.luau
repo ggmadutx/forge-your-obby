@@ -742,6 +742,13 @@ local function activateChaosEvent(eventName: string, durationSeconds: number, tr
 		end)
 	end
 
+	for _, plr in ipairs(Players:GetPlayers()) do
+		local chaosDef = GameConfig.ChaosEvents[eventName]
+		local label = if chaosDef then tostring(chaosDef.Name or eventName) else eventName
+		local desc = if chaosDef then tostring(chaosDef.Desc or "") else ""
+		feedbackEvent:FireClient(plr, "ArenaEventStarted", label, desc ~= "" and desc or ("Triggered by " .. triggeredBy))
+	end
+
 	task.delay(duration, function()
 		if os.clock() + 0.05 < activeChaosUntil then
 			return
@@ -756,6 +763,22 @@ local function activateChaosEvent(eventName: string, durationSeconds: number, tr
 		ReplicatedStorage:SetAttribute("ChaosEventEndsAt", 0)
 	end)
 end
+
+-- MonetizationService / other systems request chaos without touching Workspace.Gravity
+local chaosRequestBindable = ServerScriptService:FindFirstChild("ActivateChaosEvent") :: BindableEvent?
+if not chaosRequestBindable then
+	chaosRequestBindable = Instance.new("BindableEvent")
+	chaosRequestBindable.Name = "ActivateChaosEvent"
+	chaosRequestBindable.Parent = ServerScriptService
+end
+chaosRequestBindable.Event:Connect(function(eventName: any, durationSeconds: any, triggeredBy: any)
+	if type(eventName) ~= "string" or eventName == "" then
+		return
+	end
+	local duration = tonumber(durationSeconds) or 60
+	local source = if type(triggeredBy) == "string" and triggeredBy ~= "" then triggeredBy else "Unknown"
+	activateChaosEvent(eventName, duration, source)
+end)
 
 -- ZeroGravity is arena-scoped via VectorForce (not workspace.Gravity)
 local arenaZeroGForces: { [number]: { Force: VectorForce, Att: Attachment } } = {}

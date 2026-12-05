@@ -352,11 +352,36 @@ GameConfig.ChaosEvents = {
 		Name = "LOW GRAVITY METEOR",
 		Desc = "Chaos low-g surge across the Obby Arena!",
 	},
+	TrophyFrenzy = {
+		DurationSeconds = 300,
+		TrophyMultiplier = 2.0,
+		Name = "TROPHY FRENZY",
+		Desc = "Server-wide 2x trophy payouts!",
+	},
 }
 
 GameConfig.CourseVerification = {
 	MinPieces = 5,
 	TrophyBonus = 3,
+}
+
+-- Replace placeholder IDs with live Roblox catalog IDs before publish
+GameConfig.Monetization = {
+	Gamepasses = {
+		ArchitectVip = 000000001, -- +25% trophies, +1 forge slot
+		DoubleOre = 000000002, -- 2x mined materials
+	},
+	DevProducts = {
+		TrophyBundleSmall = 100000001, -- +50 Trophies
+		ChaosLowGravity = 100000002, -- 180s Low-Gravity Meteor
+		ChaosTrophyFrenzy = 100000003, -- 300s Trophy Frenzy
+		InstantForgeFinish = 100000004, -- Finish first non-unbuyable forge job
+	},
+	ArchitectVipTrophyMultiplier = 1.25,
+	DoubleOreMultiplier = 2.0,
+	TrophyBundleAmount = 50,
+	ChaosLowGravitySeconds = 180,
+	ChaosTrophyFrenzySeconds = 300,
 }
 
 GameConfig.Offline = {

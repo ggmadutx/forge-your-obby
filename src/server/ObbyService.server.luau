@@ -369,9 +369,20 @@ local function tryCompleteRun(runner: Player)
 	end
 
 	local rebirthMult = GameConfig.GetRebirthTrophyMultiplier(tonumber(runnerProfile.Rebirths) or 0)
-	local reward = math.max(1, math.floor(mutationSum * ringMult * rebirthMult + 0.5))
+	local vipMult = if runner:GetAttribute("Gamepass_ArchitectVip") == true
+		then (tonumber(GameConfig.Monetization.ArchitectVipTrophyMultiplier) or 1.25)
+		else 1
+	local reward = math.max(1, math.floor(mutationSum * ringMult * rebirthMult * vipMult + 0.5))
 	if workspace:GetAttribute("ActiveArenaEvent") == "SolarFlare" then
 		reward = math.max(1, math.floor(reward * 1.5 + 0.5))
+	end
+	if ReplicatedStorage:GetAttribute("ChaosEvent") == "TrophyFrenzy" then
+		local frenzyMult = 2.0
+		local frenzyDef = GameConfig.ChaosEvents.TrophyFrenzy
+		if frenzyDef and tonumber(frenzyDef.TrophyMultiplier) then
+			frenzyMult = tonumber(frenzyDef.TrophyMultiplier) :: number
+		end
+		reward = math.max(1, math.floor(reward * frenzyMult + 0.5))
 	end
 
 	local roundedTime = math.floor(elapsed * 100 + 0.5) / 100
