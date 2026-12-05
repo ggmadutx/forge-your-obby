@@ -1,0 +1,1012 @@
+--!strict
+local PhysicsService = game:GetService("PhysicsService")
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local ServerScriptService = game:GetService("ServerScriptService")
+
+local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
+local Remotes = require(ReplicatedStorage.Shared.Remotes)
+local DataManager = require(ServerScriptService.Server.DataManager)
+
+local NPC_COLLISION_GROUP = "NpcVisitor"
+local PLAYER_COLLISION_GROUP = "Players"
+do
+	pcall(function()
+		PhysicsService:RegisterCollisionGroup(NPC_COLLISION_GROUP)
+	end)
+	pcall(function()
+		PhysicsService:RegisterCollisionGroup(PLAYER_COLLISION_GROUP)
+	end)
+	pcall(function()
+		PhysicsService:CollisionGroupSetCollidable(NPC_COLLISION_GROUP, PLAYER_COLLISION_GROUP, false)
+		PhysicsService:CollisionGroupSetCollidable(NPC_COLLISION_GROUP, NPC_COLLISION_GROUP, false)
+	end)
+end
+
+local function assignPlayerCollisionGroup(character: Model)
+	for _, desc in ipairs(character:GetDescendants()) do
+		if desc:IsA("BasePart") then
+			desc.CollisionGroup = PLAYER_COLLISION_GROUP
+		end
+	end
+	character.DescendantAdded:Connect(function(desc)
+		if desc:IsA("BasePart") then
+			desc.CollisionGroup = PLAYER_COLLISION_GROUP
+		end
+	end)
+end
+
+local function bindPlayerCollision(player: Player)
+	if player.Character then
+		assignPlayerCollisionGroup(player.Character)
+	end
+	player.CharacterAdded:Connect(assignPlayerCollisionGroup)
+end
+
+for _, plr in ipairs(Players:GetPlayers()) do
+	bindPlayerCollision(plr)
+end
+Players.PlayerAdded:Connect(bindPlayerCollision)
+
+-- Shared server-side BindableEvent helpers
+local rebirthBindable = ServerScriptService:FindFirstChild("PlayerRebirthedEvent") :: BindableEvent?
+if not rebirthBindable then
+	rebirthBindable = Instance.new("BindableEvent")
+	rebirthBindable.Name = "PlayerRebirthedEvent"
+	rebirthBindable.Parent = ServerScriptService
+end
+
+local runEngagedBindable = ServerScriptService:FindFirstChild("ObbyRunEngaged") :: BindableEvent?
+if not runEngagedBindable then
+	runEngagedBindable = Instance.new("BindableEvent")
+	runEngagedBindable.Name = "ObbyRunEngaged"
+	runEngagedBindable.Parent = ServerScriptService
+end
+
+-- [ownerUserId][runnerUserId] = true after guest finishes that owner's course.
+-- Cleared only when the owner (or runner) leaves — not on ClearObby/Rebirth —
+-- so earned LikeObby eligibility survives course wipe until LikedOwnerIds claims it.
+local engagedRunnersByOwnerId: { [number]: { [number]: boolean } } = {}
+
+runEngagedBindable.Event:Connect(function(runnerUserId: any, ownerUserId: any)
+	local runnerId = tonumber(runnerUserId)
+	local ownerId = tonumber(ownerUserId)
+	if not runnerId or not ownerId or runnerId == ownerId then
+		return
+	end
+	engagedRunnersByOwnerId[ownerId] = engagedRunnersByOwnerId[ownerId] or {}
+	engagedRunnersByOwnerId[ownerId][runnerId] = true
+end)
+
+Players.PlayerRemoving:Connect(function(player)
+	local userId = player.UserId
+	for ownerId, runners in pairs(engagedRunnersByOwnerId) do
+		runners[userId] = nil
+		if ownerId == userId then
+			engagedRunnersByOwnerId[ownerId] = nil
+		end
+	end
+end)
+
+local claimOfflineFunc = Remotes.GetFunction("ClaimOfflineRewards")
+local buyMerchantFunc = Remotes.GetFunction("BuyMerchantItem")
+local giftPieceFunc = Remotes.GetFunction("GiftObbyPiece")
+local likeFunc = Remotes.GetFunction("LikeObby")
+local buyUpgradeFunc = Remotes.GetFunction("BuyUpgrade")
+local equipTrailFunc = Remotes.GetFunction("EquipTrail")
+local rebirthFunc = Remotes.GetFunction("Rebirth")
+local feedbackEvent = Remotes.GetEvent("ObbyFeedback")
+
+local function getCurrentRotationIndex(): number
+	return math.floor(workspace:GetServerTimeNow() / GameConfig.Merchant.RotationSeconds)
+end
+
+local function getActiveMerchantCatalog(rotationIdx: number)
+	-- Deterministic pseudo-random selection of 3 rotating items per 5-minute window
+	local rng = Random.new(rotationIdx * 7919 + 101)
+	local pool = table.clone(GameConfig.Merchant.Items)
+	for i = #pool, 2, -1 do
+		local j = rng:NextInteger(1, i)
+		pool[i], pool[j] = pool[j], pool[i]
+	end
+	return { pool[1], pool[2], pool[3] }
+end
+
+-- 1. Offline Reward Claim
+claimOfflineFunc.OnServerInvoke = function(player: Player): (boolean, string)
+	local claimed = DataManager.ClaimOfflineRewards(player)
+	if not claimed then
+		return false, "No offline rewards waiting."
+	end
+	return true, ("Claimed +%d Trophies & +%d Iron from %d offline visitor runs!"):format(
+		claimed.Trophies,
+		claimed.Iron,
+		claimed.Runs
+	)
+end
+
+-- 2. 5-Minute Rotating Forge Merchant Purchase
+buyMerchantFunc.OnServerInvoke = function(player: Player, itemId: any): (boolean, string)
+	if type(itemId) ~= "string" then
+		return false, "Invalid merchant item."
+	end
+
+	if DataManager.IsClaimingOffline(player) then
+		return false, "Offline rewards still settling. Try again in a moment."
+	end
+
+	local profile = DataManager.GetProfile(player)
+	if not profile then
+		return false, "Profile still loading."
+	end
+
+	local rotIdx = getCurrentRotationIndex()
+	local activeItems = getActiveMerchantCatalog(rotIdx)
+	local selectedItem = nil
+	for _, entry in ipairs(activeItems) do
+		if entry.Id == itemId then
+			selectedItem = entry
+			break
+		end
+	end
+
+	if not selectedItem then
+		return false, "Item is not in the current 5-minute stock!"
+	end
+
+	profile.MerchantPurchases = profile.MerchantPurchases or { Rotation = rotIdx, Counts = {} }
+	if profile.MerchantPurchases.Rotation ~= rotIdx then
+		profile.MerchantPurchases.Rotation = rotIdx
+		profile.MerchantPurchases.Counts = {}
+	end
+
+	local bought = profile.MerchantPurchases.Counts[itemId] or 0
+	if bought >= selectedItem.BaseStock then
+		return false, "Sold out for this rotation! Wait for next stock drop."
+	end
+
+	if profile.Currency.Trophies < selectedItem.TrophyCost then
+		return false, ("Need %d Trophies (have %d)."):format(selectedItem.TrophyCost, profile.Currency.Trophies)
+	end
+
+	if DataManager.IsProfileBusy(player) then
+		return false, "Please wait for current save to finish."
+	end
+	DataManager.SetProfileBusy(player, true)
+
+	local prevTrophies = profile.Currency.Trophies
+	local prevBought = bought
+	local prevObs = profile.Ores.Obsidian or 0
+	local prevTi = profile.Ores.Titanium or 0
+	local prevBp = profile.BlueprintInventory[itemId] or 0
+
+	profile.Currency.Trophies -= selectedItem.TrophyCost
+	profile.MerchantPurchases.Counts[itemId] = bought + 1
+
+	if itemId == "VoidCrystalPack" then
+		profile.Ores.Obsidian = prevObs + 5
+		profile.Ores.Titanium = prevTi + 10
+	else
+		profile.BlueprintInventory[itemId] = prevBp + 1
+	end
+
+	local saved = DataManager.SaveProfileNow(player)
+	if not saved then
+		profile.Currency.Trophies = prevTrophies
+		profile.MerchantPurchases.Counts[itemId] = prevBought
+		if itemId == "VoidCrystalPack" then
+			profile.Ores.Obsidian = math.max(0, (profile.Ores.Obsidian or 0) - 5)
+			profile.Ores.Titanium = math.max(0, (profile.Ores.Titanium or 0) - 10)
+		else
+			local curBp = profile.BlueprintInventory[itemId] or 0
+			profile.BlueprintInventory[itemId] = if curBp > 1 then curBp - 1 else nil
+		end
+		DataManager.SetProfileBusy(player, false)
+		DataManager.SyncAttributes(player)
+		return false, "Purchase failed to save. Please try again."
+	end
+
+	DataManager.SetProfileBusy(player, false)
+	DataManager.SyncAttributes(player)
+	return true, ("Purchased %s from Forge Merchant!"):format(selectedItem.Label)
+end
+
+-- 3. Blueprint Gifting Between Online Players
+local giftingByUserId: { [number]: boolean } = {}
+
+giftPieceFunc.OnServerInvoke = function(player: Player, targetUserId: any, pieceType: any): (boolean, string)
+	local recipientId = tonumber(targetUserId)
+	if not recipientId or recipientId == player.UserId or type(pieceType) ~= "string" then
+		return false, "Select another player and a valid blueprint."
+	end
+
+	if not GameConfig.ObbyPieces[pieceType] then
+		return false, "Invalid obby piece blueprint."
+	end
+
+	local senderProfile = DataManager.GetProfile(player)
+	local recipient = Players:GetPlayerByUserId(recipientId)
+	local recipientProfile = if recipient then DataManager.GetProfile(recipient) else nil
+	if not senderProfile or not recipient or not recipientProfile then
+		return false, "Recipient must be in your server."
+	end
+
+	local held = senderProfile.BlueprintInventory[pieceType] or 0
+	if held <= 0 then
+		return false, ("You don't have a stored %s blueprint to gift!"):format(pieceType)
+	end
+
+	if giftingByUserId[player.UserId] or giftingByUserId[recipientId] then
+		return false, "Blueprint transfer already in progress."
+	end
+
+	if DataManager.IsProfileBusy(player) or DataManager.IsProfileBusy(recipient) then
+		return false, "A save or transfer is already in progress. Please wait."
+	end
+
+	giftingByUserId[player.UserId] = true
+	giftingByUserId[recipientId] = true
+	DataManager.SetProfileBusy(player, true)
+	DataManager.SetProfileBusy(recipient, true)
+
+	-- Debit sender first so a leave mid-transfer cannot duplicate the blueprint
+	senderProfile.BlueprintInventory[pieceType] = math.max(0, held - 1)
+	local senderSaved = DataManager.SaveProfileNow(player)
+	if not senderSaved then
+		senderProfile.BlueprintInventory[pieceType] = held
+		DataManager.SetProfileBusy(player, false)
+		DataManager.SetProfileBusy(recipient, false)
+		giftingByUserId[player.UserId] = nil
+		giftingByUserId[recipientId] = nil
+		DataManager.SyncAttributes(player)
+		return false, "Gift failed to save on your profile. Transfer cancelled."
+	end
+
+	local prevRecipientHeld = recipientProfile.BlueprintInventory[pieceType] or 0
+	recipientProfile.BlueprintInventory[pieceType] = prevRecipientHeld + 1
+	local recipientSaved = DataManager.SaveProfileNow(recipient)
+	if not recipientSaved then
+		recipientProfile.BlueprintInventory[pieceType] = prevRecipientHeld
+		senderProfile.BlueprintInventory[pieceType] = held
+		local refundedSaved = DataManager.SaveProfileNow(player)
+		DataManager.SetProfileBusy(recipient, false)
+		giftingByUserId[recipientId] = nil
+		DataManager.SyncAttributes(recipient)
+		if refundedSaved then
+			DataManager.SetProfileBusy(player, false)
+			giftingByUserId[player.UserId] = nil
+			DataManager.SyncAttributes(player)
+			return false, "Recipient save failed. Blueprint restored."
+		end
+		-- Keep memory at disk debit so Place cannot spend a phantom blueprint; retry refund in background
+		senderProfile.BlueprintInventory[pieceType] = math.max(0, held - 1)
+		DataManager.SyncAttributes(player)
+		task.spawn(function()
+			local deadline = os.clock() + 12.0
+			while player.Parent and os.clock() < deadline do
+				senderProfile.BlueprintInventory[pieceType] = held
+				if DataManager.SaveProfileNow(player) then
+					DataManager.SetProfileBusy(player, false)
+					giftingByUserId[player.UserId] = nil
+					DataManager.SyncAttributes(player)
+					return
+				end
+				senderProfile.BlueprintInventory[pieceType] = math.max(0, held - 1)
+				task.wait(0.4)
+			end
+			DataManager.SetProfileBusy(player, false)
+			giftingByUserId[player.UserId] = nil
+		end)
+		return false, "Recipient save failed; refund still flushing. Stay in-server—do not rejoin."
+	end
+
+	DataManager.SetProfileBusy(player, false)
+	DataManager.SetProfileBusy(recipient, false)
+	giftingByUserId[player.UserId] = nil
+	giftingByUserId[recipientId] = nil
+	DataManager.SyncAttributes(player)
+	DataManager.SyncAttributes(recipient)
+	feedbackEvent:FireClient(recipient, "GiftReceived", player.Name, pieceType)
+	return true, ("Gifted %s blueprint to %s!"):format(pieceType, recipient.Name)
+end
+
+-- 4. Upvote another player's obby (once per owner)
+likeFunc.OnServerInvoke = function(player: Player, targetOwnerId: any): (boolean, string)
+	local ownerId = tonumber(targetOwnerId)
+	if not ownerId or ownerId == player.UserId then
+		return false, "You can only upvote another player's obby!"
+	end
+
+	local runnerProfile = DataManager.GetProfile(player)
+	local ownerPlayer = Players:GetPlayerByUserId(ownerId)
+	local ownerProfile = if ownerPlayer then DataManager.GetProfile(ownerPlayer) else nil
+	if not runnerProfile or not ownerProfile or not ownerPlayer then
+		return false, "Course owner is not in this server."
+	end
+
+	-- Engagement survives ClearObby/Rebirth; allow claim even if the course was wiped after the finish
+	local engaged = engagedRunnersByOwnerId[ownerId]
+	if not engaged or not engaged[player.UserId] then
+		return false, "Finish running this player's obby before upvoting it!"
+	end
+
+	local key = tostring(ownerId)
+	if runnerProfile.LikedOwnerIds[key] then
+		return false, ("Already upvoted %s's obby!"):format(ownerPlayer.Name)
+	end
+
+	if DataManager.IsProfileBusy(player) or DataManager.IsProfileBusy(ownerPlayer) then
+		return false, "Please wait a moment and try upvoting again."
+	end
+
+	DataManager.SetProfileBusy(player, true)
+	DataManager.SetProfileBusy(ownerPlayer, true)
+
+	local prevLikes = ownerProfile.ObbyLikes
+	local prevOwnerTrophies = ownerProfile.Currency.Trophies
+	ownerProfile.ObbyLikes = prevLikes + 1
+	ownerProfile.Currency.Trophies = prevOwnerTrophies + 1
+
+	local ownerSaved = DataManager.SaveProfileNow(ownerPlayer)
+	if not ownerSaved then
+		ownerProfile.ObbyLikes = prevLikes
+		ownerProfile.Currency.Trophies = prevOwnerTrophies
+		DataManager.SetProfileBusy(player, false)
+		DataManager.SetProfileBusy(ownerPlayer, false)
+		DataManager.SyncAttributes(ownerPlayer)
+		return false, "Could not save upvote royalty. Please try again."
+	end
+
+	runnerProfile.LikedOwnerIds[key] = true
+	local likerSaved = DataManager.SaveProfileNow(player)
+	if not likerSaved then
+		runnerProfile.LikedOwnerIds[key] = nil
+		ownerProfile.ObbyLikes = prevLikes
+		ownerProfile.Currency.Trophies = prevOwnerTrophies
+		local ownerRefunded = DataManager.SaveProfileNow(ownerPlayer)
+		if not ownerRefunded then
+			-- Disk still has the royalty; keep memory aligned and persist the like before releasing busy
+			ownerProfile.ObbyLikes = prevLikes + 1
+			ownerProfile.Currency.Trophies = prevOwnerTrophies + 1
+			runnerProfile.LikedOwnerIds[key] = true
+			local likeDeadline = os.clock() + 12.0
+			local likePersisted = false
+			while player.Parent and os.clock() < likeDeadline do
+				if DataManager.SaveProfileNow(player) then
+					likePersisted = true
+					break
+				end
+				task.wait(0.35)
+			end
+			DataManager.SetProfileBusy(ownerPlayer, false)
+			DataManager.SyncAttributes(player)
+			DataManager.SyncAttributes(ownerPlayer)
+			feedbackEvent:FireClient(ownerPlayer, "CreatorRoyalty", 1, player.Name .. " (Upvote)")
+			if likePersisted then
+				DataManager.SetProfileBusy(player, false)
+				return true, ("Upvoted %s's obby! (%d Likes)"):format(ownerPlayer.Name, ownerProfile.ObbyLikes)
+			end
+			-- Keep liker busy while background retries so leave waits; LikedOwnerIds blocks in-session re-upvote
+			task.spawn(function()
+				local retryDeadline = os.clock() + 15.0
+				while player.Parent and os.clock() < retryDeadline do
+					if DataManager.SaveProfileNow(player) then
+						break
+					end
+					task.wait(0.5)
+				end
+				DataManager.SetProfileBusy(player, false)
+			end)
+			return false, "Royalty saved, but like record is still flushing. Stay in-server—do not rejoin yet."
+		end
+		DataManager.SetProfileBusy(player, false)
+		DataManager.SetProfileBusy(ownerPlayer, false)
+		DataManager.SyncAttributes(player)
+		DataManager.SyncAttributes(ownerPlayer)
+		return false, "Could not finalize upvote record. Please try again."
+	end
+
+	DataManager.SetProfileBusy(player, false)
+	DataManager.SetProfileBusy(ownerPlayer, false)
+	DataManager.SyncAttributes(player)
+	DataManager.SyncAttributes(ownerPlayer)
+	feedbackEvent:FireClient(ownerPlayer, "CreatorRoyalty", 1, player.Name .. " (Upvote)")
+	return true, ("Upvoted %s's obby! (%d Likes)"):format(ownerPlayer.Name, ownerProfile.ObbyLikes)
+end
+
+-- 5. Permanent trophy upgrades
+buyUpgradeFunc.OnServerInvoke = function(player: Player, upgradeId: any): (boolean, string)
+	if type(upgradeId) ~= "string" then
+		return false, "Invalid upgrade."
+	end
+
+	if DataManager.IsClaimingOffline(player) then
+		return false, "Offline rewards still settling. Try again in a moment."
+	end
+
+	local def = GameConfig.Upgrades[upgradeId]
+	if type(def) ~= "table" then
+		return false, "Unknown upgrade."
+	end
+
+	local profile = DataManager.GetProfile(player)
+	if not profile then
+		return false, "Profile still loading."
+	end
+
+	local currentTier = tonumber(profile.Upgrades[upgradeId]) or 1
+	if currentTier >= def.MaxTier then
+		return false, "Already at max tier."
+	end
+
+	local nextTier = currentTier + 1
+	local cost = def.Costs[nextTier]
+	if type(cost) ~= "number" or cost ~= cost or cost < 0 then
+		return false, "Upgrade unavailable."
+	end
+
+	if profile.Currency.Trophies < cost then
+		return false, ("Need %d Trophies (have %d)."):format(cost, profile.Currency.Trophies)
+	end
+
+	if DataManager.IsProfileBusy(player) then
+		return false, "Please wait for current save to finish."
+	end
+	DataManager.SetProfileBusy(player, true)
+
+	local prevTrophies = profile.Currency.Trophies
+	local prevTier = currentTier
+	profile.Currency.Trophies -= cost
+	profile.Upgrades[upgradeId] = currentTier + 1
+
+	local saved = DataManager.SaveProfileNow(player)
+	if not saved then
+		profile.Currency.Trophies = prevTrophies
+		profile.Upgrades[upgradeId] = prevTier
+		DataManager.SetProfileBusy(player, false)
+		DataManager.SyncAttributes(player)
+		return false, "Upgrade failed to save. Please try again."
+	end
+
+	DataManager.SetProfileBusy(player, false)
+	DataManager.SyncAttributes(player)
+	return true, ("%s upgraded to Tier %d!"):format(def.Name, currentTier + 1)
+end
+
+-- 6. Buy / equip cosmetic trails
+equipTrailFunc.OnServerInvoke = function(player: Player, trailId: any): (boolean, string)
+	if type(trailId) ~= "string" then
+		return false, "Invalid trail."
+	end
+
+	if DataManager.IsClaimingOffline(player) then
+		return false, "Offline rewards still settling. Try again in a moment."
+	end
+
+	local trailDef = GameConfig.Trails[trailId]
+	if type(trailDef) ~= "table" then
+		return false, "Unknown trail."
+	end
+
+	local profile = DataManager.GetProfile(player)
+	if not profile then
+		return false, "Profile still loading."
+	end
+
+	if trailId == "None" then
+		if DataManager.IsProfileBusy(player) then
+			return false, "Please wait for current save to finish."
+		end
+		DataManager.SetProfileBusy(player, true)
+		local prevEquipped = profile.EquippedTrail
+		profile.EquippedTrail = "None"
+		local saved = DataManager.SaveProfileNow(player)
+		if not saved then
+			profile.EquippedTrail = prevEquipped
+			DataManager.SetProfileBusy(player, false)
+			DataManager.SyncAttributes(player)
+			return false, "Trail update failed to save. Please try again."
+		end
+		DataManager.SetProfileBusy(player, false)
+		DataManager.SyncAttributes(player)
+		return true, "Trail unequipped."
+	end
+
+	if profile.OwnedTrails[trailId] ~= true then
+		local cost = tonumber(trailDef.Cost) or 0
+		if profile.Currency.Trophies < cost then
+			return false, ("Need %d Trophies for %s."):format(cost, trailDef.Name)
+		end
+	end
+
+	if DataManager.IsProfileBusy(player) then
+		return false, "Please wait for current save to finish."
+	end
+	DataManager.SetProfileBusy(player, true)
+
+	local prevTrophies = profile.Currency.Trophies
+	local prevOwned = profile.OwnedTrails[trailId] == true
+	local prevEquipped = profile.EquippedTrail
+
+	if not prevOwned then
+		profile.Currency.Trophies -= trailDef.Cost
+		profile.OwnedTrails[trailId] = true
+	end
+	profile.EquippedTrail = trailId
+
+	local saved = DataManager.SaveProfileNow(player)
+	if not saved then
+		profile.Currency.Trophies = prevTrophies
+		profile.OwnedTrails[trailId] = if prevOwned then true else nil
+		profile.EquippedTrail = prevEquipped
+		DataManager.SetProfileBusy(player, false)
+		DataManager.SyncAttributes(player)
+		return false, "Trail update failed to save. Please try again."
+	end
+
+	DataManager.SetProfileBusy(player, false)
+	DataManager.SyncAttributes(player)
+	return true, ("Equipped %s!"):format(trailDef.Name)
+end
+
+-- 7. Soft rebirth: keep trophies/upgrades/trails/likes, reset grind loop
+rebirthFunc.OnServerInvoke = function(player: Player): (boolean, string)
+	local profile = DataManager.GetProfile(player)
+	if not profile then
+		return false, "Profile still loading."
+	end
+
+	local totalStats = (tonumber(profile.Stats.Upper) or 0)
+		+ (tonumber(profile.Stats.Lower) or 0)
+		+ (tonumber(profile.Stats.Cardio) or 0)
+	local required = GameConfig.Rebirth.RequiredTotalStats
+	if totalStats < required then
+		return false, ("Need %d total stats (have %d)."):format(required, totalStats)
+	end
+
+	if DataManager.IsProfileBusy(player) then
+		return false, "Please wait for current save to finish."
+	end
+	DataManager.SetProfileBusy(player, true)
+
+	local prevRebirths = profile.Rebirths
+	local prevStats = table.clone(profile.Stats)
+	local prevOres = table.clone(profile.Ores)
+	local prevOwnedEquip = table.clone(profile.OwnedEquipment)
+	local prevGymEquip = table.clone(profile.GymEquipment)
+	local prevAbilities = table.clone(profile.UnlockedAbilities)
+	local prevSegments = table.clone(profile.ObbySegments)
+	local prevBestTime = profile.BestTime
+	local prevBestRunner = profile.BestRunner
+
+	profile.Rebirths += 1
+	profile.Stats.Upper = 5
+	profile.Stats.Lower = 5
+	profile.Stats.Cardio = 5
+	profile.Ores.Iron = 0
+	profile.Ores.Titanium = 0
+	profile.Ores.Obsidian = 0
+	table.clear(profile.OwnedEquipment)
+	table.clear(profile.GymEquipment)
+	table.clear(profile.UnlockedAbilities)
+	table.clear(profile.ObbySegments)
+	profile.BestTime = 0
+	profile.BestRunner = ""
+
+	local saved = DataManager.SaveProfileNow(player)
+	if not saved then
+		profile.Rebirths = prevRebirths
+		profile.Stats = prevStats
+		profile.Ores = prevOres
+		profile.OwnedEquipment = prevOwnedEquip
+		profile.GymEquipment = prevGymEquip
+		profile.UnlockedAbilities = prevAbilities
+		profile.ObbySegments = prevSegments
+		profile.BestTime = prevBestTime
+		profile.BestRunner = prevBestRunner
+		DataManager.SetProfileBusy(player, false)
+		DataManager.SyncAttributes(player)
+		return false, "Failed to save Rebirth. Please try again."
+	end
+
+	DataManager.SetProfileBusy(player, false)
+	DataManager.SyncAttributes(player)
+	rebirthBindable:Fire(player)
+	return true, ("Rebirth complete! Now R%d — trophy payouts boosted."):format(profile.Rebirths)
+end
+
+-- Arena Surge Weather Events (Replicated via Workspace Attributes)
+workspace:SetAttribute("ActiveArenaEvent", "None")
+workspace:SetAttribute("ActiveArenaEventDesc", "")
+workspace:SetAttribute("ArenaEventEndsAt", 0)
+
+-- ZeroGravity is arena-scoped via VectorForce (not workspace.Gravity)
+local arenaZeroGForces: { [number]: { Force: VectorForce, Att: Attachment } } = {}
+local ZERO_G_LIFT = 0.52 -- counteract 52% of gravity → ~48% effective weight
+
+local function clearArenaZeroG(userId: number)
+	local entry = arenaZeroGForces[userId]
+	if entry then
+		entry.Force:Destroy()
+		entry.Att:Destroy()
+		arenaZeroGForces[userId] = nil
+	end
+end
+
+local function clearAllArenaZeroG()
+	for userId in pairs(arenaZeroGForces) do
+		clearArenaZeroG(userId)
+	end
+end
+
+local function isInObbyArena(pos: Vector3): boolean
+	local root = workspace:FindFirstChild("PlayerObbies")
+	if not root then
+		return false
+	end
+
+	for _, folder in ipairs(root:GetChildren()) do
+		if folder:IsA("Folder") then
+			local startPad = folder:FindFirstChild("StartPad") :: BasePart?
+			if startPad then
+				local origin = startPad.Position
+				local pieceCount = 0
+				for _, child in ipairs(folder:GetChildren()) do
+					if child:IsA("BasePart") and child:GetAttribute("SegmentIndex") ~= nil then
+						pieceCount += 1
+					end
+				end
+
+				local minX = origin.X - 10
+				local maxX = origin.X + 10
+				local minY = origin.Y - 4
+				local maxY = origin.Y + 24
+				local minZ = origin.Z - (pieceCount + 2) * 12 - 8
+				local maxZ = origin.Z + 8
+
+				if pos.X >= minX and pos.X <= maxX
+					and pos.Y >= minY and pos.Y <= maxY
+					and pos.Z >= minZ and pos.Z <= maxZ
+				then
+					return true
+				end
+			end
+		end
+	end
+
+	return false
+end
+
+local function ensureArenaZeroG(player: Player)
+	local character = player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not root then
+		clearArenaZeroG(player.UserId)
+		return
+	end
+
+	local entry = arenaZeroGForces[player.UserId]
+	if not entry or entry.Att.Parent ~= root then
+		clearArenaZeroG(player.UserId)
+		local att = Instance.new("Attachment")
+		att.Name = "ArenaZeroGAtt"
+		att.Parent = root
+
+		local force = Instance.new("VectorForce")
+		force.Name = "ArenaZeroGForce"
+		force.Attachment0 = att
+		force.RelativeTo = Enum.ActuatorRelativeTo.World
+		force.ApplyAtCenterOfMass = true
+		force.Parent = root
+
+		entry = { Force = force, Att = att }
+		arenaZeroGForces[player.UserId] = entry
+	end
+
+	entry.Force.Force = Vector3.new(0, root.AssemblyMass * workspace.Gravity * ZERO_G_LIFT, 0)
+end
+
+Players.PlayerRemoving:Connect(function(player)
+	clearArenaZeroG(player.UserId)
+end)
+
+task.spawn(function()
+	while true do
+		task.wait(GameConfig.ArenaEvents.IntervalSeconds)
+		local pool = GameConfig.ArenaEvents.Pool
+		local chosen = pool[math.random(1, #pool)]
+		local endsAt = workspace:GetServerTimeNow() + GameConfig.ArenaEvents.DurationSeconds
+
+		workspace:SetAttribute("ActiveArenaEvent", chosen.Id)
+		workspace:SetAttribute("ActiveArenaEventDesc", chosen.Desc)
+		workspace:SetAttribute("ArenaEventEndsAt", endsAt)
+
+		local zeroGConn: RBXScriptConnection? = nil
+		if chosen.Id == "ZeroGravity" then
+			zeroGConn = RunService.Heartbeat:Connect(function()
+				for _, plr in ipairs(Players:GetPlayers()) do
+					local character = plr.Character
+					local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+					if root and isInObbyArena(root.Position) then
+						ensureArenaZeroG(plr)
+					else
+						clearArenaZeroG(plr.UserId)
+					end
+				end
+			end)
+		end
+
+		for _, plr in ipairs(Players:GetPlayers()) do
+			feedbackEvent:FireClient(plr, "ArenaEventStarted", chosen.Name, chosen.Desc)
+		end
+
+		task.wait(GameConfig.ArenaEvents.DurationSeconds)
+
+		if zeroGConn then
+			zeroGConn:Disconnect()
+			zeroGConn = nil
+		end
+		clearAllArenaZeroG()
+
+		workspace:SetAttribute("ActiveArenaEvent", "None")
+		workspace:SetAttribute("ActiveArenaEventDesc", "")
+		workspace:SetAttribute("ArenaEventEndsAt", 0)
+	end
+end)
+
+-- Live NPC Visitor Runners (Keep player lanes alive even in small servers)
+local NPC_COOLDOWN_SECONDS = 180
+local MIN_NPC_COURSE_PIECES = 2
+local FINISH_REACH = 10
+
+local lastNpcPayoutByOwnerId: { [number]: number } = {}
+local lastNpcAttemptByOwnerId: { [number]: number } = {}
+local activeNpcRunByOwnerId: { [number]: boolean } = {}
+
+local npcFolder = workspace:FindFirstChild("NpcVisitors") :: Folder?
+if not npcFolder then
+	npcFolder = Instance.new("Folder")
+	npcFolder.Name = "NpcVisitors"
+	npcFolder.Parent = workspace
+end
+
+local NPC_NAMES = { "BuilderBot", "ObbyPro_99", "GemHunter", "SpeedRunnerX", "ForgeNovice" }
+
+local function getOrderedLanePieces(laneFolder: Folder, segmentCount: number): { BasePart }?
+	local byIndex: { [number]: BasePart } = {}
+	for _, child in ipairs(laneFolder:GetChildren()) do
+		if child:IsA("BasePart") then
+			local idx = tonumber(child:GetAttribute("SegmentIndex"))
+			if idx and idx >= 1 and idx <= segmentCount then
+				byIndex[idx] = child
+			end
+		end
+	end
+
+	local ordered: { BasePart } = {}
+	for i = 1, segmentCount do
+		local piece = byIndex[i]
+		if not piece then
+			return nil
+		end
+		table.insert(ordered, piece)
+	end
+	return ordered
+end
+
+-- NPCs have no abilities — any RequiredAbility piece blocks visitor runs
+local function laneHasUnclearedAbilityGate(_ownerPlayer: Player, profile: any): boolean
+	for _, segment in ipairs(profile.ObbySegments) do
+		local pType = if type(segment) == "table" then tostring(segment.Type) else tostring(segment)
+		local pieceDef = GameConfig.ObbyPieces[pType]
+		if pieceDef and type(pieceDef.RequiredAbility) == "string" and pieceDef.RequiredAbility ~= "" then
+			return true
+		end
+	end
+	return false
+end
+
+local function moveNpcToPoint(hum: Humanoid, root: BasePart, targetPos: Vector3, maxSeconds: number): boolean
+	local reached = false
+	local conn = hum.MoveToFinished:Connect(function(ok: boolean)
+		if ok then
+			reached = true
+		end
+	end)
+
+	hum:MoveTo(targetPos)
+	local deadline = os.clock() + maxSeconds
+	while not reached and os.clock() < deadline and root.Parent and hum.Parent do
+		if (root.Position - targetPos).Magnitude <= 4.5 then
+			reached = true
+			break
+		end
+		task.wait(0.1)
+	end
+
+	conn:Disconnect()
+	return reached or (root.Parent ~= nil and (root.Position - targetPos).Magnitude <= 6.0)
+end
+
+local function spawnNpcRunOnLane(ownerPlayer: Player)
+	local ownerId = ownerPlayer.UserId
+	local previousAttempt = lastNpcAttemptByOwnerId[ownerId]
+	local previousPayout = lastNpcPayoutByOwnerId[ownerId]
+
+	local profile = DataManager.GetProfile(ownerPlayer)
+	if not profile or #profile.ObbySegments < MIN_NPC_COURSE_PIECES then
+		return
+	end
+
+	-- Skip gated lanes before stamping cooldown so they don't starve valid courses
+	if laneHasUnclearedAbilityGate(ownerPlayer, profile) then
+		return
+	end
+
+	local now = os.clock()
+	if activeNpcRunByOwnerId[ownerId] then
+		return
+	end
+	if (previousPayout and (now - previousPayout) < NPC_COOLDOWN_SECONDS)
+		or (previousAttempt and (now - previousAttempt) < NPC_COOLDOWN_SECONDS)
+	then
+		return
+	end
+
+	local obbyRoot = workspace:FindFirstChild("PlayerObbies")
+	local laneFolder = obbyRoot and obbyRoot:FindFirstChild("Obby_" .. tostring(ownerId))
+	local startPad = laneFolder and laneFolder:FindFirstChild("StartPad") :: BasePart?
+	local finishPad = laneFolder and laneFolder:FindFirstChild("FinishTrophyPad") :: BasePart?
+	if not laneFolder or not startPad or not finishPad then
+		return
+	end
+
+	if not getOrderedLanePieces(laneFolder, #profile.ObbySegments) then
+		return
+	end
+
+	activeNpcRunByOwnerId[ownerId] = true
+
+	local npc = Instance.new("Model")
+	npc.Name = NPC_NAMES[math.random(1, #NPC_NAMES)]
+
+	local torso = Instance.new("Part")
+	torso.Name = "HumanoidRootPart"
+	torso.Size = Vector3.new(2, 2.5, 1.2)
+	torso.Position = startPad.Position + Vector3.new(0, 3, 0)
+	torso.Color = Color3.fromHSV(math.random(), 0.75, 0.95)
+	torso.Material = Enum.Material.SmoothPlastic
+	torso.CanCollide = true
+	torso.Anchored = false
+	torso.CollisionGroup = NPC_COLLISION_GROUP
+	torso.Parent = npc
+
+	local head = Instance.new("Part")
+	head.Name = "Head"
+	head.Shape = Enum.PartType.Ball
+	head.Size = Vector3.new(1.5, 1.5, 1.5)
+	head.Position = torso.Position + Vector3.new(0, 2, 0)
+	head.Color = Color3.fromRGB(255, 225, 185)
+	head.CanCollide = false
+	head.Massless = true
+	head.CollisionGroup = NPC_COLLISION_GROUP
+	head.Parent = npc
+
+	local weld = Instance.new("WeldConstraint")
+	weld.Part0 = torso
+	weld.Part1 = head
+	weld.Parent = torso
+
+	local hum = Instance.new("Humanoid")
+	hum.WalkSpeed = 16
+	hum.HipHeight = 1.25
+	hum.Parent = npc
+	npc.PrimaryPart = torso
+	npc.Parent = npcFolder
+
+	task.spawn(function()
+		local completedAll = true
+		local segmentsCount = #profile.ObbySegments
+
+		for i = 1, segmentsCount do
+			if not npc.Parent or not ownerPlayer.Parent then
+				completedAll = false
+				break
+			end
+			local segType = if type(profile.ObbySegments[i]) == "table"
+				then tostring(profile.ObbySegments[i].Type)
+				else tostring(profile.ObbySegments[i])
+			local segPart = laneFolder:FindFirstChild(("Piece_%d_%s"):format(i, segType)) :: BasePart?
+			local targetPos = if segPart
+				then segPart.Position + Vector3.new(0, (segPart.Size.Y * 0.5) + 2.5, 0)
+				else Vector3.new(startPad.Position.X, startPad.Position.Y + 3, startPad.Position.Z - (i * 12))
+
+			if not moveNpcToPoint(hum, torso, targetPos, 2.5) then
+				completedAll = false
+				break
+			end
+		end
+
+		if completedAll and npc.Parent and ownerPlayer.Parent then
+			local finishTarget = finishPad.Position + Vector3.new(0, 2.5, 0)
+			if moveNpcToPoint(hum, torso, finishTarget, 2.5) and (torso.Position - finishPad.Position).Magnitude <= 10 then
+				local npcName = npc.Name
+				local targetOwnerId = ownerPlayer.UserId
+				if npc.Parent then
+					npc:Destroy()
+				end
+				task.spawn(function()
+					local retryDeadline = os.clock() + 30.0
+					while os.clock() < retryDeadline do
+						local currentOwner = Players:GetPlayerByUserId(targetOwnerId)
+						if not currentOwner or not currentOwner.Parent then
+							activeNpcRunByOwnerId[targetOwnerId] = nil
+							return
+						end
+						local currentProfile = DataManager.GetProfile(currentOwner)
+						if currentProfile
+							and not DataManager.IsProfileBusy(currentOwner)
+							and #currentProfile.ObbySegments >= 2
+							and not laneHasUnclearedAbilityGate(currentOwner, currentProfile)
+						then
+							DataManager.SetProfileBusy(currentOwner, true)
+							currentProfile.Currency.Trophies += 1
+							local saved = DataManager.SaveProfileNow(currentOwner)
+
+							if saved then
+								lastNpcAttemptByOwnerId[targetOwnerId] = os.clock()
+								lastNpcPayoutByOwnerId[targetOwnerId] = os.clock()
+								activeNpcRunByOwnerId[targetOwnerId] = nil
+								DataManager.SetProfileBusy(currentOwner, false)
+								DataManager.SyncAttributes(currentOwner)
+								feedbackEvent:FireClient(currentOwner, "NpcRoyalty", 1, npcName)
+								return
+							end
+
+							currentProfile.Currency.Trophies = math.max(0, (currentProfile.Currency.Trophies or 0) - 1)
+							DataManager.SetProfileBusy(currentOwner, false)
+							DataManager.SyncAttributes(currentOwner)
+						end
+						task.wait(0.5)
+					end
+					lastNpcAttemptByOwnerId[targetOwnerId] = nil
+					activeNpcRunByOwnerId[targetOwnerId] = nil
+				end)
+				return
+			end
+		end
+
+		activeNpcRunByOwnerId[ownerPlayer.UserId] = nil
+		if npc.Parent then
+			npc:Destroy()
+		end
+	end)
+end
+
+task.spawn(function()
+	while true do
+		task.wait(45)
+		local eligible = {}
+		for _, plr in ipairs(Players:GetPlayers()) do
+			local prof = DataManager.GetProfile(plr)
+			local lastAttempt = lastNpcAttemptByOwnerId[plr.UserId]
+			local lastPayout = lastNpcPayoutByOwnerId[plr.UserId]
+			local now = os.clock()
+			local cooldownClear = (not lastAttempt or (now - lastAttempt) >= NPC_COOLDOWN_SECONDS)
+				and (not lastPayout or (now - lastPayout) >= NPC_COOLDOWN_SECONDS)
+			if prof
+				and #prof.ObbySegments >= 2
+				and not laneHasUnclearedAbilityGate(plr, prof)
+				and not activeNpcRunByOwnerId[plr.UserId]
+				and cooldownClear
+			then
+				table.insert(eligible, plr)
+			end
+		end
+		if #eligible > 0 then
+			local targetOwner = eligible[math.random(1, #eligible)]
+			spawnNpcRunOnLane(targetOwner)
+		end
+	end
+end)

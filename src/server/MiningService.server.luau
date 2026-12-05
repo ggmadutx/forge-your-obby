@@ -29,10 +29,14 @@ local mineEvent = Remotes.GetEvent("MineNode")
 local feedbackEvent = Remotes.GetEvent("MiningFeedback")
 
 local function rollMutation(): string
+	local isSolarFlare = workspace:GetAttribute("ActiveArenaEvent") == "SolarFlare"
+	-- SolarFlare ≈ 3x quarry mutation chance
+	local superchargedChance = if isSolarFlare then 0.15 else 0.05
+	local goldChance = if isSolarFlare then 0.60 else 0.20
 	local roll = math.random()
-	if roll <= 0.05 then
+	if roll <= superchargedChance then
 		return "Supercharged"
-	elseif roll <= 0.20 then
+	elseif roll <= goldChance then
 		return "Gold"
 	end
 	return "Normal"
@@ -136,6 +140,10 @@ mineEvent.OnServerEvent:Connect(function(player: Player, nodeId: any)
 		return
 	end
 
+	if DataManager.IsProfileBusy(player) then
+		return
+	end
+
 	local oreDef = GameConfig.Ores[node.OreType]
 	if profile.Stats.Upper < oreDef.MinUpperStat then
 		feedbackEvent:FireClient(player, "TooWeak", node.Id, oreDef.MinUpperStat)
@@ -155,12 +163,17 @@ mineEvent.OnServerEvent:Connect(function(player: Player, nodeId: any)
 		applyNodeVisualState(node, false)
 
 		local mutDef = GameConfig.NodeMutations[node.Mutation] or GameConfig.NodeMutations.Normal
-		local gained = math.max(1, math.floor(oreDef.BaseYield * mutDef.YieldMultiplier))
+		local yieldMult = mutDef.YieldMultiplier or 1
+		local awardedYield = math.max(1, math.floor(oreDef.BaseYield * yieldMult))
+		local pickaxeTier = if type(profile.Upgrades) == "table" then (tonumber(profile.Upgrades.PickaxeTier) or 1) else 1
+		local pickaxeBonus = GameConfig.GetPickaxeBonus(pickaxeTier)
+		local eventMult = if workspace:GetAttribute("ActiveArenaEvent") == "DoubleOreStorm" then 2 else 1
+		local finalYield = math.max(1, math.floor((awardedYield + pickaxeBonus) * eventMult + 0.5))
 
-		profile.Ores[node.OreType] = (profile.Ores[node.OreType] or 0) + gained
+		profile.Ores[node.OreType] = (profile.Ores[node.OreType] or 0) + finalYield
 		DataManager.SyncAttributes(player)
 
-		feedbackEvent:FireClient(player, "Broke", node.Id, node.OreType, gained, node.Mutation)
+		feedbackEvent:FireClient(player, "Broke", node.Id, node.OreType, finalYield, node.Mutation)
 
 		task.delay(oreDef.RespawnSeconds, function()
 			if nodesById[node.Id] == node then

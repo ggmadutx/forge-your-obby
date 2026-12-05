@@ -18,6 +18,13 @@ local REMOTE_FUNCTIONS = {
 	"CraftEquip",
 	"PlaceObbyPiece",
 	"ClearObby",
+	"ClaimOfflineRewards",
+	"BuyMerchantItem",
+	"GiftObbyPiece",
+	"LikeObby",
+	"BuyUpgrade",
+	"EquipTrail",
+	"Rebirth",
 }
 
 function Remotes.GetFolder(): Folder

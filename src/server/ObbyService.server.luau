@@ -8,7 +8,21 @@ local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 local DataManager = require(ServerScriptService.Server.DataManager)
 
-local MAX_OBBY_PIECES = 20
+-- Shared server-side BindableEvent helpers
+local rebirthBindable = ServerScriptService:FindFirstChild("PlayerRebirthedEvent") :: BindableEvent?
+if not rebirthBindable then
+	rebirthBindable = Instance.new("BindableEvent")
+	rebirthBindable.Name = "PlayerRebirthedEvent"
+	rebirthBindable.Parent = ServerScriptService
+end
+
+local runEngagedBindable = ServerScriptService:FindFirstChild("ObbyRunEngaged") :: BindableEvent?
+if not runEngagedBindable then
+	runEngagedBindable = Instance.new("BindableEvent")
+	runEngagedBindable.Name = "ObbyRunEngaged"
+	runEngagedBindable.Parent = ServerScriptService
+end
+
 local PIECE_SPACING_Z = 12
 local PUSH_REACH = 10
 local FINISH_PAD_RADIUS = 8.5
@@ -36,7 +50,57 @@ local PIECE_SPECS: { [string]: { Size: Vector3, Color: Color3, YOffset: number }
 		Color = Color3.fromRGB(56, 165, 235),
 		YOffset = 6,
 	},
+	BouncePad = {
+		Size = Vector3.new(10, 1.2, 10),
+		Color = Color3.fromRGB(255, 140, 220),
+		YOffset = 0.7,
+	},
+	SpeedStrip = {
+		Size = Vector3.new(10, 0.8, 14),
+		Color = Color3.fromRGB(255, 230, 80),
+		YOffset = 0.5,
+	},
+	GoldenTrophyRing = {
+		Size = Vector3.new(10, 4, 2),
+		Color = Color3.fromRGB(255, 205, 50),
+		YOffset = 3,
+	},
 }
+
+local function getSegmentMutation(segment: any): string
+	if type(segment) == "table" and type(segment.Mutation) == "string" then
+		return segment.Mutation
+	end
+	return "Standard"
+end
+
+local function getCourseMutationMultiplierSum(segments: { any }): number
+	local sum = 0
+	for _, segment in ipairs(segments) do
+		local mutationName = getSegmentMutation(segment)
+		local mutationDef = GameConfig.Mutations[mutationName]
+		sum += if mutationDef then mutationDef.Multiplier else 1
+	end
+	return sum
+end
+
+local function applyMutationVisual(part: BasePart, mutationName: string)
+	local mutationDef = GameConfig.Mutations[mutationName]
+	if not mutationDef or mutationName == "Standard" or not mutationDef.Color then
+		return
+	end
+
+	part.Color = mutationDef.Color
+	part.Material = Enum.Material.Neon
+	part:SetAttribute("Mutation", mutationName)
+
+	local light = Instance.new("PointLight")
+	light.Name = "MutationGlow"
+	light.Color = mutationDef.Color
+	light.Brightness = if mutationName == "Void" then 2.4 elseif mutationName == "Crystal" then 1.8 else 1.3
+	light.Range = if mutationName == "Void" then 14 else 10
+	light.Parent = part
+end
 
 type RunState = {
 	Active: boolean,
@@ -44,14 +108,71 @@ type RunState = {
 	ClearedIndex: number,
 	StartedAt: number,
 	PushedGates: { [number]: boolean },
+	SegmentCount: number,
+	MutationSum: number,
+	HasGoldenRing: boolean,
 }
+
+local function snapshotCourseForRun(segments: { any }): (number, number, boolean)
+	local mutationSum = getCourseMutationMultiplierSum(segments)
+	local hasGoldenRing = false
+	for _, segment in ipairs(segments) do
+		local pieceType = if type(segment) == "table" then tostring(segment.Type) else tostring(segment)
+		if pieceType == "GoldenTrophyRing" then
+			hasGoldenRing = true
+			break
+		end
+	end
+	return #segments, mutationSum, hasGoldenRing
+end
 
 local obbyFoldersByUserId: { [number]: Folder } = {}
 local finishPadsByUserId: { [number]: BasePart } = {}
 local slotIndexByUserId: { [number]: number } = {}
 local nextLaneIndex = 0
 local runStateByRunnerId: { [number]: RunState } = {}
+local completingRunByUserId: { [number]: boolean } = {}
 local lastAbilityByUserId: { [number]: { [string]: number } } = {}
+local bounceDebounceByUserId: { [number]: number } = {}
+local speedBoostTokenByUserId: { [number]: number } = {}
+
+local function applyBounceImpulse(runner: Player, _character: Model, userId: number)
+	local now = os.clock()
+	if (now - (bounceDebounceByUserId[userId] or 0)) < 0.35 then
+		return
+	end
+	bounceDebounceByUserId[userId] = now
+	-- HRP is client-owned; apply impulse locally like HighJump/AirDash
+	feedbackEvent:FireClient(runner, "BouncePad")
+end
+
+local function getBaseCardioWalkSpeed(player: Player): number
+	local profile = DataManager.GetProfile(player)
+	local cardio = if profile and profile.Stats
+		then tonumber(profile.Stats.Cardio) or 5
+		else (tonumber(player:GetAttribute("Stat_Cardio")) or tonumber(player:GetAttribute("Cardio")) or 5)
+	-- Match GymService.applyMuscleScaling Cardio → WalkSpeed
+	local speedBonus = math.clamp((cardio - 5) * 0.12, 0, 14)
+	return 16 + speedBonus
+end
+
+local function applySpeedSurge(player: Player, character: Model, userId: number)
+	local hum = character:FindFirstChildOfClass("Humanoid")
+	if not hum then
+		return
+	end
+
+	local baseSpeed = getBaseCardioWalkSpeed(player)
+	local nextToken = (speedBoostTokenByUserId[userId] or 0) + 1
+	speedBoostTokenByUserId[userId] = nextToken
+	hum.WalkSpeed = math.max(28, baseSpeed * 1.45)
+
+	task.delay(2.2, function()
+		if speedBoostTokenByUserId[userId] == nextToken and hum.Parent and player.Parent then
+			hum.WalkSpeed = getBaseCardioWalkSpeed(player)
+		end
+	end)
+end
 
 local placeFunc = Remotes.GetFunction("PlaceObbyPiece")
 local clearFunc = Remotes.GetFunction("ClearObby")
@@ -85,6 +206,10 @@ local function clearRunsTargetingOwner(ownerUserId: number)
 	for runnerId, state in pairs(runStateByRunnerId) do
 		if state.TargetOwnerId == ownerUserId then
 			runStateByRunnerId[runnerId] = nil
+			local runner = Players:GetPlayerByUserId(runnerId)
+			if runner then
+				feedbackEvent:FireClient(runner, "ResetGates", ownerUserId)
+			end
 		end
 	end
 end
@@ -115,39 +240,227 @@ local function tryCompleteRun(runner: Player)
 	local ownerPlayer = Players:GetPlayerByUserId(ownerUserId)
 	local ownerProfile = if ownerPlayer then DataManager.GetProfile(ownerPlayer) else nil
 	local runnerProfile = DataManager.GetProfile(runner)
+	if not runnerProfile then
+		return
+	end
 
-	local segmentCount = if ownerProfile then #ownerProfile.ObbySegments else 0
-	if not runnerProfile or not ownerProfile or segmentCount == 0 then
+	local isGuestRun = (runnerId ~= ownerUserId)
+	local segmentCount = state.SegmentCount
+	if segmentCount <= 0 then
+		segmentCount = if ownerProfile and type(ownerProfile.ObbySegments) == "table" then #ownerProfile.ObbySegments else 0
+	end
+
+	if completingRunByUserId[runnerId] or DataManager.IsProfileBusy(runner) then
+		return
+	end
+
+	-- Lock before any yield so Heartbeat/Touched cannot double-award
+	completingRunByUserId[runnerId] = true
+
+	-- If running a guest lane whose owner is mid-transaction (e.g., Rebirth), wait for owner lock to settle
+	if isGuestRun and ownerPlayer then
+		local ownerWaitDeadline = os.clock() + 5.0
+		while ownerPlayer.Parent and DataManager.IsProfileBusy(ownerPlayer) and os.clock() < ownerWaitDeadline do
+			task.wait(0.1)
+		end
+		if not ownerPlayer.Parent then
+			completingRunByUserId[runnerId] = nil
+			runStateByRunnerId[runnerId] = nil
+			return
+		end
+		if DataManager.IsProfileBusy(ownerPlayer) then
+			completingRunByUserId[runnerId] = nil
+			return
+		end
+		ownerProfile = DataManager.GetProfile(ownerPlayer)
+	end
+
+	if not ownerProfile then
+		completingRunByUserId[runnerId] = nil
+		runStateByRunnerId[runnerId] = nil
+		return
+	end
+
+	-- Prefer the snapshot from run start so Soft Rebirth/Clear mid-run cannot erase a finished guest course
+	if segmentCount <= 0 then
+		completingRunByUserId[runnerId] = nil
 		runStateByRunnerId[runnerId] = nil
 		return
 	end
 
 	if state.ClearedIndex < segmentCount then
+		completingRunByUserId[runnerId] = nil
 		return
 	end
 
+	local elapsed = os.clock() - state.StartedAt
 	local minDuration = segmentCount * MIN_SECONDS_PER_PIECE
-	if (os.clock() - state.StartedAt) < minDuration then
+	if elapsed < minDuration then
+		completingRunByUserId[runnerId] = nil
 		return
 	end
 
-	runStateByRunnerId[runnerId] = nil
-
-	local reward = math.max(1, segmentCount)
-	runnerProfile.Currency.Trophies += reward
-	DataManager.SyncAttributes(runner)
-
-	local isGuestRun = (runnerId ~= ownerUserId)
-	if isGuestRun and ownerPlayer then
-		ownerProfile.Currency.Trophies += 1
-		DataManager.SyncAttributes(ownerPlayer)
-		feedbackEvent:FireClient(ownerPlayer, "CreatorRoyalty", 1, runner.Name)
+	local mutationSum = state.MutationSum
+	local hasGoldenRing = state.HasGoldenRing
+	if mutationSum <= 0 then
+		mutationSum = getCourseMutationMultiplierSum(ownerProfile.ObbySegments)
 	end
 
-	feedbackEvent:FireClient(runner, "CourseCompleted", reward, runnerProfile.Currency.Trophies, if isGuestRun and ownerPlayer then ownerPlayer.Name else nil)
+	local ringMult = if hasGoldenRing then 2.0 else 1.0
+	local ringDef = GameConfig.ObbyPieces.GoldenTrophyRing
+	if hasGoldenRing and ringDef and tonumber(ringDef.TrophyMultiplier) then
+		ringMult = tonumber(ringDef.TrophyMultiplier) :: number
+	end
+
+	local rebirthMult = GameConfig.GetRebirthTrophyMultiplier(tonumber(runnerProfile.Rebirths) or 0)
+	local reward = math.max(1, math.floor(mutationSum * ringMult * rebirthMult + 0.5))
+	if workspace:GetAttribute("ActiveArenaEvent") == "SolarFlare" then
+		reward = math.max(1, math.floor(reward * 1.5 + 0.5))
+	end
+
+	local roundedTime = math.floor(elapsed * 100 + 0.5) / 100
+
+	-- Lock owner before reading/claiming BestTime so concurrent finishes cannot all take +2
+	local ownerLocked = false
+	if ownerPlayer and isGuestRun then
+		if DataManager.IsProfileBusy(ownerPlayer) then
+			completingRunByUserId[runnerId] = nil
+			return
+		end
+		DataManager.SetProfileBusy(ownerPlayer, true)
+		ownerLocked = true
+		ownerProfile = DataManager.GetProfile(ownerPlayer) or ownerProfile
+	end
+
+	-- WR only if the live lane still matches the course this run started on
+	local liveSegments = if type(ownerProfile.ObbySegments) == "table" then ownerProfile.ObbySegments else {}
+	local liveCount = #liveSegments
+	local liveMutationSum = if liveCount > 0 then getCourseMutationMultiplierSum(liveSegments) else 0
+	local courseUnchanged = liveCount > 0
+		and liveCount == state.SegmentCount
+		and liveMutationSum == state.MutationSum
+	local isNewRecord = courseUnchanged
+		and (ownerProfile.BestTime <= 0 or elapsed < ownerProfile.BestTime)
+
+	local baseReward = reward
+	local finalReward = baseReward + (if isNewRecord then 2 else 0)
+
+	DataManager.SetProfileBusy(runner, true)
+
+	local prevRunnerTrophies = runnerProfile.Currency.Trophies
+	local prevOwnerBestTime = ownerProfile.BestTime
+	local prevOwnerBestRunner = ownerProfile.BestRunner
+
+	-- Persist base trophies first (without WR bonus) so a failed owner-record write cannot orphan grants
+	runnerProfile.Currency.Trophies = prevRunnerTrophies + baseReward
+	local runnerSaved = DataManager.SaveProfileNow(runner)
+	if not runnerSaved then
+		runnerProfile.Currency.Trophies = prevRunnerTrophies
+		DataManager.SetProfileBusy(runner, false)
+		if ownerLocked then
+			DataManager.SetProfileBusy(ownerPlayer, false)
+		end
+		completingRunByUserId[runnerId] = nil
+		DataManager.SyncAttributes(runner)
+		return
+	end
+
+	local recordBonusGranted = false
+	local ownerRecordPersisted = false
+	if isNewRecord then
+		ownerProfile.BestTime = roundedTime
+		ownerProfile.BestRunner = runner.Name
+		runnerProfile.Currency.Trophies = prevRunnerTrophies + finalReward
+
+		if isGuestRun and ownerLocked then
+			local ownerOk = DataManager.SaveProfileNow(ownerPlayer)
+			local runnerOk = DataManager.SaveProfileNow(runner)
+			if ownerOk and runnerOk then
+				recordBonusGranted = true
+				ownerRecordPersisted = true
+			elseif ownerOk then
+				-- Record is on disk; keep it claimed so +2 cannot be re-farmed. Drop only the runner bonus.
+				runnerProfile.Currency.Trophies = prevRunnerTrophies + baseReward
+				DataManager.SaveProfileNow(runner)
+				finalReward = baseReward
+				ownerRecordPersisted = true
+			else
+				ownerProfile.BestTime = prevOwnerBestTime
+				ownerProfile.BestRunner = prevOwnerBestRunner
+				runnerProfile.Currency.Trophies = prevRunnerTrophies + baseReward
+				DataManager.SaveProfileNow(runner)
+				finalReward = baseReward
+			end
+		else
+			-- Own-course: BestTime and trophies share the runner profile
+			if DataManager.SaveProfileNow(runner) then
+				recordBonusGranted = true
+				ownerRecordPersisted = true
+			else
+				ownerProfile.BestTime = prevOwnerBestTime
+				ownerProfile.BestRunner = prevOwnerBestRunner
+				runnerProfile.Currency.Trophies = prevRunnerTrophies + baseReward
+				DataManager.SaveProfileNow(runner)
+				finalReward = baseReward
+			end
+		end
+	end
+
+	DataManager.SetProfileBusy(runner, false)
+	if ownerLocked then
+		DataManager.SetProfileBusy(ownerPlayer, false)
+	end
+	completingRunByUserId[runnerId] = nil
+
+	-- Only consume the active run once the reward is durably saved
+	runStateByRunnerId[runnerId] = nil
+	DataManager.SyncAttributes(runner)
+	if ownerRecordPersisted and ownerPlayer then
+		DataManager.SyncAttributes(ownerPlayer)
+	end
+
+	if isGuestRun then
+		runEngagedBindable:Fire(runner.UserId, ownerUserId)
+		task.spawn(function()
+			local deadline = os.clock() + 30.0
+			while os.clock() < deadline do
+				local currentOwner = Players:GetPlayerByUserId(ownerUserId)
+				if not currentOwner or not currentOwner.Parent then
+					return
+				end
+				local currentOwnerProfile = DataManager.GetProfile(currentOwner)
+				if currentOwnerProfile and not DataManager.IsProfileBusy(currentOwner) then
+					DataManager.SetProfileBusy(currentOwner, true)
+					currentOwnerProfile.Currency.Trophies += 1
+					local ownerSaved = DataManager.SaveProfileNow(currentOwner)
+					if ownerSaved then
+						DataManager.SetProfileBusy(currentOwner, false)
+						DataManager.SyncAttributes(currentOwner)
+						feedbackEvent:FireClient(currentOwner, "CreatorRoyalty", 1, runner.Name)
+						return
+					end
+
+					currentOwnerProfile.Currency.Trophies = math.max(0, (currentOwnerProfile.Currency.Trophies or 0) - 1)
+					DataManager.SetProfileBusy(currentOwner, false)
+					DataManager.SyncAttributes(currentOwner)
+				end
+				task.wait(0.25)
+			end
+		end)
+	end
+
+	feedbackEvent:FireClient(
+		runner,
+		"CourseCompleted",
+		finalReward,
+		runnerProfile.Currency.Trophies,
+		if isGuestRun and ownerPlayer then ownerPlayer.Name else nil,
+		roundedTime,
+		recordBonusGranted
+	)
 end
 
-local function rebuildPlayerObby(ownerPlayer: Player)
+local function rebuildPlayerObby(ownerPlayer: Player, clearActiveRuns: boolean?)
 	local ownerUserId = ownerPlayer.UserId
 	local profile = DataManager.GetProfile(ownerPlayer)
 	if not profile then
@@ -155,7 +468,9 @@ local function rebuildPlayerObby(ownerPlayer: Player)
 	end
 
 	ownerPlayer:SetAttribute("ObbyCount", #profile.ObbySegments)
-	clearRunsTargetingOwner(ownerUserId)
+	if clearActiveRuns == true then
+		clearRunsTargetingOwner(ownerUserId)
+	end
 	finishPadsByUserId[ownerUserId] = nil
 
 	local folder = obbyFoldersByUserId[ownerUserId]
@@ -201,21 +516,26 @@ local function rebuildPlayerObby(ownerPlayer: Player)
 
 		local existing = runStateByRunnerId[toucher.UserId]
 		if not existing or not existing.Active or existing.TargetOwnerId ~= ownerUserId or existing.ClearedIndex > 0 then
+			local segCount, mutationSum, hasGoldenRing = snapshotCourseForRun(currentOwnerProfile.ObbySegments)
 			runStateByRunnerId[toucher.UserId] = {
 				Active = true,
 				TargetOwnerId = ownerUserId,
 				ClearedIndex = 0,
 				StartedAt = os.clock(),
 				PushedGates = {},
+				SegmentCount = segCount,
+				MutationSum = mutationSum,
+				HasGoldenRing = hasGoldenRing,
 			}
 			feedbackEvent:FireClient(toucher, "ResetGates", ownerUserId)
-			feedbackEvent:FireClient(toucher, "RunStarted", #currentOwnerProfile.ObbySegments, ownerPlayer.Name)
+			feedbackEvent:FireClient(toucher, "RunStarted", segCount, ownerPlayer.Name, ownerUserId)
 		end
 	end)
 
 	local count = #profile.ObbySegments
 	for i, segment in ipairs(profile.ObbySegments) do
 		local pieceType = if type(segment) == "table" then tostring(segment.Type) else tostring(segment)
+		local mutationName = getSegmentMutation(segment)
 		local spec = PIECE_SPECS[pieceType] or PIECE_SPECS.StoneBlock
 
 		local part = Instance.new("Part")
@@ -228,14 +548,26 @@ local function rebuildPlayerObby(ownerPlayer: Player)
 		part:SetAttribute("PieceType", pieceType)
 		part:SetAttribute("SegmentIndex", i)
 		part:SetAttribute("OwnerUserId", ownerUserId)
+		part:SetAttribute("Mutation", mutationName)
 		part.Parent = folder
+		applyMutationVisual(part, mutationName)
 
 		if pieceType ~= "HeavyPushGate" then
 			part.Touched:Connect(function(hit: BasePart)
 				local character = hit.Parent
 				local toucher = character and Players:GetPlayerFromCharacter(character)
-				if toucher then
-					advanceCheckpoint(toucher, ownerUserId, i, count)
+				if not toucher or not character or not character:IsA("Model") then
+					return
+				end
+
+				local runner = toucher
+				local runnerId = runner.UserId
+				advanceCheckpoint(runner, ownerUserId, i, count)
+
+				if pieceType == "BouncePad" then
+					applyBounceImpulse(runner, character, runnerId)
+				elseif pieceType == "SpeedStrip" then
+					applySpeedSurge(runner, character, runnerId)
 				end
 			end)
 		end
@@ -266,6 +598,12 @@ local function rebuildPlayerObby(ownerPlayer: Player)
 		end
 	end)
 end
+
+rebirthBindable.Event:Connect(function(player: any)
+	if typeof(player) == "Instance" and player:IsA("Player") then
+		rebuildPlayerObby(player, true)
+	end
+end)
 
 RunService.Heartbeat:Connect(function()
 	for runnerId, state in pairs(runStateByRunnerId) do
@@ -311,6 +649,8 @@ Players.PlayerAdded:Connect(bindPlayer)
 Players.PlayerRemoving:Connect(function(player)
 	local userId = player.UserId
 	clearRunsTargetingOwner(userId)
+	bounceDebounceByUserId[userId] = nil
+	speedBoostTokenByUserId[userId] = nil
 	if obbyFoldersByUserId[userId] then
 		obbyFoldersByUserId[userId]:Destroy()
 		obbyFoldersByUserId[userId] = nil
@@ -318,12 +658,17 @@ Players.PlayerRemoving:Connect(function(player)
 	finishPadsByUserId[userId] = nil
 	slotIndexByUserId[userId] = nil
 	runStateByRunnerId[userId] = nil
+	completingRunByUserId[userId] = nil
 	lastAbilityByUserId[userId] = nil
 end)
 
 placeFunc.OnServerInvoke = function(player: Player, pieceType: any): (boolean, string)
 	if type(pieceType) ~= "string" then
 		return false, "Invalid piece type."
+	end
+
+	if DataManager.IsProfileBusy(player) then
+		return false, "Inventory busy. Try again in a moment."
 	end
 
 	local pieceDef = GameConfig.ObbyPieces[pieceType]
@@ -336,30 +681,114 @@ placeFunc.OnServerInvoke = function(player: Player, pieceType: any): (boolean, s
 		return false, "Profile still loading."
 	end
 
-	if #profile.ObbySegments >= MAX_OBBY_PIECES then
-		return false, ("Max obby length (%d pieces) reached."):format(MAX_OBBY_PIECES)
+	local obbyCapTier = if type(profile.Upgrades) == "table" then (tonumber(profile.Upgrades.ObbyCapTier) or 1) else 1
+	local maxPieces = GameConfig.GetMaxObbyPieces(obbyCapTier)
+	if #profile.ObbySegments >= maxPieces then
+		return false, ("Max obby length (%d pieces) reached."):format(maxPieces)
+	end
+
+	local requiredTier = tonumber(pieceDef.RequiredObbyCapTier) or 1
+	if obbyCapTier < requiredTier then
+		return false, ("Requires Architect Blueprint Tier %d!"):format(requiredTier)
 	end
 
 	if pieceDef.RequiredAbility and not profile.UnlockedAbilities[pieceDef.RequiredAbility] then
 		return false, ("Requires %s ability first!"):format(pieceDef.RequiredAbility)
 	end
 
-	for oreName, requiredQty in pairs(pieceDef.Cost) do
-		local currentQty = profile.Ores[oreName] or 0
-		if currentQty < requiredQty then
-			return false, ("Need %d %s (have %d)."):format(requiredQty, oreName, currentQty)
+	DataManager.SetProfileBusy(player, true)
+
+	local blueprintStock = if type(profile.BlueprintInventory) == "table" then (profile.BlueprintInventory[pieceType] or 0) else 0
+	local usedBlueprint = false
+	local prevBlueprint = blueprintStock
+	local prevOres: { [string]: number }? = nil
+	if blueprintStock > 0 then
+		profile.BlueprintInventory[pieceType] = blueprintStock - 1
+		usedBlueprint = true
+	elseif pieceDef.MerchantExclusive then
+		DataManager.SetProfileBusy(player, false)
+		return false, ("Buy %s from the Forge Merchant first!"):format(pieceType)
+	else
+		for oreName, requiredQty in pairs(pieceDef.Cost) do
+			local currentQty = profile.Ores[oreName] or 0
+			if currentQty < requiredQty then
+				DataManager.SetProfileBusy(player, false)
+				return false, ("Need %d %s (have %d)."):format(requiredQty, oreName, currentQty)
+			end
+		end
+
+		prevOres = {}
+		for oreName, requiredQty in pairs(pieceDef.Cost) do
+			prevOres[oreName] = profile.Ores[oreName] or 0
+			profile.Ores[oreName] = prevOres[oreName] - requiredQty
 		end
 	end
 
-	for oreName, requiredQty in pairs(pieceDef.Cost) do
-		profile.Ores[oreName] = (profile.Ores[oreName] or 0) - requiredQty
+	local isSolarFlare = workspace:GetAttribute("ActiveArenaEvent") == "SolarFlare"
+	local mutation = GameConfig.RollMutation(isSolarFlare)
+	local prevSegmentCount = #profile.ObbySegments
+	table.insert(profile.ObbySegments, { Type = pieceType, Mutation = mutation })
+
+	local saved = DataManager.SaveProfileNow(player)
+	if not saved then
+		if usedBlueprint then
+			profile.BlueprintInventory[pieceType] = if prevBlueprint > 0 then prevBlueprint else nil
+		elseif prevOres then
+			for oreName, qty in pairs(prevOres) do
+				profile.Ores[oreName] = qty
+			end
+		end
+		while #profile.ObbySegments > prevSegmentCount do
+			table.remove(profile.ObbySegments)
+		end
+		DataManager.SetProfileBusy(player, false)
+		DataManager.SyncAttributes(player)
+		return false, "Place failed to save. Please try again."
 	end
 
-	table.insert(profile.ObbySegments, { Type = pieceType })
+	DataManager.SetProfileBusy(player, false)
 	DataManager.SyncAttributes(player)
-	rebuildPlayerObby(player)
 
-	return true, ("Placed %s (%d/%d)!"):format(pieceType, #profile.ObbySegments, MAX_OBBY_PIECES)
+	-- Ability-gated pieces placed mid-run can softlock guests who cannot clear them — reset those runs
+	local clearsRuns = type(pieceDef.RequiredAbility) == "string" and pieceDef.RequiredAbility ~= ""
+	rebuildPlayerObby(player, clearsRuns)
+
+	if not clearsRuns then
+		-- Re-open already-pushed gates for active runners (rebuild reseals gates)
+		local ownerUserId = player.UserId
+		local folder = obbyFoldersByUserId[ownerUserId]
+		for runnerId, state in pairs(runStateByRunnerId) do
+			if state.Active and state.TargetOwnerId == ownerUserId then
+				local runner = Players:GetPlayerByUserId(runnerId)
+				for segIdx, pushed in pairs(state.PushedGates) do
+					if pushed == true then
+						if folder then
+							for _, child in ipairs(folder:GetChildren()) do
+								if child:IsA("BasePart")
+									and child:GetAttribute("PieceType") == "HeavyPushGate"
+									and child:GetAttribute("SegmentIndex") == segIdx
+								then
+									child.CanCollide = false
+									child.Transparency = 0.85
+								end
+							end
+						end
+						if runner then
+							task.delay(0.2, function()
+								if runner.Parent then
+									feedbackEvent:FireClient(runner, "GateRestored", ownerUserId, segIdx)
+								end
+							end)
+						end
+					end
+				end
+			end
+		end
+	end
+
+	local mutationSuffix = if mutation ~= "Standard" then (" [%s]"):format(mutation) else ""
+	local sourceSuffix = if usedBlueprint then " (Blueprint)" else ""
+	return true, ("Placed %s%s%s (%d/%d)!"):format(pieceType, mutationSuffix, sourceSuffix, #profile.ObbySegments, maxPieces)
 end
 
 clearFunc.OnServerInvoke = function(player: Player): (boolean, string)
@@ -368,13 +797,34 @@ clearFunc.OnServerInvoke = function(player: Player): (boolean, string)
 		return false, "Profile still loading."
 	end
 
+	if DataManager.IsProfileBusy(player) then
+		return false, "Please wait for current save to finish."
+	end
+
 	if #profile.ObbySegments == 0 then
 		return false, "Obby is already empty."
 	end
 
+	DataManager.SetProfileBusy(player, true)
+	local prevSegments = table.clone(profile.ObbySegments)
+	local prevBestTime = profile.BestTime
+	local prevBestRunner = profile.BestRunner
 	table.clear(profile.ObbySegments)
+	profile.BestTime = 0
+	profile.BestRunner = ""
+	local saved = DataManager.SaveProfileNow(player)
+	if not saved then
+		profile.ObbySegments = prevSegments
+		profile.BestTime = prevBestTime
+		profile.BestRunner = prevBestRunner
+		DataManager.SetProfileBusy(player, false)
+		DataManager.SyncAttributes(player)
+		return false, "Clear failed to save. Please try again."
+	end
+
+	DataManager.SetProfileBusy(player, false)
 	DataManager.SyncAttributes(player)
-	rebuildPlayerObby(player)
+	rebuildPlayerObby(player, true)
 
 	return true, "Cleared obby course."
 end
@@ -421,6 +871,23 @@ abilityEvent.OnServerEvent:Connect(function(player: Player, abilityName: any)
 
 		local expectedIndex = state.ClearedIndex + 1
 		local totalSegments = #ownerProfile.ObbySegments
+
+		-- Re-open a nearby gate that was already pushed then resealed by a mid-run rebuild
+		for _, child in ipairs(folder:GetChildren()) do
+			if child:IsA("BasePart") and child:GetAttribute("PieceType") == "HeavyPushGate" and child.CanCollide then
+				local segIdx = tonumber(child:GetAttribute("SegmentIndex"))
+				if segIdx
+					and state.PushedGates[segIdx]
+					and (child.Position - root.Position).Magnitude <= PUSH_REACH
+				then
+					child.CanCollide = false
+					child.Transparency = 0.85
+					feedbackEvent:FireClient(player, "GateRestored", state.TargetOwnerId, segIdx)
+					return
+				end
+			end
+		end
+
 		for _, child in ipairs(folder:GetChildren()) do
 			if child:IsA("BasePart")
 				and child:GetAttribute("PieceType") == "HeavyPushGate"
@@ -430,6 +897,8 @@ abilityEvent.OnServerEvent:Connect(function(player: Player, abilityName: any)
 			then
 				if advanceCheckpoint(player, state.TargetOwnerId, expectedIndex, totalSegments) then
 					state.PushedGates[expectedIndex] = true
+					child.CanCollide = false
+					child.Transparency = 0.85
 					userCooldowns[abilityName] = now
 					feedbackEvent:FireClient(player, "GateOpened", state.TargetOwnerId, expectedIndex)
 				end

@@ -7,6 +7,14 @@ local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 local DataManager = require(ServerScriptService.Server.DataManager)
 
+-- Shared server-side BindableEvent helper
+local rebirthBindable = ServerScriptService:FindFirstChild("PlayerRebirthedEvent") :: BindableEvent?
+if not rebirthBindable then
+	rebirthBindable = Instance.new("BindableEvent")
+	rebirthBindable.Name = "PlayerRebirthedEvent"
+	rebirthBindable.Parent = ServerScriptService
+end
+
 local REP_COOLDOWN = 0.55
 local XP_PER_STAT_POINT = 10
 
@@ -17,10 +25,18 @@ local craftFunc = Remotes.GetFunction("CraftEquip")
 local trainEvent = Remotes.GetEvent("TrainRep")
 local feedbackEvent = Remotes.GetEvent("TrainingFeedback")
 
-local function ownsEquipment(profile: DataManager.PlayerProfile, equipName: string): boolean
-	for _, owned in ipairs(profile.GymEquipment) do
-		if owned == equipName then
+local function ownsEquipment(profile: any, equipName: string): boolean
+	if type(profile.OwnedEquipment) == "table" and profile.OwnedEquipment[equipName] == true then
+		return true
+	end
+	if type(profile.GymEquipment) == "table" then
+		if profile.GymEquipment[equipName] == true then
 			return true
+		end
+		for _, owned in ipairs(profile.GymEquipment) do
+			if owned == equipName then
+				return true
+			end
 		end
 	end
 	return false
@@ -90,6 +106,15 @@ Players.PlayerRemoving:Connect(function(player)
 	statProgressByUserId[player.UserId] = nil
 end)
 
+rebirthBindable.Event:Connect(function(player: any)
+	if typeof(player) ~= "Instance" or not player:IsA("Player") then
+		return
+	end
+	lastRepByUserId[player.UserId] = nil
+	statProgressByUserId[player.UserId] = nil
+	task.defer(syncCharacterScaling, player)
+end)
+
 craftFunc.OnServerInvoke = function(player: Player, equipName: any): (boolean, string)
 	if type(equipName) ~= "string" then
 		return false, "Invalid equipment request."
@@ -105,6 +130,10 @@ craftFunc.OnServerInvoke = function(player: Player, equipName: any): (boolean, s
 		return false, "Profile still loading."
 	end
 
+	if DataManager.IsProfileBusy(player) or DataManager.IsClaimingOffline(player) then
+		return false, "Please wait for current save to finish."
+	end
+
 	if ownsEquipment(profile, equipName) then
 		return false, "You already forged " .. equipName .. "."
 	end
@@ -117,11 +146,35 @@ craftFunc.OnServerInvoke = function(player: Player, equipName: any): (boolean, s
 		end
 	end
 
+	DataManager.SetProfileBusy(player, true)
+	local prevOres: { [string]: number } = {}
 	for oreName, requiredQty in pairs(equipDef.Cost) do
-		profile.Ores[oreName] = (profile.Ores[oreName] or 0) - requiredQty
+		prevOres[oreName] = profile.Ores[oreName] or 0
+		profile.Ores[oreName] = prevOres[oreName] - requiredQty
 	end
 
-	table.insert(profile.GymEquipment, equipName)
+	if type(profile.OwnedEquipment) ~= "table" then
+		profile.OwnedEquipment = {}
+	end
+	if type(profile.GymEquipment) ~= "table" then
+		profile.GymEquipment = {}
+	end
+	profile.OwnedEquipment[equipName] = true
+	profile.GymEquipment[equipName] = true
+
+	local saved = DataManager.SaveProfileNow(player)
+	if not saved then
+		for oreName, qty in pairs(prevOres) do
+			profile.Ores[oreName] = qty
+		end
+		profile.OwnedEquipment[equipName] = nil
+		profile.GymEquipment[equipName] = nil
+		DataManager.SetProfileBusy(player, false)
+		DataManager.SyncAttributes(player)
+		return false, "Forge failed to save. Please try again."
+	end
+
+	DataManager.SetProfileBusy(player, false)
 	DataManager.SyncAttributes(player)
 
 	return true, "Forged " .. equipName .. "!"
@@ -148,6 +201,10 @@ trainEvent.OnServerEvent:Connect(function(player: Player, equipName: any)
 		return
 	end
 
+	if DataManager.IsProfileBusy(player) or DataManager.IsClaimingOffline(player) then
+		return
+	end
+
 	if not ownsEquipment(profile, equipName) then
 		feedbackEvent:FireClient(player, "NotOwned", equipName)
 		return
@@ -162,7 +219,12 @@ trainEvent.OnServerEvent:Connect(function(player: Player, equipName: any)
 		statProgressByUserId[player.UserId] = userProgress
 	end
 
-	local totalXP = (userProgress[statName] or 0) + equipDef.XPPerRep
+	local baseGain = tonumber(equipDef.XPPerRep) or tonumber(equipDef.GainPerRep) or 1
+	local gymTier = if type(profile.Upgrades) == "table" then (tonumber(profile.Upgrades.GymTier) or 1) else 1
+	local gymMult = GameConfig.GetGymMultiplier(gymTier)
+	local awardedGain = math.max(1, math.floor(baseGain * gymMult + 0.5))
+
+	local totalXP = (userProgress[statName] or 0) + awardedGain
 	local gainedPoints = math.floor(totalXP / XP_PER_STAT_POINT)
 	userProgress[statName] = totalXP % XP_PER_STAT_POINT
 
@@ -172,10 +234,12 @@ trainEvent.OnServerEvent:Connect(function(player: Player, equipName: any)
 
 	local unlockedNow: string? = nil
 	local unlockRule = equipDef.AbilityUnlock
-	if unlockRule and profile.Stats[statName] >= unlockRule.Required then
-		if not profile.UnlockedAbilities[unlockRule.Name] then
-			profile.UnlockedAbilities[unlockRule.Name] = true
-			unlockedNow = unlockRule.Name
+	local required = if unlockRule then (tonumber(unlockRule.RequiredStat) or tonumber(unlockRule.Required) or 0) else 0
+	local abilityName = if unlockRule then (unlockRule.Ability or unlockRule.Name) else nil
+	if unlockRule and type(abilityName) == "string" and profile.Stats[statName] >= required then
+		if not profile.UnlockedAbilities[abilityName] then
+			profile.UnlockedAbilities[abilityName] = true
+			unlockedNow = abilityName
 		end
 	end
 
