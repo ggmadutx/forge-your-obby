@@ -40,13 +40,19 @@ local function makePart(props: {
 	return p
 end
 
-local function addZoneSign(parent: BasePart, title: string, subtitle: string, accentColor: Color3)
+local function addZoneSign(parent: BasePart, title: string, subtitle: string, accentColor: Color3, maxDist: number?)
+	-- Remove existing banner if re-attaching on course rebuild
+	local old = parent:FindFirstChild("ZoneBanner")
+	if old then
+		old:Destroy()
+	end
+
 	local gui = Instance.new("BillboardGui")
 	gui.Name = "ZoneBanner"
-	gui.Size = UDim2.fromOffset(260, 68)
-	gui.StudsOffset = Vector3.new(0, 5.5, 0)
+	gui.Size = UDim2.fromOffset(230, 58)
+	gui.StudsOffset = Vector3.new(0, 5, 0)
 	gui.AlwaysOnTop = false
-	gui.MaxDistance = 140
+	gui.MaxDistance = maxDist or 45
 	gui.Parent = parent
 
 	local bg = Instance.new("Frame")
@@ -66,21 +72,21 @@ local function addZoneSign(parent: BasePart, title: string, subtitle: string, ac
 	stroke.Parent = bg
 
 	local titleLbl = Instance.new("TextLabel")
-	titleLbl.Size = UDim2.new(1, -12, 0, 32)
+	titleLbl.Size = UDim2.new(1, -12, 0, 28)
 	titleLbl.Position = UDim2.fromOffset(6, 4)
 	titleLbl.BackgroundTransparency = 1
 	titleLbl.Font = Enum.Font.GothamBlack
-	titleLbl.TextSize = 18
+	titleLbl.TextSize = 16
 	titleLbl.TextColor3 = accentColor
 	titleLbl.Text = title
 	titleLbl.Parent = bg
 
 	local subLbl = Instance.new("TextLabel")
-	subLbl.Size = UDim2.new(1, -12, 0, 24)
-	subLbl.Position = UDim2.fromOffset(6, 36)
+	subLbl.Size = UDim2.new(1, -12, 0, 22)
+	subLbl.Position = UDim2.fromOffset(6, 32)
 	subLbl.BackgroundTransparency = 1
 	subLbl.Font = Enum.Font.GothamMedium
-	subLbl.TextSize = 13
+	subLbl.TextSize = 12
 	subLbl.TextColor3 = Color3.fromRGB(220, 228, 240)
 	subLbl.Text = subtitle
 	subLbl.Parent = bg
@@ -120,7 +126,7 @@ local function buildArchway(center: Vector3, yawDeg: number, width: number, heig
 		CanCollide = false,
 	})
 
-	addZoneSign(lintel, title, subtitle, trimColor)
+	addZoneSign(lintel, title, subtitle, trimColor, 140)
 end
 
 -- 1. Lighting & Atmosphere
@@ -240,21 +246,38 @@ buildArchway(
 )
 
 -- Decorate existing ore nodes in Workspace with overhead tags & crystal accents
-local oreMeta: { [string]: { Label: string, Sub: string, Color: Color3 } } = {
-	IronRock = { Label = "IRON VEIN", Sub = "Tier 1 Ore  |  Base Pickaxe", Color = Color3.fromRGB(195, 205, 220) },
-	TitaniumRock = { Label = "TITANIUM VEIN", Sub = "Tier 2 Ore  |  Heavy Gear", Color = Color3.fromRGB(95, 210, 255) },
-	ObsidianRock = { Label = "OBSIDIAN VEIN", Sub = "Tier 3 Ore  |  Endgame Forge", Color = Color3.fromRGB(190, 110, 255) },
+local oreMeta: { [string]: { Label: string, Sub: string, Color: Color3, Pos: Vector3 } } = {
+	IronRock = {
+		Label = "IRON VEIN",
+		Sub = "Tier 1 Ore  |  Base Pickaxe",
+		Color = Color3.fromRGB(195, 205, 220),
+		Pos = Vector3.new(-36, 2.5, -11),
+	},
+	TitaniumRock = {
+		Label = "TITANIUM VEIN",
+		Sub = "Tier 2 Ore  |  Heavy Gear",
+		Color = Color3.fromRGB(95, 210, 255),
+		Pos = Vector3.new(-44, 2.5, 0),
+	},
+	ObsidianRock = {
+		Label = "OBSIDIAN VEIN",
+		Sub = "Tier 3 Ore  |  Endgame Forge",
+		Color = Color3.fromRGB(190, 110, 255),
+		Pos = Vector3.new(-36, 2.5, 11),
+	},
 }
 
 for rockName, meta in pairs(oreMeta) do
 	local rock = workspace:FindFirstChild(rockName)
-	local targetPart: BasePart? = if rock and rock:IsA("BasePart")
-		then rock
-		elseif rock and rock:IsA("Model") then (rock.PrimaryPart or rock:FindFirstChildWhichIsA("BasePart"))
-		else nil
-
-	if targetPart then
-		addZoneSign(targetPart, meta.Label, meta.Sub, meta.Color)
+	if rock and rock:IsA("BasePart") then
+		rock.Position = meta.Pos
+		addZoneSign(rock, meta.Label, meta.Sub, meta.Color, 48)
+	elseif rock and rock:IsA("Model") then
+		rock:PivotTo(CFrame.new(meta.Pos))
+		local primary = rock.PrimaryPart or rock:FindFirstChildWhichIsA("BasePart")
+		if primary then
+			addZoneSign(primary, meta.Label, meta.Sub, meta.Color, 48)
+		end
 	end
 end
 
@@ -339,11 +362,14 @@ local function attachLaneHeader(obbyFolder: Instance)
 			local owner = Players:GetPlayerByUserId(userId)
 			local ownerName = if owner then owner.Name else ("Player " .. tostring(userId))
 			local count = if owner then (tonumber(owner:GetAttribute("ObbyCount")) or 0) else 0
+			local subtitle = if count > 0
+				then ("Reward: %d %s  |  Step on Green Pad"):format(count, if count == 1 then "Trophy" else "Trophies")
+				else "No Pieces Yet  |  Build with [Z] [X] [C] [V]"
 			addZoneSign(
 				child,
 				ownerName:upper() .. "'S LANE",
-				("Reward: %d Trophies  |  Step on Green Pad"):format(math.max(1, count)),
-				Color3.fromRGB(105, 240, 145)
+				subtitle,
+				if count > 0 then Color3.fromRGB(105, 240, 145) else Color3.fromRGB(185, 195, 210)
 			)
 		end
 	end
