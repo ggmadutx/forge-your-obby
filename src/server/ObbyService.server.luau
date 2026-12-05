@@ -40,15 +40,17 @@ local PIECE_SPECS: { [string]: { Size: Vector3, Color: Color3, YOffset: number }
 
 type RunState = {
 	Active: boolean,
+	TargetOwnerId: number,
 	ClearedIndex: number,
 	StartedAt: number,
+	PushedGates: { [number]: boolean },
 }
 
 local obbyFoldersByUserId: { [number]: Folder } = {}
 local finishPadsByUserId: { [number]: BasePart } = {}
 local slotIndexByUserId: { [number]: number } = {}
 local nextLaneIndex = 0
-local runStateByUserId: { [number]: RunState } = {}
+local runStateByRunnerId: { [number]: RunState } = {}
 local lastAbilityByUserId: { [number]: { [string]: number } } = {}
 
 local placeFunc = Remotes.GetFunction("PlaceObbyPiece")
@@ -79,87 +81,103 @@ local function resetFolderGates(folder: Folder?)
 	end
 end
 
-local function advanceCheckpoint(player: Player, segmentIndex: number, totalSegments: number): boolean
-	local state = runStateByUserId[player.UserId]
-	if not state or not state.Active then
+local function clearRunsTargetingOwner(ownerUserId: number)
+	for runnerId, state in pairs(runStateByRunnerId) do
+		if state.TargetOwnerId == ownerUserId then
+			runStateByRunnerId[runnerId] = nil
+		end
+	end
+end
+
+local function advanceCheckpoint(runner: Player, ownerUserId: number, segmentIndex: number, totalSegments: number): boolean
+	local state = runStateByRunnerId[runner.UserId]
+	if not state or not state.Active or state.TargetOwnerId ~= ownerUserId then
 		return false
 	end
 
-	-- Enforce strict sequential order (1 -> 2 -> ... -> N) so side-walking cannot skip pieces
 	if segmentIndex == state.ClearedIndex + 1 then
 		state.ClearedIndex = segmentIndex
-		feedbackEvent:FireClient(player, "CheckpointCleared", segmentIndex, totalSegments)
+		feedbackEvent:FireClient(runner, "CheckpointCleared", segmentIndex, totalSegments)
 		return true
 	end
 
 	return false
 end
 
-local function tryCompleteRun(player: Player)
-	local userId = player.UserId
-	local state = runStateByUserId[userId]
+local function tryCompleteRun(runner: Player)
+	local runnerId = runner.UserId
+	local state = runStateByRunnerId[runnerId]
 	if not state or not state.Active then
 		return
 	end
 
-	local currentProfile = DataManager.GetProfile(player)
-	local segmentCount = if currentProfile then #currentProfile.ObbySegments else 0
-	if not currentProfile or segmentCount == 0 then
-		runStateByUserId[userId] = nil
+	local ownerUserId = state.TargetOwnerId
+	local ownerPlayer = Players:GetPlayerByUserId(ownerUserId)
+	local ownerProfile = if ownerPlayer then DataManager.GetProfile(ownerPlayer) else nil
+	local runnerProfile = DataManager.GetProfile(runner)
+
+	local segmentCount = if ownerProfile then #ownerProfile.ObbySegments else 0
+	if not runnerProfile or not ownerProfile or segmentCount == 0 then
+		runStateByRunnerId[runnerId] = nil
 		return
 	end
 
-	-- Require traversing every placed obby segment in sequence
 	if state.ClearedIndex < segmentCount then
 		return
 	end
 
-	-- Require minimum elapsed run time from StartPad contact
 	local minDuration = segmentCount * MIN_SECONDS_PER_PIECE
 	if (os.clock() - state.StartedAt) < minDuration then
 		return
 	end
 
-	-- Consume run synchronously and credit trophies immediately
-	runStateByUserId[userId] = nil
+	runStateByRunnerId[runnerId] = nil
 
 	local reward = math.max(1, segmentCount)
-	currentProfile.Currency.Trophies += reward
-	DataManager.SyncAttributes(player)
+	runnerProfile.Currency.Trophies += reward
+	DataManager.SyncAttributes(runner)
 
-	feedbackEvent:FireClient(player, "CourseCompleted", reward, currentProfile.Currency.Trophies)
+	local isGuestRun = (runnerId ~= ownerUserId)
+	if isGuestRun and ownerPlayer then
+		ownerProfile.Currency.Trophies += 1
+		DataManager.SyncAttributes(ownerPlayer)
+		feedbackEvent:FireClient(ownerPlayer, "CreatorRoyalty", 1, runner.Name)
+	end
+
+	feedbackEvent:FireClient(runner, "CourseCompleted", reward, runnerProfile.Currency.Trophies, if isGuestRun and ownerPlayer then ownerPlayer.Name else nil)
 end
 
-local function rebuildPlayerObby(player: Player)
-	local userId = player.UserId
-	local profile = DataManager.GetProfile(player)
+local function rebuildPlayerObby(ownerPlayer: Player)
+	local ownerUserId = ownerPlayer.UserId
+	local profile = DataManager.GetProfile(ownerPlayer)
 	if not profile then
 		return
 	end
 
-	runStateByUserId[userId] = nil
-	finishPadsByUserId[userId] = nil
+	ownerPlayer:SetAttribute("ObbyCount", #profile.ObbySegments)
+	clearRunsTargetingOwner(ownerUserId)
+	finishPadsByUserId[ownerUserId] = nil
 
-	local folder = obbyFoldersByUserId[userId]
+	local folder = obbyFoldersByUserId[ownerUserId]
 	if not folder then
 		folder = Instance.new("Folder")
-		folder.Name = "Obby_" .. tostring(userId)
+		folder.Name = "Obby_" .. tostring(ownerUserId)
 		folder.Parent = obbyRoot
-		obbyFoldersByUserId[userId] = folder
+		obbyFoldersByUserId[ownerUserId] = folder
 	end
 
 	folder:ClearAllChildren()
 
-	local laneIndex = slotIndexByUserId[userId]
+	local laneIndex = slotIndexByUserId[ownerUserId]
 	if laneIndex == nil then
 		laneIndex = nextLaneIndex
 		nextLaneIndex += 1
-		slotIndexByUserId[userId] = laneIndex
+		slotIndexByUserId[ownerUserId] = laneIndex
 	end
 
 	local origin = getLaneOrigin(laneIndex)
 
-	-- Start platform: touching arms a fresh sequential run from checkpoint 0 and closes gates
+	-- Start platform: any connected player can arm a sequential run on this lane
 	local startPad = Instance.new("Part")
 	startPad.Name = "StartPad"
 	startPad.Size = Vector3.new(12, 1, 12)
@@ -172,24 +190,26 @@ local function rebuildPlayerObby(player: Player)
 	startPad.Touched:Connect(function(hit: BasePart)
 		local character = hit.Parent
 		local toucher = character and Players:GetPlayerFromCharacter(character)
-		if not toucher or toucher.UserId ~= userId then
+		if not toucher then
 			return
 		end
 
-		local currentProfile = DataManager.GetProfile(toucher)
-		if not currentProfile or #currentProfile.ObbySegments == 0 then
+		local currentOwnerProfile = DataManager.GetProfile(ownerPlayer)
+		if not currentOwnerProfile or #currentOwnerProfile.ObbySegments == 0 then
 			return
 		end
 
-		local existing = runStateByUserId[userId]
-		if not existing or not existing.Active or existing.ClearedIndex > 0 then
-			resetFolderGates(folder)
-			runStateByUserId[userId] = {
+		local existing = runStateByRunnerId[toucher.UserId]
+		if not existing or not existing.Active or existing.TargetOwnerId ~= ownerUserId or existing.ClearedIndex > 0 then
+			runStateByRunnerId[toucher.UserId] = {
 				Active = true,
+				TargetOwnerId = ownerUserId,
 				ClearedIndex = 0,
 				StartedAt = os.clock(),
+				PushedGates = {},
 			}
-			feedbackEvent:FireClient(toucher, "RunStarted", #currentProfile.ObbySegments)
+			feedbackEvent:FireClient(toucher, "ResetGates", ownerUserId)
+			feedbackEvent:FireClient(toucher, "RunStarted", #currentOwnerProfile.ObbySegments, ownerPlayer.Name)
 		end
 	end)
 
@@ -207,16 +227,15 @@ local function rebuildPlayerObby(player: Player)
 		part.Color = spec.Color
 		part:SetAttribute("PieceType", pieceType)
 		part:SetAttribute("SegmentIndex", i)
-		part:SetAttribute("OwnerUserId", userId)
+		part:SetAttribute("OwnerUserId", ownerUserId)
 		part.Parent = folder
 
-		-- Solid platforms register checkpoint on physical landing; HeavyPushGate clears when pushed open
 		if pieceType ~= "HeavyPushGate" then
 			part.Touched:Connect(function(hit: BasePart)
 				local character = hit.Parent
 				local toucher = character and Players:GetPlayerFromCharacter(character)
-				if toucher and toucher.UserId == userId then
-					advanceCheckpoint(toucher, i, count)
+				if toucher then
+					advanceCheckpoint(toucher, ownerUserId, i, count)
 				end
 			end)
 		end
@@ -232,29 +251,31 @@ local function rebuildPlayerObby(player: Player)
 	finishPad.Material = Enum.Material.Neon
 	finishPad.Color = Color3.fromRGB(255, 205, 50)
 	finishPad.Parent = folder
-	finishPadsByUserId[userId] = finishPad
+	finishPadsByUserId[ownerUserId] = finishPad
 
 	finishPad.Touched:Connect(function(hit: BasePart)
 		local character = hit.Parent
 		local toucher = character and Players:GetPlayerFromCharacter(character)
-		if not toucher or toucher.UserId ~= userId then
+		if not toucher then
 			return
 		end
 
-		tryCompleteRun(toucher)
+		local state = runStateByRunnerId[toucher.UserId]
+		if state and state.Active and state.TargetOwnerId == ownerUserId then
+			tryCompleteRun(toucher)
+		end
 	end)
 end
 
--- Continuously check players standing on their FinishTrophyPad so early arrival never gets stuck on Touched
 RunService.Heartbeat:Connect(function()
-	for userId, state in pairs(runStateByUserId) do
+	for runnerId, state in pairs(runStateByRunnerId) do
 		if state.Active then
-			local finishPad = finishPadsByUserId[userId]
-			local player = if finishPad and finishPad.Parent then Players:GetPlayerByUserId(userId) else nil
-			local character = player and player.Character
+			local finishPad = finishPadsByUserId[state.TargetOwnerId]
+			local runner = if finishPad and finishPad.Parent then Players:GetPlayerByUserId(runnerId) else nil
+			local character = runner and runner.Character
 			local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
-			if player and root and finishPad and (root.Position - finishPad.Position).Magnitude <= FINISH_PAD_RADIUS then
-				tryCompleteRun(player)
+			if runner and root and finishPad and (root.Position - finishPad.Position).Magnitude <= FINISH_PAD_RADIUS then
+				tryCompleteRun(runner)
 			end
 		end
 	end
@@ -262,7 +283,11 @@ end)
 
 local function bindPlayer(player: Player)
 	player.CharacterAdded:Connect(function()
-		runStateByUserId[player.UserId] = nil
+		local existing = runStateByRunnerId[player.UserId]
+		runStateByRunnerId[player.UserId] = nil
+		if existing and existing.Active then
+			feedbackEvent:FireClient(player, "ResetGates", existing.TargetOwnerId)
+		end
 	end)
 
 	player:GetAttributeChangedSignal("Trophies"):Connect(function()
@@ -285,13 +310,14 @@ Players.PlayerAdded:Connect(bindPlayer)
 
 Players.PlayerRemoving:Connect(function(player)
 	local userId = player.UserId
+	clearRunsTargetingOwner(userId)
 	if obbyFoldersByUserId[userId] then
 		obbyFoldersByUserId[userId]:Destroy()
 		obbyFoldersByUserId[userId] = nil
 	end
 	finishPadsByUserId[userId] = nil
 	slotIndexByUserId[userId] = nil
-	runStateByUserId[userId] = nil
+	runStateByRunnerId[userId] = nil
 	lastAbilityByUserId[userId] = nil
 end)
 
@@ -375,8 +401,15 @@ abilityEvent.OnServerEvent:Connect(function(player: Player, abilityName: any)
 	end
 
 	if abilityName == "HeavyPush" then
-		local state = runStateByUserId[player.UserId]
+		local state = runStateByRunnerId[player.UserId]
 		if not state or not state.Active then
+			return
+		end
+
+		local ownerPlayer = Players:GetPlayerByUserId(state.TargetOwnerId)
+		local ownerProfile = if ownerPlayer then DataManager.GetProfile(ownerPlayer) else nil
+		local folder = obbyFoldersByUserId[state.TargetOwnerId]
+		if not ownerProfile or not folder then
 			return
 		end
 
@@ -386,24 +419,19 @@ abilityEvent.OnServerEvent:Connect(function(player: Player, abilityName: any)
 			return
 		end
 
-		local folder = obbyFoldersByUserId[player.UserId]
-		if not folder then
-			return
-		end
-
 		local expectedIndex = state.ClearedIndex + 1
-		local totalSegments = #profile.ObbySegments
+		local totalSegments = #ownerProfile.ObbySegments
 		for _, child in ipairs(folder:GetChildren()) do
 			if child:IsA("BasePart")
 				and child:GetAttribute("PieceType") == "HeavyPushGate"
 				and child:GetAttribute("SegmentIndex") == expectedIndex
-				and child.CanCollide
+				and not state.PushedGates[expectedIndex]
 				and (child.Position - root.Position).Magnitude <= PUSH_REACH
 			then
-				if advanceCheckpoint(player, expectedIndex, totalSegments) then
+				if advanceCheckpoint(player, state.TargetOwnerId, expectedIndex, totalSegments) then
+					state.PushedGates[expectedIndex] = true
 					userCooldowns[abilityName] = now
-					child.CanCollide = false
-					child.Transparency = 0.75
+					feedbackEvent:FireClient(player, "GateOpened", state.TargetOwnerId, expectedIndex)
 				end
 				break
 			end
