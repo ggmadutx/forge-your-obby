@@ -132,14 +132,22 @@ function DataManager.SyncAttributes(player: Player)
 		player:SetAttribute("Ability_" .. abilityName, unlocked)
 	end
 
+	for _, equipName in ipairs(profile.GymEquipment) do
+		if type(equipName) == "string" then
+			player:SetAttribute("Equip_" .. equipName, true)
+		end
+	end
+
 	local syncEvent = Remotes.GetEvent("ProfileSynced")
 	syncEvent:FireClient(player, {
 		Ores = profile.Ores,
 		Stats = profile.Stats,
 		Currency = profile.Currency,
 		UnlockedAbilities = profile.UnlockedAbilities,
+		GymEquipment = profile.GymEquipment,
 	})
 end
+
 
 function DataManager.GetProfile(player: Player): PlayerProfile?
 	return profiles[player.UserId]

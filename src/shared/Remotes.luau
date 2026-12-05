@@ -9,6 +9,7 @@ local REMOTE_EVENTS = {
 	"MiningFeedback",
 	"ProfileSynced",
 	"TrainRep",
+	"TrainingFeedback",
 }
 
 local REMOTE_FUNCTIONS = {
