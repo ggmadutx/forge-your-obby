@@ -96,8 +96,10 @@ local likeFunc = Remotes.GetFunction("LikeObby")
 local buyUpgradeFunc = Remotes.GetFunction("BuyUpgrade")
 local equipTrailFunc = Remotes.GetFunction("EquipTrail")
 local rebirthFunc = Remotes.GetFunction("Rebirth")
-local startForgeFunc = Remotes.GetFunction("StartForgeRecipe")
-local claimForgeFunc = Remotes.GetFunction("ClaimCompletedForge")
+local startForgeFunc = Remotes.GetFunction("StartForge")
+local claimForgeFunc = Remotes.GetFunction("ClaimForge")
+local startForgeAliasFunc = Remotes.GetFunction("StartForgeRecipe")
+local claimForgeAliasFunc = Remotes.GetFunction("ClaimCompletedForge")
 local verifyCourseFunc = Remotes.GetFunction("VerifyCourse")
 local feedbackEvent = Remotes.GetEvent("ObbyFeedback")
 
@@ -130,20 +132,25 @@ claimOfflineFunc.OnServerInvoke = function(player: Player): (boolean, string)
 end
 
 -- 1b. Ancient Forge queue (time-gated recipes)
-startForgeFunc.OnServerInvoke = function(player: Player, recipeId: any): (boolean, string)
+local function onStartForge(player: Player, recipeId: any): (boolean, string)
 	if type(recipeId) ~= "string" then
 		return false, "Invalid forge recipe."
 	end
 	return DataManager.StartForgeRecipe(player, recipeId)
 end
 
-claimForgeFunc.OnServerInvoke = function(player: Player, slotIndex: any): (boolean, string)
+local function onClaimForge(player: Player, slotIndex: any): (boolean, string)
 	local idx = tonumber(slotIndex)
 	if not idx or idx ~= idx or idx == math.huge or idx == -math.huge then
 		return false, "Invalid forge slot."
 	end
 	return DataManager.ClaimCompletedForge(player, idx)
 end
+
+startForgeFunc.OnServerInvoke = onStartForge
+claimForgeFunc.OnServerInvoke = onClaimForge
+startForgeAliasFunc.OnServerInvoke = onStartForge
+claimForgeAliasFunc.OnServerInvoke = onClaimForge
 
 -- 2. 5-Minute Rotating Forge Merchant Purchase
 buyMerchantFunc.OnServerInvoke = function(player: Player, itemId: any): (boolean, string)
@@ -664,6 +671,8 @@ ReplicatedStorage:SetAttribute("ChaosEventSource", "")
 ReplicatedStorage:SetAttribute("ChaosEventEndsAt", 0)
 
 local activeChaosUntil = 0
+local chaosGeneration = 0
+local activeChaosName = ""
 local chaosForceConn: RBXScriptConnection? = nil
 local chaosForces: { [number]: { Force: VectorForce, Att: Attachment } } = {}
 local chaosLiftFactor = 0.55
@@ -713,33 +722,51 @@ local function ensureChaosLowG(player: Player)
 	entry.Force.Force = Vector3.new(0, root.AssemblyMass * workspace.Gravity * chaosLiftFactor, 0)
 end
 
+local function ensureLowGravityMeteorLoop()
+	if chaosForceConn then
+		return
+	end
+	local chaosDef = GameConfig.ChaosEvents.LowGravityMeteor
+	chaosLiftFactor = if chaosDef then (tonumber(chaosDef.LiftFactor) or 0.55) else 0.55
+	chaosForceConn = RunService.Heartbeat:Connect(function()
+		for _, plr in ipairs(Players:GetPlayers()) do
+			local character = plr.Character
+			local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+			if root and isInObbyArena(root.Position) then
+				ensureChaosLowG(plr)
+			else
+				clearChaosForce(plr.UserId)
+			end
+		end
+	end)
+end
+
 local function activateChaosEvent(eventName: string, durationSeconds: number, triggeredBy: string)
 	local duration = math.max(1, math.floor(tonumber(durationSeconds) or 1))
-	activeChaosUntil = os.clock() + duration
+	chaosGeneration += 1
+	local myGeneration = chaosGeneration
+
+	local newUntil = os.clock() + duration
+	-- Extend if a newer trigger ends later; never let an older delay cut a longer event short
+	if newUntil > activeChaosUntil then
+		activeChaosUntil = newUntil
+	end
+	activeChaosName = eventName
+
 	ReplicatedStorage:SetAttribute("ChaosEvent", eventName)
 	ReplicatedStorage:SetAttribute("ChaosEventSource", triggeredBy)
-	ReplicatedStorage:SetAttribute("ChaosEventEndsAt", workspace:GetServerTimeNow() + duration)
-
-	if chaosForceConn then
-		chaosForceConn:Disconnect()
-		chaosForceConn = nil
-	end
-	clearAllChaosForces()
+	ReplicatedStorage:SetAttribute("ChaosEventEndsAt", workspace:GetServerTimeNow() + math.max(0, activeChaosUntil - os.clock()))
+	ReplicatedStorage:SetAttribute("ChaosGeneration", chaosGeneration)
 
 	if eventName == "LowGravityMeteor" then
-		local chaosDef = GameConfig.ChaosEvents.LowGravityMeteor
-		chaosLiftFactor = if chaosDef then (tonumber(chaosDef.LiftFactor) or 0.55) else 0.55
-		chaosForceConn = RunService.Heartbeat:Connect(function()
-			for _, plr in ipairs(Players:GetPlayers()) do
-				local character = plr.Character
-				local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
-				if root and isInObbyArena(root.Position) then
-					ensureChaosLowG(plr)
-				else
-					clearChaosForce(plr.UserId)
-				end
-			end
-		end)
+		ensureLowGravityMeteorLoop()
+	else
+		-- Switching away from low-g clears per-player forces (never mutates Workspace.Gravity)
+		if chaosForceConn then
+			chaosForceConn:Disconnect()
+			chaosForceConn = nil
+		end
+		clearAllChaosForces()
 	end
 
 	for _, plr in ipairs(Players:GetPlayers()) do
@@ -749,7 +776,14 @@ local function activateChaosEvent(eventName: string, durationSeconds: number, tr
 		feedbackEvent:FireClient(plr, "ArenaEventStarted", label, desc ~= "" and desc or ("Triggered by " .. triggeredBy))
 	end
 
-	task.delay(duration, function()
+	-- Always schedule against the extended activeChaosUntil so a short re-trigger
+	-- during a longer paid chaos cannot leave ChaosEvent stuck forever.
+	local clearDelay = math.max(0.05, activeChaosUntil - os.clock())
+	task.delay(clearDelay, function()
+		-- Stale timers from prior triggers must never clear a newer chaos wave
+		if myGeneration ~= chaosGeneration then
+			return
+		end
 		if os.clock() + 0.05 < activeChaosUntil then
 			return
 		end
@@ -758,20 +792,33 @@ local function activateChaosEvent(eventName: string, durationSeconds: number, tr
 			chaosForceConn = nil
 		end
 		clearAllChaosForces()
+		activeChaosName = ""
 		ReplicatedStorage:SetAttribute("ChaosEvent", "")
 		ReplicatedStorage:SetAttribute("ChaosEventSource", "")
 		ReplicatedStorage:SetAttribute("ChaosEventEndsAt", 0)
 	end)
 end
 
--- MonetizationService / other systems request chaos without touching Workspace.Gravity
-local chaosRequestBindable = ServerScriptService:FindFirstChild("ActivateChaosEvent") :: BindableEvent?
-if not chaosRequestBindable then
-	chaosRequestBindable = Instance.new("BindableEvent")
-	chaosRequestBindable.Name = "ActivateChaosEvent"
-	chaosRequestBindable.Parent = ServerScriptService
+-- Single authoritative chaos bus (MonetizationService / WorldBuilder / arena surge)
+local function ensureTriggerChaosBindable(): BindableEvent
+	local existing = ServerScriptService:FindFirstChild("TriggerChaosBindable") :: BindableEvent?
+	if existing then
+		return existing
+	end
+	-- Migrate legacy name if present
+	local legacy = ServerScriptService:FindFirstChild("ActivateChaosEvent") :: BindableEvent?
+	if legacy then
+		legacy.Name = "TriggerChaosBindable"
+		return legacy
+	end
+	local bindable = Instance.new("BindableEvent")
+	bindable.Name = "TriggerChaosBindable"
+	bindable.Parent = ServerScriptService
+	return bindable
 end
-chaosRequestBindable.Event:Connect(function(eventName: any, durationSeconds: any, triggeredBy: any)
+
+local triggerChaosBindable = ensureTriggerChaosBindable()
+triggerChaosBindable.Event:Connect(function(eventName: any, durationSeconds: any, triggeredBy: any)
 	if type(eventName) ~= "string" or eventName == "" then
 		return
 	end

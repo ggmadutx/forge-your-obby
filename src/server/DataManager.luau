@@ -60,6 +60,7 @@ local function createDefaultProfile()
 		GuestCompletions = 0,
 		CourseVerified = false,
 		ProcessedReceipts = {},
+		ProcessedReceiptOrder = {},
 	}
 end
 
@@ -239,6 +240,28 @@ local function hydrateProfile(raw: any)
 			cleanedReceipts[purchaseId] = true
 		end
 	end
+
+	profile.ProcessedReceiptOrder = if type(profile.ProcessedReceiptOrder) == "table" then profile.ProcessedReceiptOrder else {}
+	local cleanedOrder = {}
+	local seenReceipt: { [string]: boolean } = {}
+	for _, purchaseId in ipairs(profile.ProcessedReceiptOrder) do
+		if type(purchaseId) == "string" and cleanedReceipts[purchaseId] == true and not seenReceipt[purchaseId] then
+			seenReceipt[purchaseId] = true
+			table.insert(cleanedOrder, purchaseId)
+		end
+	end
+	for purchaseId in pairs(cleanedReceipts) do
+		if not seenReceipt[purchaseId] then
+			table.insert(cleanedOrder, purchaseId)
+		end
+	end
+	while #cleanedOrder > 100 do
+		local oldest = table.remove(cleanedOrder, 1)
+		if type(oldest) == "string" then
+			cleanedReceipts[oldest] = nil
+		end
+	end
+	profile.ProcessedReceiptOrder = cleanedOrder
 	profile.ProcessedReceipts = cleanedReceipts
 
 	for pieceId, needed in pairs(GameConfig.MasteryUnlocks.GuestCompletionPieces) do
@@ -609,14 +632,28 @@ function DataManager.ApplyDevProductGrant(
 
 	DataManager.SetProfileBusy(player, true)
 
+	local function deepCloneForgeQueue(queue: { any }): { any }
+		local copy = {}
+		for i, entry in ipairs(queue) do
+			if type(entry) == "table" then
+				copy[i] = table.clone(entry)
+			else
+				copy[i] = entry
+			end
+		end
+		return copy
+	end
+
 	local prevTrophies = profile.Currency.Trophies or 0
 	local prevOres = table.clone(profile.Ores)
 	local prevMaterials = table.clone(profile.Materials)
-	local prevQueue = table.clone(profile.ForgeQueue)
+	local prevQueue = deepCloneForgeQueue(if type(profile.ForgeQueue) == "table" then profile.ForgeQueue else {})
 	local prevMaxSlots = tonumber(profile.MaxForgeSlots) or 2
 	local prevBlueprints = table.clone(profile.BlueprintInventory)
 	local prevRelics = table.clone(profile.UnlockedRelics)
 	local prevMutated = table.clone(if type(profile.MutatedOres) == "table" then profile.MutatedOres else {})
+	local prevReceipts = table.clone(profile.ProcessedReceipts)
+	local prevReceiptOrder = table.clone(if type(profile.ProcessedReceiptOrder) == "table" then profile.ProcessedReceiptOrder else {})
 
 	local okMutate, appliedOrErr = pcall(mutateFn, profile)
 	if not okMutate or appliedOrErr ~= true then
@@ -628,16 +665,29 @@ function DataManager.ApplyDevProductGrant(
 		profile.BlueprintInventory = prevBlueprints
 		profile.UnlockedRelics = prevRelics
 		profile.MutatedOres = prevMutated
+		profile.ProcessedReceipts = prevReceipts
+		profile.ProcessedReceiptOrder = prevReceiptOrder
 		DataManager.SetProfileBusy(player, false)
 		DataManager.SyncAttributes(player)
 		return false
 	end
 
 	profile.ProcessedReceipts[receiptId] = true
+	if type(profile.ProcessedReceiptOrder) ~= "table" then
+		profile.ProcessedReceiptOrder = {}
+	end
+	table.insert(profile.ProcessedReceiptOrder, receiptId)
+	while #profile.ProcessedReceiptOrder > 100 do
+		local oldest = table.remove(profile.ProcessedReceiptOrder, 1)
+		if type(oldest) == "string" and oldest ~= receiptId then
+			profile.ProcessedReceipts[oldest] = nil
+		end
+	end
 
 	local saved = DataManager.SaveProfileNow(player)
 	if not saved then
-		profile.ProcessedReceipts[receiptId] = nil
+		profile.ProcessedReceipts = prevReceipts
+		profile.ProcessedReceiptOrder = prevReceiptOrder
 		profile.Currency.Trophies = prevTrophies
 		profile.Ores = prevOres
 		profile.Materials = prevMaterials

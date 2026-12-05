@@ -25,8 +25,10 @@ local REMOTE_FUNCTIONS = {
 	"BuyUpgrade",
 	"EquipTrail",
 	"Rebirth",
-	"StartForgeRecipe",
-	"ClaimCompletedForge",
+	"StartForge",
+	"ClaimForge",
+	"StartForgeRecipe", -- alias
+	"ClaimCompletedForge", -- alias
 	"VerifyCourse",
 }
 

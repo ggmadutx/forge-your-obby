@@ -136,22 +136,32 @@ local function getCourseMutationMultiplierSum(segments: { any }): number
 	return sum
 end
 
-local function applyMutationVisual(part: BasePart, mutationName: string)
-	local mutationDef = GameConfig.Mutations[mutationName]
-	if not mutationDef or mutationName == "Standard" or not mutationDef.Color then
-		return
+local function applyBlockTheme(part: BasePart, ownerPlayer: Player?, baseColor: Color3)
+	local themeKey = if ownerPlayer and ownerPlayer:GetAttribute("Gamepass_ArchitectVip") == true
+		then "ArchitectVip"
+		else "Standard"
+	local theme = GameConfig.GetBlockTheme(themeKey)
+	-- Base palette + optional surface print; VIP marble/trim + mutation VFX applied in ObstacleRuntime
+	if themeKey ~= "ArchitectVip" then
+		part.Material = theme.Material or Enum.Material.SmoothPlastic
 	end
+	part.Color = baseColor
+	part:SetAttribute("BlockTheme", themeKey)
 
-	part.Color = mutationDef.Color
-	part.Material = Enum.Material.Neon
-	part:SetAttribute("Mutation", mutationName)
-
-	local light = Instance.new("PointLight")
-	light.Name = "MutationGlow"
-	light.Color = mutationDef.Color
-	light.Brightness = if mutationName == "Void" then 2.4 elseif mutationName == "Crystal" then 1.8 else 1.3
-	light.Range = if mutationName == "Void" then 14 else 10
-	light.Parent = part
+	local printId = if type(theme.PrintTexture) == "string" then theme.PrintTexture else ""
+	if printId ~= "" then
+		local existing = part:FindFirstChild("ThemePrint")
+		if existing then
+			existing:Destroy()
+		end
+		local decal = Instance.new("Texture")
+		decal.Name = "ThemePrint"
+		decal.Texture = printId
+		decal.Face = Enum.NormalId.Top
+		decal.StudsPerTileU = 4
+		decal.StudsPerTileV = 4
+		decal.Parent = part
+	end
 end
 
 type RunState = {
@@ -376,15 +386,6 @@ local function tryCompleteRun(runner: Player)
 	if workspace:GetAttribute("ActiveArenaEvent") == "SolarFlare" then
 		reward = math.max(1, math.floor(reward * 1.5 + 0.5))
 	end
-	if ReplicatedStorage:GetAttribute("ChaosEvent") == "TrophyFrenzy" then
-		local frenzyMult = 2.0
-		local frenzyDef = GameConfig.ChaosEvents.TrophyFrenzy
-		if frenzyDef and tonumber(frenzyDef.TrophyMultiplier) then
-			frenzyMult = tonumber(frenzyDef.TrophyMultiplier) :: number
-		end
-		reward = math.max(1, math.floor(reward * frenzyMult + 0.5))
-	end
-
 	local roundedTime = math.floor(elapsed * 100 + 0.5) / 100
 
 	-- Lock owner before reading/claiming BestTime so concurrent finishes cannot all take +2
@@ -411,18 +412,37 @@ local function tryCompleteRun(runner: Player)
 
 	local baseReward = reward
 	local finalReward = baseReward + (if isNewRecord then 2 else 0)
+	-- Active chaos Trophy Frenzy doubles completion payouts (authoritative ReplicatedStorage flag)
+	if ReplicatedStorage:GetAttribute("ChaosEvent") == "TrophyFrenzy" then
+		finalReward = math.max(1, math.floor(finalReward * 2 + 0.5))
+		baseReward = math.max(1, math.floor(baseReward * 2 + 0.5))
+	end
 
 	DataManager.SetProfileBusy(runner, true)
 
 	local prevRunnerTrophies = runnerProfile.Currency.Trophies
 	local prevOwnerBestTime = ownerProfile.BestTime
 	local prevOwnerBestRunner = ownerProfile.BestRunner
+	local wasVerified = runnerProfile.CourseVerified == true
+	local newlyVerified = false
+	local verifyMinPieces = tonumber(GameConfig.CourseVerification.MinPieces) or 5
+	local verifyBonus = math.max(0, math.floor(tonumber(GameConfig.CourseVerification.TrophyBonus) or 0))
+
+	-- Own-course clear auto-verifies at the same MinPieces threshold as VerifyCourse
+	-- (guest clears never mark the runner's course)
+	local trophiesToGrant = baseReward
+	if not isGuestRun and segmentCount >= verifyMinPieces and not wasVerified then
+		runnerProfile.CourseVerified = true
+		newlyVerified = true
+		trophiesToGrant = baseReward + verifyBonus
+	end
 
 	-- Persist base trophies first (without WR bonus) so a failed owner-record write cannot orphan grants
-	runnerProfile.Currency.Trophies = prevRunnerTrophies + baseReward
+	runnerProfile.Currency.Trophies = prevRunnerTrophies + trophiesToGrant
 	local runnerSaved = DataManager.SaveProfileNow(runner)
 	if not runnerSaved then
 		runnerProfile.Currency.Trophies = prevRunnerTrophies
+		runnerProfile.CourseVerified = wasVerified
 		DataManager.SetProfileBusy(runner, false)
 		if ownerLocked then
 			DataManager.SetProfileBusy(ownerPlayer, false)
@@ -432,12 +452,13 @@ local function tryCompleteRun(runner: Player)
 		return
 	end
 
+	local verifyExtra = if newlyVerified then verifyBonus else 0
 	local recordBonusGranted = false
 	local ownerRecordPersisted = false
 	if isNewRecord then
 		ownerProfile.BestTime = roundedTime
 		ownerProfile.BestRunner = runner.Name
-		runnerProfile.Currency.Trophies = prevRunnerTrophies + finalReward
+		runnerProfile.Currency.Trophies = prevRunnerTrophies + finalReward + verifyExtra
 
 		if isGuestRun and ownerLocked then
 			local ownerOk = DataManager.SaveProfileNow(ownerPlayer)
@@ -447,14 +468,14 @@ local function tryCompleteRun(runner: Player)
 				ownerRecordPersisted = true
 			elseif ownerOk then
 				-- Record is on disk; keep it claimed so +2 cannot be re-farmed. Drop only the runner bonus.
-				runnerProfile.Currency.Trophies = prevRunnerTrophies + baseReward
+				runnerProfile.Currency.Trophies = prevRunnerTrophies + baseReward + verifyExtra
 				DataManager.SaveProfileNow(runner)
 				finalReward = baseReward
 				ownerRecordPersisted = true
 			else
 				ownerProfile.BestTime = prevOwnerBestTime
 				ownerProfile.BestRunner = prevOwnerBestRunner
-				runnerProfile.Currency.Trophies = prevRunnerTrophies + baseReward
+				runnerProfile.Currency.Trophies = prevRunnerTrophies + baseReward + verifyExtra
 				DataManager.SaveProfileNow(runner)
 				finalReward = baseReward
 			end
@@ -466,7 +487,7 @@ local function tryCompleteRun(runner: Player)
 			else
 				ownerProfile.BestTime = prevOwnerBestTime
 				ownerProfile.BestRunner = prevOwnerBestRunner
-				runnerProfile.Currency.Trophies = prevRunnerTrophies + baseReward
+				runnerProfile.Currency.Trophies = prevRunnerTrophies + baseReward + verifyExtra
 				DataManager.SaveProfileNow(runner)
 				finalReward = baseReward
 			end
@@ -484,6 +505,15 @@ local function tryCompleteRun(runner: Player)
 	DataManager.SyncAttributes(runner)
 	if ownerRecordPersisted and ownerPlayer then
 		DataManager.SyncAttributes(ownerPlayer)
+	end
+
+	if newlyVerified then
+		feedbackEvent:FireClient(
+			runner,
+			"Info",
+			0,
+			("Course Verified! +%d Trophies — guests can trust this lane."):format(verifyBonus)
+		)
 	end
 
 	if isGuestRun then
@@ -622,28 +652,28 @@ local function rebuildPlayerObby(ownerPlayer: Player, clearActiveRuns: boolean?)
 	end)
 
 	local count = #profile.ObbySegments
+	local laneOrigin = CFrame.new(origin)
 	for i, segment in ipairs(profile.ObbySegments) do
 		local pieceType = if type(segment) == "table" then tostring(segment.Type) else tostring(segment)
 		local mutationName = getSegmentMutation(segment)
 		local spec = PIECE_SPECS[pieceType] or PIECE_SPECS.StoneBlock
 
-		local part = Instance.new("Part")
-		part.Name = ("Piece_%d_%s"):format(i, pieceType)
-		part.Size = spec.Size
-		part.Position = origin + Vector3.new(0, spec.YOffset, -(i * PIECE_SPACING_Z))
-		part.Anchored = true
-		part.Material = Enum.Material.Concrete
-		part.Color = spec.Color
-		part:SetAttribute("PieceType", pieceType)
-		part:SetAttribute("SegmentIndex", i)
-		part:SetAttribute("OwnerUserId", ownerUserId)
-		part:SetAttribute("Mutation", mutationName)
-		part.Parent = folder
-		applyMutationVisual(part, mutationName)
-		ObstacleRuntime.AttachBehavior(part, pieceType, CFrame.new(origin))
+		local segmentPart = Instance.new("Part")
+		segmentPart.Name = ("Piece_%d_%s"):format(i, pieceType)
+		segmentPart.Size = spec.Size
+		segmentPart.Position = origin + Vector3.new(0, spec.YOffset, -(i * PIECE_SPACING_Z))
+		segmentPart.Anchored = true
+		segmentPart:SetAttribute("PieceType", pieceType)
+		segmentPart:SetAttribute("SegmentIndex", i)
+		segmentPart:SetAttribute("OwnerUserId", ownerUserId)
+		segmentPart:SetAttribute("Mutation", mutationName)
+		segmentPart.Parent = folder
+		applyBlockTheme(segmentPart, ownerPlayer, spec.Color)
+		local isVip = ownerPlayer ~= nil and ownerPlayer:GetAttribute("Gamepass_ArchitectVip") == true
+		ObstacleRuntime.AttachBehavior(segmentPart, pieceType, laneOrigin, mutationName, isVip)
 
 		if not isPushGateType(pieceType) then
-			part.Touched:Connect(function(hit: BasePart)
+			segmentPart.Touched:Connect(function(hit: BasePart)
 				local character = hit.Parent
 				local toucher = character and Players:GetPlayerFromCharacter(character)
 				if not toucher or not character or not character:IsA("Model") then
@@ -724,6 +754,12 @@ local function bindPlayer(player: Player)
 		end
 	end)
 
+	player:GetAttributeChangedSignal("Gamepass_ArchitectVip"):Connect(function()
+		if DataManager.GetProfile(player) then
+			rebuildPlayerObby(player)
+		end
+	end)
+
 	task.defer(function()
 		if DataManager.GetProfile(player) then
 			rebuildPlayerObby(player)
@@ -761,14 +797,34 @@ placeFunc.OnServerInvoke = function(player: Player, pieceType: any): (boolean, s
 		return false, "Inventory busy. Try again in a moment."
 	end
 
+	-- Accept catalog aliases (Stone/Gate/...) or canonical ObbyPieces ids
+	local resolvedType = GameConfig.ResolveObstacleId(pieceType)
+	if not resolvedType then
+		return false, "Unknown obstacle type."
+	end
+	pieceType = resolvedType
+
 	local pieceDef = GameConfig.ObbyPieces[pieceType]
 	if not pieceDef then
-		return false, "Unknown obby piece."
+		return false, "Unknown obstacle type."
 	end
 
 	local profile = DataManager.GetProfile(player)
 	if not profile then
 		return false, "Profile still loading."
+	end
+
+	if type(profile.UnlockedMasteryPieces) ~= "table" then
+		profile.UnlockedMasteryPieces = {}
+	end
+
+	if pieceDef.Unbuyable == true
+		and profile.UnlockedMasteryPieces[pieceType] ~= true
+		and not GameConfig.IsMasteryPieceUnlocked(profile, pieceType)
+	then
+		return false, ("Locked Mastery piece (%s). Earn via skill trial or milestones!"):format(
+			tostring(pieceDef.Label or pieceType)
+		)
 	end
 
 	local obbyCapTier = if type(profile.Upgrades) == "table" then (tonumber(profile.Upgrades.ObbyCapTier) or 1) else 1
@@ -784,11 +840,6 @@ placeFunc.OnServerInvoke = function(player: Player, pieceType: any): (boolean, s
 
 	if pieceDef.RequiredAbility and not profile.UnlockedAbilities[pieceDef.RequiredAbility] then
 		return false, ("Requires %s ability first!"):format(pieceDef.RequiredAbility)
-	end
-
-	if pieceDef.Unbuyable == true and not GameConfig.IsMasteryPieceUnlocked(profile, pieceType) then
-		local rule = tostring(pieceDef.UnlockRule or "Mastery")
-		return false, ("Locked mastery piece (%s)."):format(rule)
 	end
 
 	-- Unbuyable mastery pieces can never be placed via merchant / Robux blueprints

@@ -366,23 +366,105 @@ GameConfig.CourseVerification = {
 }
 
 -- Replace placeholder IDs with live Roblox catalog IDs before publish
-GameConfig.Monetization = {
+GameConfig.StoreCatalog = {
 	Gamepasses = {
-		ArchitectVip = 000000001, -- +25% trophies, +1 forge slot
-		DoubleOre = 000000002, -- 2x mined materials
+		{
+			Id = 000000001, -- ArchitectVip
+			Key = "ArchitectVip",
+			Title = "Architect VIP",
+			Subtitle = "+25% Trophies • +1 Forge Slot • Gold Marble Theme",
+			PriceLabel = "349 R$",
+			Icon = "rbxassetid://0",
+			Accent = Color3.fromRGB(255, 204, 64),
+		},
+		{
+			Id = 000000002, -- DoubleOre
+			Key = "DoubleOre",
+			Title = "2x Ore & Materials",
+			Subtitle = "Double quarry ores & scavenged drops permanently",
+			PriceLabel = "249 R$",
+			Icon = "rbxassetid://0",
+			Accent = Color3.fromRGB(64, 214, 255),
+		},
 	},
 	DevProducts = {
-		TrophyBundleSmall = 100000001, -- +50 Trophies
-		ChaosLowGravity = 100000002, -- 180s Low-Gravity Meteor
-		ChaosTrophyFrenzy = 100000003, -- 300s Trophy Frenzy
-		InstantForgeFinish = 100000004, -- Finish first non-unbuyable forge job
+		{
+			Id = 100000001, -- TrophyBundleSmall
+			Key = "TrophyBundleSmall",
+			Title = "+50 Trophy Crate",
+			Subtitle = "Instant Trophy boost for gear & blueprints",
+			PriceLabel = "49 R$",
+			Icon = "rbxassetid://0",
+			Accent = Color3.fromRGB(255, 188, 52),
+		},
+		{
+			Id = 100000002, -- ChaosLowGravity
+			Key = "ChaosLowGravity",
+			Title = "Low-Gravity Meteor Chaos",
+			Subtitle = "Server-wide 3m low gravity + meteor ore spawns",
+			PriceLabel = "79 R$",
+			Icon = "rbxassetid://0",
+			Accent = Color3.fromRGB(178, 96, 255),
+		},
+		{
+			Id = 100000003, -- ChaosTrophyFrenzy
+			Key = "ChaosTrophyFrenzy",
+			Title = "2x Trophy Frenzy (5m)",
+			Subtitle = "Doubles Trophy payouts for the entire server",
+			PriceLabel = "99 R$",
+			Icon = "rbxassetid://0",
+			Accent = Color3.fromRGB(255, 92, 118),
+		},
+		{
+			Id = 100000004, -- InstantForgeFinish
+			Key = "InstantForgeFinish",
+			Title = "Instant Forge Finish",
+			Subtitle = "Completes active standard forge timer immediately",
+			PriceLabel = "29 R$",
+			Icon = "rbxassetid://0",
+			Accent = Color3.fromRGB(82, 235, 168),
+		},
 	},
+}
+
+-- Surface print & material themes applied to placed obby segments
+GameConfig.BlockThemes = {
+	Standard = {
+		Material = Enum.Material.SmoothPlastic,
+		TrimColor = Color3.fromRGB(72, 198, 255),
+		PrintTexture = "", -- Optional rbxassetid:// tile print
+	},
+	ArchitectVip = {
+		Material = Enum.Material.Marble,
+		TrimColor = Color3.fromRGB(255, 208, 68),
+		PrintTexture = "",
+	},
+}
+
+local function buildIdMap(entries: { any }): { [string]: number }
+	local map: { [string]: number } = {}
+	for _, entry in ipairs(entries) do
+		if type(entry) == "table" and type(entry.Key) == "string" and tonumber(entry.Id) then
+			map[entry.Key] = math.floor(tonumber(entry.Id) :: number)
+		end
+	end
+	return map
+end
+
+GameConfig.Monetization = {
+	Gamepasses = buildIdMap(GameConfig.StoreCatalog.Gamepasses),
+	DevProducts = buildIdMap(GameConfig.StoreCatalog.DevProducts),
 	ArchitectVipTrophyMultiplier = 1.25,
 	DoubleOreMultiplier = 2.0,
 	TrophyBundleAmount = 50,
 	ChaosLowGravitySeconds = 180,
 	ChaosTrophyFrenzySeconds = 300,
 }
+
+function GameConfig.GetBlockTheme(themeKey: string?): any
+	local key = if type(themeKey) == "string" and GameConfig.BlockThemes[themeKey] then themeKey else "Standard"
+	return GameConfig.BlockThemes[key]
+end
 
 GameConfig.Offline = {
 	MaxHours = 12,

@@ -12,18 +12,29 @@ local DataManager = require(script.Parent:WaitForChild("DataManager"))
 
 local feedbackEvent = Remotes.GetEvent("ObbyFeedback")
 
-local chaosRequestBindable = ServerScriptService:FindFirstChild("ActivateChaosEvent") :: BindableEvent?
-if not chaosRequestBindable then
-	chaosRequestBindable = Instance.new("BindableEvent")
-	chaosRequestBindable.Name = "ActivateChaosEvent"
-	chaosRequestBindable.Parent = ServerScriptService
+local function getTriggerChaosBindable(): BindableEvent
+	local existing = ServerScriptService:FindFirstChild("TriggerChaosBindable") :: BindableEvent?
+	if existing then
+		return existing
+	end
+	local legacy = ServerScriptService:FindFirstChild("ActivateChaosEvent") :: BindableEvent?
+	if legacy then
+		legacy.Name = "TriggerChaosBindable"
+		return legacy
+	end
+	local bindable = Instance.new("BindableEvent")
+	bindable.Name = "TriggerChaosBindable"
+	bindable.Parent = ServerScriptService
+	return bindable
 end
+
+local triggerChaosBindable = getTriggerChaosBindable()
 
 local GAMEPASSES = GameConfig.Monetization.Gamepasses
 local DEV_PRODUCTS = GameConfig.Monetization.DevProducts
 
 local function triggerChaosEvent(eventName: string, durationSeconds: number, buyerName: string)
-	chaosRequestBindable:Fire(eventName, durationSeconds, buyerName)
+	triggerChaosBindable:Fire(eventName, durationSeconds, buyerName)
 end
 
 local function refreshGamepassAttributes(player: Player)
@@ -117,11 +128,12 @@ MarketplaceService.ProcessReceipt = function(receiptInfo)
 
 	elseif productId == DEV_PRODUCTS.ChaosLowGravity then
 		local duration = math.max(1, math.floor(tonumber(mono.ChaosLowGravitySeconds) or 180))
+		-- Persist receipt first; only fire chaos after durable save so retries cannot restack events
 		local ok = DataManager.ApplyDevProductGrant(player, purchaseId, function(_profile)
-			triggerChaosEvent("LowGravityMeteor", duration, player.Name)
 			return true
 		end)
 		if ok then
+			triggerChaosEvent("LowGravityMeteor", duration, player.Name)
 			feedbackEvent:FireClient(player, "Info", 0, "Low-Gravity Meteor chaos unleashed!")
 			return Enum.ProductPurchaseDecision.PurchaseGranted
 		end
@@ -130,10 +142,10 @@ MarketplaceService.ProcessReceipt = function(receiptInfo)
 	elseif productId == DEV_PRODUCTS.ChaosTrophyFrenzy then
 		local duration = math.max(1, math.floor(tonumber(mono.ChaosTrophyFrenzySeconds) or 300))
 		local ok = DataManager.ApplyDevProductGrant(player, purchaseId, function(_profile)
-			triggerChaosEvent("TrophyFrenzy", duration, player.Name)
 			return true
 		end)
 		if ok then
+			triggerChaosEvent("TrophyFrenzy", duration, player.Name)
 			feedbackEvent:FireClient(player, "Info", 0, "Trophy Frenzy chaos unleashed!")
 			return Enum.ProductPurchaseDecision.PurchaseGranted
 		end
