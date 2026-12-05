@@ -9,7 +9,7 @@ local Remotes = require(ReplicatedStorage.Shared.Remotes)
 local DataManager = require(ServerScriptService.Server.DataManager)
 
 local MAX_OBBY_PIECES = 20
-local PIECE_SPACING_Z = 14
+local PIECE_SPACING_Z = 12
 local PUSH_REACH = 10
 local FINISH_PAD_RADIUS = 8.5
 local MIN_SECONDS_PER_PIECE = 0.45
@@ -19,7 +19,7 @@ local PIECE_SPECS: { [string]: { Size: Vector3, Color: Color3, YOffset: number }
 	StoneBlock = {
 		Size = Vector3.new(10, 2, 10),
 		Color = Color3.fromRGB(130, 134, 142),
-		YOffset = 2,
+		YOffset = 1.5,
 	},
 	HeavyPushGate = {
 		Size = Vector3.new(10, 10, 3),
