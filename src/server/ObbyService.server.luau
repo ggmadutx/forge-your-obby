@@ -412,8 +412,11 @@ local function tryCompleteRun(runner: Player)
 
 	local baseReward = reward
 	local finalReward = baseReward + (if isNewRecord then 2 else 0)
-	-- Active chaos Trophy Frenzy doubles completion payouts (authoritative ReplicatedStorage flag)
-	if ReplicatedStorage:GetAttribute("ChaosEvent") == "TrophyFrenzy" then
+	-- Active chaos Trophy Frenzy doubles completion payouts (dedicated ends-at survives LowGravity overlap)
+	local frenzyEndsAt = tonumber(ReplicatedStorage:GetAttribute("ChaosTrophyFrenzyEndsAt")) or 0
+	local trophyFrenzyActive = ReplicatedStorage:GetAttribute("ChaosEvent") == "TrophyFrenzy"
+		or frenzyEndsAt > workspace:GetServerTimeNow()
+	if trophyFrenzyActive then
 		finalReward = math.max(1, math.floor(finalReward * 2 + 0.5))
 		baseReward = math.max(1, math.floor(baseReward * 2 + 0.5))
 	end

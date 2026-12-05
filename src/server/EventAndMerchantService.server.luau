@@ -669,13 +669,17 @@ workspace:SetAttribute("ArenaEventEndsAt", 0)
 ReplicatedStorage:SetAttribute("ChaosEvent", "")
 ReplicatedStorage:SetAttribute("ChaosEventSource", "")
 ReplicatedStorage:SetAttribute("ChaosEventEndsAt", 0)
+ReplicatedStorage:SetAttribute("ChaosTrophyFrenzyEndsAt", 0)
+ReplicatedStorage:SetAttribute("ChaosLowGravityEndsAt", 0)
 
 local activeChaosUntil = 0
 local chaosGeneration = 0
 local activeChaosName = ""
+local chaosEndsByName: { [string]: number } = {} -- os.clock deadlines per event (do not clobber longer waves)
 local chaosForceConn: RBXScriptConnection? = nil
 local chaosForces: { [number]: { Force: VectorForce, Att: Attachment } } = {}
 local chaosLiftFactor = 0.55
+local arenaZeroGActive = false -- true while ZeroGravity arena surge loop is running
 local isInObbyArena: (Vector3) -> boolean
 
 local function clearChaosForce(userId: number)
@@ -693,7 +697,55 @@ local function clearAllChaosForces()
 	end
 end
 
+local function isChaosLowGActive(): boolean
+	return (chaosEndsByName.LowGravityMeteor or 0) > os.clock()
+end
+
+local function syncChaosAttributes(triggeredBy: string?)
+	local now = os.clock()
+	local bestUntil = 0
+	local bestName = ""
+	local lowGUntil = chaosEndsByName.LowGravityMeteor or 0
+	local frenzyUntil = chaosEndsByName.TrophyFrenzy or 0
+
+	for name, untilT in pairs(chaosEndsByName) do
+		if untilT <= now then
+			chaosEndsByName[name] = nil
+		elseif untilT > bestUntil then
+			bestUntil = untilT
+			bestName = name
+		end
+	end
+
+	-- Prefer TrophyFrenzy as the display/payout identity while it is still active
+	if frenzyUntil > now then
+		bestName = "TrophyFrenzy"
+	elseif lowGUntil > now then
+		bestName = "LowGravityMeteor"
+	end
+
+	activeChaosUntil = bestUntil
+	activeChaosName = bestName
+
+	local serverNow = workspace:GetServerTimeNow()
+	ReplicatedStorage:SetAttribute("ChaosEvent", bestName)
+	if triggeredBy then
+		ReplicatedStorage:SetAttribute("ChaosEventSource", triggeredBy)
+	elseif bestName == "" then
+		ReplicatedStorage:SetAttribute("ChaosEventSource", "")
+	end
+	ReplicatedStorage:SetAttribute("ChaosEventEndsAt", if bestUntil > now then serverNow + (bestUntil - now) else 0)
+	ReplicatedStorage:SetAttribute("ChaosTrophyFrenzyEndsAt", if frenzyUntil > now then serverNow + (frenzyUntil - now) else 0)
+	ReplicatedStorage:SetAttribute("ChaosLowGravityEndsAt", if lowGUntil > now then serverNow + (lowGUntil - now) else 0)
+	ReplicatedStorage:SetAttribute("ChaosGeneration", chaosGeneration)
+end
+
 local function ensureChaosLowG(player: Player)
+	if arenaZeroGActive then
+		clearChaosForce(player.UserId)
+		return
+	end
+
 	local character = player.Character
 	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
 	if not root then
@@ -722,52 +774,66 @@ local function ensureChaosLowG(player: Player)
 	entry.Force.Force = Vector3.new(0, root.AssemblyMass * workspace.Gravity * chaosLiftFactor, 0)
 end
 
-local function ensureLowGravityMeteorLoop()
-	if chaosForceConn then
-		return
-	end
-	local chaosDef = GameConfig.ChaosEvents.LowGravityMeteor
-	chaosLiftFactor = if chaosDef then (tonumber(chaosDef.LiftFactor) or 0.55) else 0.55
-	chaosForceConn = RunService.Heartbeat:Connect(function()
-		for _, plr in ipairs(Players:GetPlayers()) do
-			local character = plr.Character
-			local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
-			if root and isInObbyArena(root.Position) then
-				ensureChaosLowG(plr)
-			else
-				clearChaosForce(plr.UserId)
-			end
+local function refreshChaosLowGLoop()
+	if isChaosLowGActive() then
+		if chaosForceConn then
+			return
 		end
-	end)
-end
-
-local function activateChaosEvent(eventName: string, durationSeconds: number, triggeredBy: string)
-	local duration = math.max(1, math.floor(tonumber(durationSeconds) or 1))
-	chaosGeneration += 1
-	local myGeneration = chaosGeneration
-
-	local newUntil = os.clock() + duration
-	-- Extend if a newer trigger ends later; never let an older delay cut a longer event short
-	if newUntil > activeChaosUntil then
-		activeChaosUntil = newUntil
-	end
-	activeChaosName = eventName
-
-	ReplicatedStorage:SetAttribute("ChaosEvent", eventName)
-	ReplicatedStorage:SetAttribute("ChaosEventSource", triggeredBy)
-	ReplicatedStorage:SetAttribute("ChaosEventEndsAt", workspace:GetServerTimeNow() + math.max(0, activeChaosUntil - os.clock()))
-	ReplicatedStorage:SetAttribute("ChaosGeneration", chaosGeneration)
-
-	if eventName == "LowGravityMeteor" then
-		ensureLowGravityMeteorLoop()
+		local chaosDef = GameConfig.ChaosEvents.LowGravityMeteor
+		chaosLiftFactor = if chaosDef then (tonumber(chaosDef.LiftFactor) or 0.55) else 0.55
+		chaosForceConn = RunService.Heartbeat:Connect(function()
+			if not isChaosLowGActive() then
+				clearAllChaosForces()
+				return
+			end
+			for _, plr in ipairs(Players:GetPlayers()) do
+				local character = plr.Character
+				local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+				-- Gate vs arena ZeroGravity so lift forces never stack (~1.07g upward)
+				if root and isInObbyArena(root.Position) and not arenaZeroGActive then
+					ensureChaosLowG(plr)
+				else
+					clearChaosForce(plr.UserId)
+				end
+			end
+		end)
 	else
-		-- Switching away from low-g clears per-player forces (never mutates Workspace.Gravity)
 		if chaosForceConn then
 			chaosForceConn:Disconnect()
 			chaosForceConn = nil
 		end
 		clearAllChaosForces()
 	end
+end
+
+local function pruneExpiredChaosEvents()
+	local now = os.clock()
+	for name, untilT in pairs(chaosEndsByName) do
+		if untilT <= now + 0.05 then
+			chaosEndsByName[name] = nil
+		end
+	end
+	syncChaosAttributes(nil)
+	refreshChaosLowGLoop()
+	if activeChaosName == "" then
+		ReplicatedStorage:SetAttribute("ChaosEventSource", "")
+	end
+end
+
+local function activateChaosEvent(eventName: string, durationSeconds: number, triggeredBy: string)
+	local duration = math.max(1, math.floor(tonumber(durationSeconds) or 1))
+	chaosGeneration += 1
+
+	local newUntil = os.clock() + duration
+	local prevUntil = chaosEndsByName[eventName] or 0
+	-- Extend this event's own deadline; never shorten an already-longer wave of the same type
+	if newUntil > prevUntil then
+		chaosEndsByName[eventName] = newUntil
+	end
+	local eventUntil = chaosEndsByName[eventName] or newUntil
+
+	syncChaosAttributes(triggeredBy)
+	refreshChaosLowGLoop()
 
 	for _, plr in ipairs(Players:GetPlayers()) do
 		local chaosDef = GameConfig.ChaosEvents[eventName]
@@ -776,26 +842,14 @@ local function activateChaosEvent(eventName: string, durationSeconds: number, tr
 		feedbackEvent:FireClient(plr, "ArenaEventStarted", label, desc ~= "" and desc or ("Triggered by " .. triggeredBy))
 	end
 
-	-- Always schedule against the extended activeChaosUntil so a short re-trigger
-	-- during a longer paid chaos cannot leave ChaosEvent stuck forever.
-	local clearDelay = math.max(0.05, activeChaosUntil - os.clock())
-	task.delay(clearDelay, function()
-		-- Stale timers from prior triggers must never clear a newer chaos wave
-		if myGeneration ~= chaosGeneration then
-			return
+	-- Per-event expiry so a short LowGravity cannot ride a longer TrophyFrenzy timer
+	local eventClearDelay = math.max(0.05, eventUntil - os.clock())
+	task.delay(eventClearDelay, function()
+		local untilT = chaosEndsByName[eventName]
+		if untilT and untilT <= os.clock() + 0.05 then
+			chaosEndsByName[eventName] = nil
 		end
-		if os.clock() + 0.05 < activeChaosUntil then
-			return
-		end
-		if chaosForceConn then
-			chaosForceConn:Disconnect()
-			chaosForceConn = nil
-		end
-		clearAllChaosForces()
-		activeChaosName = ""
-		ReplicatedStorage:SetAttribute("ChaosEvent", "")
-		ReplicatedStorage:SetAttribute("ChaosEventSource", "")
-		ReplicatedStorage:SetAttribute("ChaosEventEndsAt", 0)
+		pruneExpiredChaosEvents()
 	end)
 end
 
@@ -931,10 +985,13 @@ task.spawn(function()
 
 		local zeroGConn: RBXScriptConnection? = nil
 		if chosen.Id == "ZeroGravity" then
+			arenaZeroGActive = true
+			clearAllChaosForces() -- never stack arena ZeroG with chaos LowGravity lifts
 			zeroGConn = RunService.Heartbeat:Connect(function()
 				for _, plr in ipairs(Players:GetPlayers()) do
 					local character = plr.Character
 					local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+					-- Prefer arena ZeroG while surge is active; chaos low-g loop self-gates via arenaZeroGActive
 					if root and isInObbyArena(root.Position) then
 						ensureArenaZeroG(plr)
 					else
@@ -958,7 +1015,9 @@ task.spawn(function()
 			zeroGConn:Disconnect()
 			zeroGConn = nil
 		end
+		arenaZeroGActive = false
 		clearAllArenaZeroG()
+		refreshChaosLowGLoop() -- resume chaos low-g if a paid LowGravityMeteor is still active
 
 		workspace:SetAttribute("ActiveArenaEvent", "None")
 		workspace:SetAttribute("ActiveArenaEventDesc", "")

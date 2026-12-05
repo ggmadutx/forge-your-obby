@@ -57,6 +57,7 @@ local function createDefaultProfile()
 		UnlockedRelics = {},
 		ForgeQueue = {},
 		MaxForgeSlots = 2,
+		PendingForgeSkips = 0,
 		GuestCompletions = 0,
 		CourseVerified = false,
 		ProcessedReceipts = {},
@@ -230,6 +231,7 @@ local function hydrateProfile(raw: any)
 	profile.ForgeQueue = cleanedQueue
 
 	profile.MaxForgeSlots = math.max(1, math.floor(tonumber(profile.MaxForgeSlots) or 2))
+	profile.PendingForgeSkips = math.max(0, math.floor(tonumber(profile.PendingForgeSkips) or 0))
 	profile.GuestCompletions = math.max(0, math.floor(tonumber(profile.GuestCompletions) or 0))
 	profile.CourseVerified = profile.CourseVerified == true
 
@@ -465,18 +467,29 @@ function DataManager.StartForgeRecipe(player: Player, recipeId: string): (boolea
 		DataManager.AddMaterial(profile, matKey, -requiredQty)
 	end
 
+	local readyAt = os.time() + duration
+	local usedPendingSkip = false
+	local pendingSkips = math.max(0, math.floor(tonumber(profile.PendingForgeSkips) or 0))
+	if pendingSkips > 0 and recipe.Unbuyable ~= true then
+		readyAt = os.time()
+		profile.PendingForgeSkips = pendingSkips - 1
+		usedPendingSkip = true
+	end
+
 	table.insert(profile.ForgeQueue, {
 		RecipeId = recipeId,
-		ReadyAt = os.time() + duration,
+		ReadyAt = readyAt,
 		Unbuyable = recipe.Unbuyable == true,
 	})
 
+	local prevPendingSkips = pendingSkips
 	local saved = DataManager.SaveProfileNow(player)
 	if not saved then
 		DataManager.RestoreMaterials(profile, prevMats)
 		while #profile.ForgeQueue > prevQueueLen do
 			table.remove(profile.ForgeQueue)
 		end
+		profile.PendingForgeSkips = prevPendingSkips
 		DataManager.SetProfileBusy(player, false)
 		DataManager.SyncAttributes(player)
 		return false, "Failed to start forge timer. Please try again."
@@ -484,14 +497,14 @@ function DataManager.StartForgeRecipe(player: Player, recipeId: string): (boolea
 
 	DataManager.SetProfileBusy(player, false)
 	DataManager.SyncAttributes(player)
+	if usedPendingSkip then
+		return true, ("Forging %s — Instant Finish applied!"):format(tostring(recipe.Label or recipeId))
+	end
 	return true, ("Forging %s (%ds)."):format(tostring(recipe.Label or recipeId), duration)
 end
 
 function DataManager.ClaimCompletedForge(player: Player, slotIndex: number): (boolean, string)
 	local idx = math.floor(tonumber(slotIndex) or 0)
-	if idx < 1 then
-		return false, "Invalid forge slot."
-	end
 
 	if DataManager.IsProfileBusy(player) then
 		return false, "Please wait for current save to finish."
@@ -510,6 +523,26 @@ function DataManager.ClaimCompletedForge(player: Player, slotIndex: number): (bo
 	end
 	if type(profile.UnlockedRelics) ~= "table" then
 		profile.UnlockedRelics = {}
+	end
+
+	-- idx <= 0 means "claim earliest ready slot" (VIP multi-slot safe)
+	if idx < 1 then
+		local now = os.time()
+		local bestIdx = 0
+		local bestReady = math.huge
+		for i, job in ipairs(profile.ForgeQueue) do
+			if type(job) == "table" then
+				local readyAt = tonumber(job.ReadyAt) or tonumber(job.CompletesAt) or 0
+				if readyAt > 0 and readyAt <= now and readyAt < bestReady then
+					bestReady = readyAt
+					bestIdx = i
+				end
+			end
+		end
+		if bestIdx < 1 then
+			return false, "No forge jobs ready to claim."
+		end
+		idx = bestIdx
 	end
 
 	local entry = profile.ForgeQueue[idx]
@@ -649,6 +682,7 @@ function DataManager.ApplyDevProductGrant(
 	local prevMaterials = table.clone(profile.Materials)
 	local prevQueue = deepCloneForgeQueue(if type(profile.ForgeQueue) == "table" then profile.ForgeQueue else {})
 	local prevMaxSlots = tonumber(profile.MaxForgeSlots) or 2
+	local prevPendingSkips = math.max(0, math.floor(tonumber(profile.PendingForgeSkips) or 0))
 	local prevBlueprints = table.clone(profile.BlueprintInventory)
 	local prevRelics = table.clone(profile.UnlockedRelics)
 	local prevMutated = table.clone(if type(profile.MutatedOres) == "table" then profile.MutatedOres else {})
@@ -662,6 +696,7 @@ function DataManager.ApplyDevProductGrant(
 		profile.Materials = prevMaterials
 		profile.ForgeQueue = prevQueue
 		profile.MaxForgeSlots = prevMaxSlots
+		profile.PendingForgeSkips = prevPendingSkips
 		profile.BlueprintInventory = prevBlueprints
 		profile.UnlockedRelics = prevRelics
 		profile.MutatedOres = prevMutated
@@ -693,6 +728,7 @@ function DataManager.ApplyDevProductGrant(
 		profile.Materials = prevMaterials
 		profile.ForgeQueue = prevQueue
 		profile.MaxForgeSlots = prevMaxSlots
+		profile.PendingForgeSkips = prevPendingSkips
 		profile.BlueprintInventory = prevBlueprints
 		profile.UnlockedRelics = prevRelics
 		profile.MutatedOres = prevMutated
@@ -881,14 +917,28 @@ function DataManager.SyncAttributes(player: Player)
 	player:SetAttribute("GuestCompletions", tonumber(profile.GuestCompletions) or 0)
 	player:SetAttribute("CourseVerified", profile.CourseVerified == true)
 	player:SetAttribute("MaxForgeSlots", tonumber(profile.MaxForgeSlots) or 2)
+	player:SetAttribute("PendingForgeSkips", math.max(0, math.floor(tonumber(profile.PendingForgeSkips) or 0)))
 
 	local queue = if type(profile.ForgeQueue) == "table" then profile.ForgeQueue else {}
 	player:SetAttribute("ForgeQueueCount", #queue)
+	local now = os.time()
 	local nextReadyAt = 0
-	if #queue > 0 then
-		nextReadyAt = tonumber(queue[1].ReadyAt) or tonumber(queue[1].CompletesAt) or 0
+	local claimSlot = 0
+	local claimReadyAt = math.huge
+	for i, job in ipairs(queue) do
+		if type(job) == "table" then
+			local readyAt = tonumber(job.ReadyAt) or tonumber(job.CompletesAt) or 0
+			if readyAt > 0 and (nextReadyAt == 0 or readyAt < nextReadyAt) then
+				nextReadyAt = readyAt
+			end
+			if readyAt > 0 and readyAt <= now and readyAt < claimReadyAt then
+				claimReadyAt = readyAt
+				claimSlot = i
+			end
+		end
 	end
 	player:SetAttribute("ForgeQueueNextAt", nextReadyAt)
+	player:SetAttribute("ForgeQueueClaimSlot", claimSlot)
 end
 
 local function loadPlayer(player: Player)

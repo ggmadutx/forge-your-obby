@@ -303,14 +303,17 @@ local function refreshQueueStatus()
 	local count = math.max(0, math.floor(tonumber(LocalPlayer:GetAttribute("ForgeQueueCount")) or 0))
 	local maxSlots = math.max(1, math.floor(tonumber(LocalPlayer:GetAttribute("MaxForgeSlots")) or 2))
 	local nextAt = tonumber(LocalPlayer:GetAttribute("ForgeQueueNextAt")) or 0
+	local claimSlot = math.max(0, math.floor(tonumber(LocalPlayer:GetAttribute("ForgeQueueClaimSlot")) or 0))
+	local pendingSkips = math.max(0, math.floor(tonumber(LocalPlayer:GetAttribute("PendingForgeSkips")) or 0))
 	local now = os.time()
+	local skipSuffix = if pendingSkips > 0 then (" · %d instant skip"):format(pendingSkips) else ""
 	if count <= 0 then
-		queueSub.Text = ("0/%d slots · idle"):format(maxSlots)
+		queueSub.Text = ("0/%d slots · idle%s"):format(maxSlots, skipSuffix)
 		claimBtn.Text = "CLAIM"
 		claimBtn.AutoButtonColor = false
 		claimBtn.BackgroundColor3 = Color3.fromRGB(70, 84, 100)
-	elseif nextAt > 0 and now >= nextAt then
-		queueSub.Text = ("%d/%d slots · ready to claim"):format(count, maxSlots)
+	elseif claimSlot >= 1 or (nextAt > 0 and now >= nextAt) then
+		queueSub.Text = ("%d/%d slots · ready to claim%s"):format(count, maxSlots, skipSuffix)
 		claimBtn.Text = "CLAIM"
 		claimBtn.AutoButtonColor = true
 		claimBtn.BackgroundColor3 = Color3.fromRGB(82, 235, 168)
@@ -318,7 +321,7 @@ local function refreshQueueStatus()
 		local remain = math.max(0, math.floor(nextAt - now))
 		local mins = math.floor(remain / 60)
 		local secs = remain % 60
-		queueSub.Text = ("%d/%d slots · ready in %dm %02ds"):format(count, maxSlots, mins, secs)
+		queueSub.Text = ("%d/%d slots · ready in %dm %02ds%s"):format(count, maxSlots, mins, secs, skipSuffix)
 		claimBtn.Text = "WAIT"
 		claimBtn.AutoButtonColor = false
 		claimBtn.BackgroundColor3 = Color3.fromRGB(70, 84, 100)
@@ -331,7 +334,9 @@ claimBtn.MouseButton1Click:Connect(function()
 		setStatus("Forge queue is empty.", false)
 		return
 	end
-	local ok, msg = ClaimForgeFunc:InvokeServer(1)
+	local claimSlot = math.max(0, math.floor(tonumber(LocalPlayer:GetAttribute("ForgeQueueClaimSlot")) or 0))
+	-- 0 = server picks earliest ready slot (covers VIP multi-slot behind a cooking first job)
+	local ok, msg = ClaimForgeFunc:InvokeServer(if claimSlot >= 1 then claimSlot else 0)
 	if ok then
 		setStatus(if type(msg) == "string" and msg ~= "" then msg else "Forge claimed!", true)
 	else
@@ -342,7 +347,9 @@ end)
 
 LocalPlayer:GetAttributeChangedSignal("ForgeQueueCount"):Connect(refreshQueueStatus)
 LocalPlayer:GetAttributeChangedSignal("ForgeQueueNextAt"):Connect(refreshQueueStatus)
+LocalPlayer:GetAttributeChangedSignal("ForgeQueueClaimSlot"):Connect(refreshQueueStatus)
 LocalPlayer:GetAttributeChangedSignal("MaxForgeSlots"):Connect(refreshQueueStatus)
+LocalPlayer:GetAttributeChangedSignal("PendingForgeSkips"):Connect(refreshQueueStatus)
 task.spawn(function()
 	while gui.Parent do
 		if modal.Visible then

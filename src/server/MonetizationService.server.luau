@@ -152,9 +152,10 @@ MarketplaceService.ProcessReceipt = function(receiptInfo)
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 
 	elseif productId == DEV_PRODUCTS.InstantForgeFinish then
+		local grantedAsPending = false
 		local ok = DataManager.ApplyDevProductGrant(player, purchaseId, function(profile)
 			if type(profile.ForgeQueue) ~= "table" then
-				return false
+				profile.ForgeQueue = {}
 			end
 			for _, entry in ipairs(profile.ForgeQueue) do
 				-- Never skip unbuyable Mastery/Relic timers via Robux
@@ -162,18 +163,24 @@ MarketplaceService.ProcessReceipt = function(receiptInfo)
 					local readyAt = tonumber(entry.ReadyAt) or 0
 					if os.time() < readyAt then
 						entry.ReadyAt = os.time()
+						grantedAsPending = false
 						return true
 					end
 				end
 			end
-			return false
+			-- Persist a pending skip so empty/unready queues never leave receipts stuck on NotProcessedYet
+			profile.PendingForgeSkips = math.max(0, math.floor(tonumber(profile.PendingForgeSkips) or 0)) + 1
+			grantedAsPending = true
+			return true
 		end)
 		if ok then
-			feedbackEvent:FireClient(player, "Info", 0, "Forge job finished instantly!")
+			if grantedAsPending then
+				feedbackEvent:FireClient(player, "Info", 0, "Instant Forge saved — applies to your next standard forge job.")
+			else
+				feedbackEvent:FireClient(player, "Info", 0, "Forge job finished instantly!")
+			end
 			return Enum.ProductPurchaseDecision.PurchaseGranted
 		end
-		-- No eligible slot — keep NotProcessedYet so Roblox retries after they start a forge
-		feedbackEvent:FireClient(player, "Info", 0, "No skippable forge job found. Start a non-unbuyable recipe first.")
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 	end
 
