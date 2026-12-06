@@ -1,388 +1,1298 @@
 --!strict
 local DataStoreService = game:GetService("DataStoreService")
+local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local RunService = game:GetService("RunService")
 
-local Remotes = require(ReplicatedStorage.Shared.Remotes)
-
-export type PlayerProfile = {
-	SchemaVersion: number,
-	Currency: { Trophies: number, Coins: number },
-	Ores: { [string]: number },
-	Stats: { Upper: number, Lower: number, Cardio: number, Core: number },
-	UnlockedAbilities: { [string]: boolean },
-	GymEquipment: { any },
-	ObbySegments: { any },
-	ProcessedReceipts: { [string]: boolean },
-}
+local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
+local AnalyticsTracker = require(script.Parent:WaitForChild("AnalyticsTracker"))
 
 local DataManager = {}
+local profileStore = DataStoreService:GetDataStore("ForgeYourObby_PlayerData_v1")
+local legacyV1Store = DataStoreService:GetDataStore("ForgeYourObby_V1")
 
-local STORE_NAME = "ForgeYourObby_PlayerData_v1"
-local SCHEMA_VERSION = 1
-local SESSION_LOCK_TIMEOUT = 180
-local AUTO_SAVE_INTERVAL = 90
+local profilesByUserId: { [number]: any } = {}
+local sessionTokensByUserId: { [number]: string } = {}
+local releasingByUserId: { [number]: boolean } = {}
+local busyByUserId: { [number]: boolean } = {}
+local loadingByUserId: { [number]: boolean } = {}
 
-local dataStore = DataStoreService:GetDataStore(STORE_NAME)
-local profiles: { [number]: PlayerProfile } = {}
-local sessionIds: { [number]: string } = {}
-local releasedSessions: { [string]: boolean } = {}
-local activeSaveCount: { [number]: number } = {}
-local isShuttingDown = false
+local function createEmptyMaterials(): { [string]: number }
+	local materials: { [string]: number } = {}
+	for matKey, _ in pairs(GameConfig.Materials) do
+		materials[matKey] = 0
+	end
+	return materials
+end
 
-local function createDefaultProfile(): PlayerProfile
+local function createDefaultProfile()
 	return {
-		SchemaVersion = SCHEMA_VERSION,
-		Currency = { Trophies = 0, Coins = 0 },
+		-- Legacy quarry bag (kept mirrored for older readers); Materials is canonical
 		Ores = { Iron = 0, Titanium = 0, Obsidian = 0 },
-		Stats = { Upper = 5, Lower = 5, Cardio = 5, Core = 5 },
-		UnlockedAbilities = {},
+		Materials = createEmptyMaterials(),
+		MutatedOres = { Molten = 0, Prismatic = 0, VoidTouched = 0 },
+		Stats = { Upper = 5, Lower = 5, Cardio = 5 },
+		OwnedEquipment = {},
 		GymEquipment = {},
+		UnlockedAbilities = {},
+		Currency = { Trophies = 0 },
 		ObbySegments = {},
+		BlueprintInventory = {},
+		Upgrades = {
+			PickaxeTier = 1,
+			GymTier = 1,
+			ObbyCapTier = 1,
+		},
+		OwnedTrails = { None = true },
+		EquippedTrail = "None",
+		Rebirths = 0,
+		ObbyLikes = 0,
+		LikedOwnerIds = {},
+		BestTime = 0,
+		BestRunner = "",
+		LastLogoutUnix = 0,
+		PendingOffline = { Trophies = 0, Iron = 0, Runs = 0 },
+		MerchantPurchases = { Rotation = -1, Counts = {} },
+		FoundEasterEggs = {},
+		UnlockedMasteryPieces = {},
+		UnlockedRelics = {},
+		ForgeQueue = {},
+		MaxForgeSlots = 2,
+		PendingForgeSkips = 0,
+		GuestCompletions = 0,
+		VIPRoyaltyRemainder = 0,
+		CourseVerified = false,
 		ProcessedReceipts = {},
+		ProcessedReceiptOrder = {},
+		-- Phase 8 retention / FTUE
+		FtueStep = 0,
+		FirstJoinAt = 0,
+		LaneFails = 0,
+		LaneClears = 0,
+		StarterPackClaimed = false,
+		DoubleOreUntil = 0,
 	}
 end
 
-local function reconcileProfile(raw: any): PlayerProfile
-	local template = createDefaultProfile()
+local function mirrorQuarryOres(profile: any)
+	if type(profile.Ores) ~= "table" then
+		profile.Ores = { Iron = 0, Titanium = 0, Obsidian = 0 }
+	end
+	if type(profile.Materials) ~= "table" then
+		profile.Materials = createEmptyMaterials()
+	end
+	for _, oreKey in ipairs({ "Iron", "Titanium", "Obsidian" }) do
+		local matQty = math.max(0, math.floor(tonumber(profile.Materials[oreKey]) or 0))
+		profile.Materials[oreKey] = matQty
+		profile.Ores[oreKey] = matQty
+	end
+end
+
+local function hydrateProfile(raw: any)
+	local defaults = createDefaultProfile()
+	local profile = if type(raw) == "table" then raw else defaults
 	if type(raw) ~= "table" then
-		return template
+		return defaults
 	end
 
-	if type(raw.Currency) == "table" then
-		template.Currency.Trophies = tonumber(raw.Currency.Trophies) or 0
-		template.Currency.Coins = tonumber(raw.Currency.Coins) or 0
+	-- Materials inventory (migrate from legacy profile.Ores when needed)
+	profile.Materials = if type(profile.Materials) == "table" then profile.Materials else {}
+	local legacyOres = if type(profile.Ores) == "table" then profile.Ores else nil
+	for matKey in pairs(GameConfig.Materials) do
+		if type(profile.Materials[matKey]) ~= "number" then
+			local legacyOre = if legacyOres then legacyOres[matKey] else nil
+			profile.Materials[matKey] = if type(legacyOre) == "number" then math.max(0, math.floor(legacyOre)) else 0
+		else
+			profile.Materials[matKey] = math.max(0, math.floor(tonumber(profile.Materials[matKey]) or 0))
+		end
 	end
+	mirrorQuarryOres(profile)
 
-	if type(raw.Ores) == "table" then
-		for oreName, defaultQty in pairs(template.Ores) do
-			template.Ores[oreName] = tonumber(raw.Ores[oreName]) or defaultQty
+	profile.MutatedOres = if type(profile.MutatedOres) == "table" then profile.MutatedOres else {
+		Molten = 0,
+		Prismatic = 0,
+		VoidTouched = 0,
+	}
+	for mutKey, _ in pairs(GameConfig.OreMutations) do
+		profile.MutatedOres[mutKey] = math.max(0, math.floor(tonumber(profile.MutatedOres[mutKey]) or 0))
+	end
+	profile.MutatedOres.Molten = math.max(0, math.floor(tonumber(profile.MutatedOres.Molten) or 0))
+	profile.MutatedOres.Prismatic = math.max(0, math.floor(tonumber(profile.MutatedOres.Prismatic) or 0))
+	profile.MutatedOres.VoidTouched = math.max(0, math.floor(tonumber(profile.MutatedOres.VoidTouched) or 0))
+
+	profile.Stats = if type(profile.Stats) == "table" then profile.Stats else defaults.Stats
+	profile.Stats.Upper = tonumber(profile.Stats.Upper) or 5
+	profile.Stats.Lower = tonumber(profile.Stats.Lower) or 5
+	profile.Stats.Cardio = tonumber(profile.Stats.Cardio) or 5
+
+	profile.OwnedEquipment = if type(profile.OwnedEquipment) == "table" then profile.OwnedEquipment else {}
+	profile.GymEquipment = if type(profile.GymEquipment) == "table" then profile.GymEquipment else {}
+
+	for k, v in pairs(profile.OwnedEquipment) do
+		if type(k) == "string" and v == true then
+			profile.GymEquipment[k] = true
+		elseif type(v) == "string" then
+			profile.OwnedEquipment[v] = true
+			profile.GymEquipment[v] = true
+		end
+	end
+	for k, v in pairs(profile.GymEquipment) do
+		if type(k) == "string" and v == true then
+			profile.OwnedEquipment[k] = true
+		elseif type(v) == "string" then
+			profile.OwnedEquipment[v] = true
+			profile.GymEquipment[v] = true
 		end
 	end
 
-	if type(raw.Stats) == "table" then
-		template.Stats.Upper = tonumber(raw.Stats.Upper) or 5
-		template.Stats.Lower = tonumber(raw.Stats.Lower) or 5
-		template.Stats.Cardio = tonumber(raw.Stats.Cardio) or 5
-		template.Stats.Core = tonumber(raw.Stats.Core) or 5
-	end
+	profile.UnlockedAbilities = if type(profile.UnlockedAbilities) == "table" then profile.UnlockedAbilities else {}
 
-	if type(raw.UnlockedAbilities) == "table" then
-		for ability, unlocked in pairs(raw.UnlockedAbilities) do
-			if unlocked == true then
-				template.UnlockedAbilities[tostring(ability)] = true
+	profile.Currency = if type(profile.Currency) == "table" then profile.Currency else defaults.Currency
+	profile.Currency.Trophies = tonumber(profile.Currency.Trophies) or 0
+
+	profile.ObbySegments = if type(profile.ObbySegments) == "table" then profile.ObbySegments else {}
+	profile.BlueprintInventory = if type(profile.BlueprintInventory) == "table" then profile.BlueprintInventory else {}
+
+	profile.Upgrades = if type(profile.Upgrades) == "table" then profile.Upgrades else defaults.Upgrades
+	profile.Upgrades.PickaxeTier = math.clamp(tonumber(profile.Upgrades.PickaxeTier) or 1, 1, GameConfig.Upgrades.PickaxeTier.MaxTier)
+	profile.Upgrades.GymTier = math.clamp(tonumber(profile.Upgrades.GymTier) or 1, 1, GameConfig.Upgrades.GymTier.MaxTier)
+	profile.Upgrades.ObbyCapTier = math.clamp(tonumber(profile.Upgrades.ObbyCapTier) or 1, 1, GameConfig.Upgrades.ObbyCapTier.MaxTier)
+
+	profile.OwnedTrails = if type(profile.OwnedTrails) == "table" then profile.OwnedTrails else { None = true }
+	profile.OwnedTrails.None = true
+	profile.EquippedTrail = if type(profile.EquippedTrail) == "string" and profile.OwnedTrails[profile.EquippedTrail] then profile.EquippedTrail else "None"
+
+	profile.Rebirths = math.max(0, math.floor(tonumber(profile.Rebirths) or 0))
+	profile.ObbyLikes = math.max(0, math.floor(tonumber(profile.ObbyLikes) or 0))
+	profile.LikedOwnerIds = if type(profile.LikedOwnerIds) == "table" then profile.LikedOwnerIds else {}
+	profile.BestTime = math.max(0, tonumber(profile.BestTime) or 0)
+	profile.BestRunner = if type(profile.BestRunner) == "string" then profile.BestRunner else ""
+	profile.LastLogoutUnix = math.max(0, math.floor(tonumber(profile.LastLogoutUnix) or 0))
+
+	profile.PendingOffline = if type(profile.PendingOffline) == "table" then profile.PendingOffline else defaults.PendingOffline
+	profile.PendingOffline.Trophies = math.max(0, math.floor(tonumber(profile.PendingOffline.Trophies) or 0))
+	profile.PendingOffline.Iron = math.max(0, math.floor(tonumber(profile.PendingOffline.Iron) or 0))
+	profile.PendingOffline.Runs = math.max(0, math.floor(tonumber(profile.PendingOffline.Runs) or 0))
+
+	profile.MerchantPurchases = if type(profile.MerchantPurchases) == "table" then profile.MerchantPurchases else defaults.MerchantPurchases
+	profile.MerchantPurchases.Rotation = math.floor(tonumber(profile.MerchantPurchases.Rotation) or -1)
+	profile.MerchantPurchases.Counts = if type(profile.MerchantPurchases.Counts) == "table" then profile.MerchantPurchases.Counts else {}
+
+	profile.FoundEasterEggs = if type(profile.FoundEasterEggs) == "table" then profile.FoundEasterEggs else {}
+	local cleanedEggs: { [string]: boolean } = {}
+	for eggId, claimed in pairs(profile.FoundEasterEggs) do
+		if type(eggId) == "string" and claimed == true then
+			cleanedEggs[eggId] = true
+		end
+	end
+	profile.FoundEasterEggs = cleanedEggs
+
+	profile.UnlockedMasteryPieces = if type(profile.UnlockedMasteryPieces) == "table" then profile.UnlockedMasteryPieces else {}
+	local cleanedMastery: { [string]: boolean } = {}
+	for pieceId, unlocked in pairs(profile.UnlockedMasteryPieces) do
+		if type(pieceId) == "string" and unlocked == true and GameConfig.ObbyPieces[pieceId] then
+			cleanedMastery[pieceId] = true
+		end
+	end
+	local eggPieceUnlocks = GameConfig.MasteryUnlocks.EggPieceUnlocks
+	if type(eggPieceUnlocks) == "table" then
+		for eggId, pieceId in pairs(eggPieceUnlocks) do
+			if cleanedEggs[eggId] == true and type(pieceId) == "string" then
+				cleanedMastery[pieceId] = true
 			end
 		end
 	end
+	profile.UnlockedMasteryPieces = cleanedMastery
 
-	if type(raw.GymEquipment) == "table" then
-		template.GymEquipment = raw.GymEquipment
+	-- Prefer UnlockedRelics; migrate OwnedRelics if present
+	profile.UnlockedRelics = if type(profile.UnlockedRelics) == "table" then profile.UnlockedRelics else {}
+	if type(profile.OwnedRelics) == "table" then
+		for relicId, owned in pairs(profile.OwnedRelics) do
+			if type(relicId) == "string" and owned == true then
+				profile.UnlockedRelics[relicId] = true
+			end
+		end
+		profile.OwnedRelics = nil
 	end
-	if type(raw.ObbySegments) == "table" then
-		template.ObbySegments = raw.ObbySegments
+	local cleanedRelics: { [string]: boolean } = {}
+	for relicId, owned in pairs(profile.UnlockedRelics) do
+		if type(relicId) == "string" and owned == true then
+			cleanedRelics[relicId] = true
+		end
 	end
-	if type(raw.ProcessedReceipts) == "table" then
-		template.ProcessedReceipts = raw.ProcessedReceipts
+	profile.UnlockedRelics = cleanedRelics
+
+	profile.ForgeQueue = if type(profile.ForgeQueue) == "table" then profile.ForgeQueue else {}
+	local cleanedQueue = {}
+	for _, job in ipairs(profile.ForgeQueue) do
+		if type(job) == "table" and type(job.RecipeId) == "string" and GameConfig.ForgeRecipes[job.RecipeId] then
+			local readyAt = tonumber(job.ReadyAt) or tonumber(job.CompletesAt)
+			if readyAt then
+				local recipe = GameConfig.ForgeRecipes[job.RecipeId]
+				table.insert(cleanedQueue, {
+					RecipeId = job.RecipeId,
+					ReadyAt = math.floor(readyAt),
+					Unbuyable = job.Unbuyable == true or recipe.Unbuyable == true,
+				})
+			end
+		end
+	end
+	profile.ForgeQueue = cleanedQueue
+
+	profile.MaxForgeSlots = math.max(1, math.floor(tonumber(profile.MaxForgeSlots) or 2))
+	profile.PendingForgeSkips = math.max(0, math.floor(tonumber(profile.PendingForgeSkips) or 0))
+	profile.GuestCompletions = math.max(0, math.floor(tonumber(profile.GuestCompletions) or 0))
+	profile.VIPRoyaltyRemainder = math.clamp(tonumber(profile.VIPRoyaltyRemainder) or 0, 0, 0.999)
+	profile.CourseVerified = profile.CourseVerified == true
+
+	profile.FtueStep = math.max(0, math.floor(tonumber(profile.FtueStep) or 0))
+	profile.LaneFails = math.max(0, math.floor(tonumber(profile.LaneFails) or 0))
+	profile.LaneClears = math.max(0, math.floor(tonumber(profile.LaneClears) or 0))
+	profile.StarterPackClaimed = profile.StarterPackClaimed == true
+	profile.DoubleOreUntil = math.max(0, math.floor(tonumber(profile.DoubleOreUntil) or 0))
+
+	-- Pre-FTUE / legacy progress only (do not treat mid-FTUE FtueStep=1 as "veteran done")
+	local hasLegacyProgress = (tonumber(profile.Currency and profile.Currency.Trophies) or 0) > 0
+		or (type(profile.ObbySegments) == "table" and #profile.ObbySegments > 0)
+		or (tonumber(profile.Rebirths) or 0) > 0
+
+	if type(profile.FirstJoinAt) == "number" and profile.FirstJoinAt > 0 then
+		profile.FirstJoinAt = math.floor(profile.FirstJoinAt)
+	else
+		-- Existing progress: stamp outside the 24h starter window so veterans aren't offered the pack
+		profile.FirstJoinAt = if hasLegacyProgress then 1 else os.time()
+		if hasLegacyProgress then
+			profile.StarterPackClaimed = true
+		end
 	end
 
-	return template
+	-- Veterans who never saw FTUE (step still 0) skip the banner; mid-FTUE step 1 must continue
+	if hasLegacyProgress and profile.FtueStep == 0 then
+		profile.FtueStep = 2
+	end
+
+	if type(profile.BlueprintInventory) ~= "table" then
+		profile.BlueprintInventory = {}
+	end
+	if type(profile.Materials) ~= "table" then
+		profile.Materials = createEmptyMaterials()
+	end
+
+	-- Brand-new FTUE: seed Iron + StoneBlock blueprint so Step 1 needs no mining first
+	if profile.FtueStep == 0 and not hasLegacyProgress then
+		local ironQty = math.max(0, math.floor(tonumber(profile.Materials.Iron) or 0))
+		if ironQty < 4 then
+			profile.Materials.Iron = 4
+			mirrorQuarryOres(profile)
+		end
+		local stoneStock = math.max(0, math.floor(tonumber(profile.BlueprintInventory.StoneBlock) or 0))
+		local aliasStock = math.max(0, math.floor(tonumber(profile.BlueprintInventory.Stone) or 0))
+		profile.BlueprintInventory.StoneBlock = math.max(stoneStock, aliasStock, 1)
+		profile.BlueprintInventory.Stone = nil
+	end
+
+	profile.ProcessedReceipts = if type(profile.ProcessedReceipts) == "table" then profile.ProcessedReceipts else {}
+	local cleanedReceipts: { [string]: boolean } = {}
+	for purchaseId, processed in pairs(profile.ProcessedReceipts) do
+		if type(purchaseId) == "string" and processed == true then
+			cleanedReceipts[purchaseId] = true
+		end
+	end
+
+	profile.ProcessedReceiptOrder = if type(profile.ProcessedReceiptOrder) == "table" then profile.ProcessedReceiptOrder else {}
+	local cleanedOrder = {}
+	local seenReceipt: { [string]: boolean } = {}
+	for _, purchaseId in ipairs(profile.ProcessedReceiptOrder) do
+		if type(purchaseId) == "string" and cleanedReceipts[purchaseId] == true and not seenReceipt[purchaseId] then
+			seenReceipt[purchaseId] = true
+			table.insert(cleanedOrder, purchaseId)
+		end
+	end
+	for purchaseId in pairs(cleanedReceipts) do
+		if not seenReceipt[purchaseId] then
+			table.insert(cleanedOrder, purchaseId)
+		end
+	end
+	while #cleanedOrder > 200 do
+		table.remove(cleanedOrder, 1)
+	end
+	profile.ProcessedReceiptOrder = cleanedOrder
+	-- Keep full ProcessedReceipts map for idempotency (do not prune grants)
+	profile.ProcessedReceipts = cleanedReceipts
+
+	for pieceId, needed in pairs(GameConfig.MasteryUnlocks.GuestCompletionPieces) do
+		if profile.GuestCompletions >= needed then
+			profile.UnlockedMasteryPieces[pieceId] = true
+		end
+	end
+
+	profile.LegacyV1Migrated = profile.LegacyV1Migrated == true
+
+	return profile
 end
 
-local function clearLockForSession(userId: number, targetSessionId: string)
-	local key = "Player_" .. tostring(userId)
+local function reconcileProfile(data: any)
+	return hydrateProfile(data)
+end
+
+local function updateWithRetry(store: DataStore, key: string, transformFn: (any) -> any): (boolean, any)
+	local lastErr: any = nil
 	for attempt = 1, 3 do
-		local ok = pcall(function()
-			dataStore:UpdateAsync(key, function(oldRecord: any)
-				if type(oldRecord) == "table" and type(oldRecord._Lock) == "table" then
-					if oldRecord._Lock.SessionId == targetSessionId then
-						return {
-							_Lock = nil,
-							Data = oldRecord.Data,
-						}
-					end
-				end
-				return nil
-			end)
+		local ok, res = pcall(function()
+			return store:UpdateAsync(key, transformFn)
 		end)
 		if ok then
-			return
+			return true, res
 		end
-		task.wait(1)
+		lastErr = res
+		task.wait(0.25 * attempt)
 	end
+	return false, lastErr
+end
+
+local savePlayer: (Player, boolean) -> boolean
+
+function DataManager.GetProfile(player: Player)
+	return profilesByUserId[player.UserId]
+end
+
+function DataManager.CalculateCreatorRoyalty(player: Player, profile: any): (number, number)
+	local previousRemainder = math.clamp(tonumber(profile.VIPRoyaltyRemainder) or 0, 0, 0.999)
+	if player:GetAttribute("Gamepass_VIPArchitect") ~= true then
+		return 1, previousRemainder
+	end
+
+	local multiplier = tonumber(GameConfig.Monetization.VIPArchitectRoyaltyMultiplier) or 1.25
+	local totalRoyalty = previousRemainder + (multiplier - 1)
+	profile.VIPRoyaltyRemainder = totalRoyalty % 1
+	return 1 + math.floor(totalRoyalty), previousRemainder
+end
+
+function DataManager.GetMaterial(profile: any, matKey: string): number
+	if type(profile) ~= "table" then
+		return 0
+	end
+	if type(profile.Materials) == "table" then
+		return math.max(0, math.floor(tonumber(profile.Materials[matKey]) or 0))
+	end
+	if type(profile.Ores) == "table" then
+		return math.max(0, math.floor(tonumber(profile.Ores[matKey]) or 0))
+	end
+	return 0
+end
+
+function DataManager.SetMaterial(profile: any, matKey: string, amount: number)
+	if type(profile) ~= "table" or type(matKey) ~= "string" then
+		return
+	end
+	if type(profile.Materials) ~= "table" then
+		profile.Materials = createEmptyMaterials()
+	end
+	local qty = math.max(0, math.floor(tonumber(amount) or 0))
+	profile.Materials[matKey] = qty
+	if matKey == "Iron" or matKey == "Titanium" or matKey == "Obsidian" then
+		if type(profile.Ores) ~= "table" then
+			profile.Ores = { Iron = 0, Titanium = 0, Obsidian = 0 }
+		end
+		profile.Ores[matKey] = qty
+	end
+end
+
+function DataManager.AddMaterial(profile: any, matKey: string, delta: number)
+	local nextQty = DataManager.GetMaterial(profile, matKey) + (tonumber(delta) or 0)
+	DataManager.SetMaterial(profile, matKey, nextQty)
+	return DataManager.GetMaterial(profile, matKey)
+end
+
+function DataManager.SnapshotMaterials(profile: any, costTable: { [string]: number }): { [string]: number }
+	local snap: { [string]: number } = {}
+	for matKey, _ in pairs(costTable) do
+		snap[matKey] = DataManager.GetMaterial(profile, matKey)
+	end
+	return snap
+end
+
+function DataManager.RestoreMaterials(profile: any, snapshot: { [string]: number })
+	for matKey, qty in pairs(snapshot) do
+		DataManager.SetMaterial(profile, matKey, qty)
+	end
+end
+
+function DataManager.AdvanceFtueStep(player: Player, targetStep: number)
+	local step = math.floor(tonumber(targetStep) or 0)
+	if step ~= step or step == math.huge or step < 0 then
+		return
+	end
+	local profile = profilesByUserId[player.UserId]
+	if not profile then
+		return
+	end
+	local current = math.max(0, math.floor(tonumber(profile.FtueStep) or 0))
+	if step > current then
+		profile.FtueStep = step
+		player:SetAttribute("FtueStep", step)
+	end
+end
+
+function DataManager.RecordLaneOutcome(ownerUserId: number, didClear: boolean)
+	local uid = math.floor(tonumber(ownerUserId) or 0)
+	if uid <= 0 then
+		return
+	end
+	local profile = profilesByUserId[uid]
+	if not profile then
+		return
+	end
+	local plr = Players:GetPlayerByUserId(uid)
+	if not plr then
+		return
+	end
+	if didClear then
+		profile.LaneClears = math.max(0, math.floor(tonumber(profile.LaneClears) or 0)) + 1
+		plr:SetAttribute("LaneClears", profile.LaneClears)
+	else
+		profile.LaneFails = math.max(0, math.floor(tonumber(profile.LaneFails) or 0)) + 1
+		plr:SetAttribute("LaneFails", profile.LaneFails)
+	end
+end
+
+function DataManager.ClaimEasterEgg(player: Player, eggId: string, trophyReward: number, unlockPieceId: string?): (boolean, string)
+	if type(eggId) ~= "string" or eggId == "" then
+		return false, "Invalid relic id."
+	end
+	local reward = math.max(0, math.floor(tonumber(trophyReward) or 0))
+	if reward ~= reward or reward == math.huge then
+		return false, "Invalid trophy reward."
+	end
+	if unlockPieceId ~= nil and (type(unlockPieceId) ~= "string" or unlockPieceId == "") then
+		return false, "Invalid mastery unlock."
+	end
+
+	if DataManager.IsProfileBusy(player) then
+		return false, "Please wait for current save to finish."
+	end
+
+	local profile = profilesByUserId[player.UserId]
+	if not profile then
+		return false, "Profile not loaded."
+	end
+
+	if type(profile.FoundEasterEggs) ~= "table" then
+		profile.FoundEasterEggs = {}
+	end
+	if type(profile.UnlockedMasteryPieces) ~= "table" then
+		profile.UnlockedMasteryPieces = {}
+	end
+
+	if profile.FoundEasterEggs[eggId] == true then
+		return false, "Secret relic already claimed."
+	end
+
+	DataManager.SetProfileBusy(player, true)
+
+	local prevTrophies = profile.Currency.Trophies or 0
+	local prevMastery = table.clone(profile.UnlockedMasteryPieces)
+
+	profile.FoundEasterEggs[eggId] = true
+	profile.Currency.Trophies = prevTrophies + reward
+
+	if unlockPieceId then
+		profile.UnlockedMasteryPieces[unlockPieceId] = true
+	end
+
+	local saved = DataManager.SaveProfileNow(player)
+	if not saved then
+		profile.FoundEasterEggs[eggId] = nil
+		profile.Currency.Trophies = prevTrophies
+		profile.UnlockedMasteryPieces = prevMastery
+		DataManager.SetProfileBusy(player, false)
+		DataManager.SyncAttributes(player)
+		return false, "Failed to save discovery. Try again."
+	end
+
+	DataManager.SetProfileBusy(player, false)
+	player:SetAttribute("EggFound_" .. eggId, true)
+	DataManager.SyncAttributes(player)
+	return true, ("Discovered secret relic! (+%d Trophies)"):format(reward)
+end
+
+function DataManager.StartForgeRecipe(player: Player, recipeId: string): (boolean, string)
+	if type(recipeId) ~= "string" or recipeId == "" then
+		return false, "Invalid forge recipe."
+	end
+
+	if DataManager.IsProfileBusy(player) then
+		return false, "Please wait for current save to finish."
+	end
+
+	local recipe = GameConfig.ForgeRecipes[recipeId]
+	if not recipe then
+		return false, "Unknown forge recipe."
+	end
+
+	-- Unbuyable recipes (relics) are craftable with materials + time; InstantForge cannot skip them.
+	local profile = profilesByUserId[player.UserId]
+	if not profile then
+		return false, "Profile not loaded."
+	end
+
+	if type(profile.ForgeQueue) ~= "table" then
+		profile.ForgeQueue = {}
+	end
+	if type(profile.Materials) ~= "table" then
+		profile.Materials = createEmptyMaterials()
+	end
+
+	local maxSlots = math.max(1, math.floor(tonumber(profile.MaxForgeSlots) or 2))
+	if #profile.ForgeQueue >= maxSlots then
+		return false, ("Forge queue full (%d/%d slots)."):format(#profile.ForgeQueue, maxSlots)
+	end
+
+	local inputs = if type(recipe.Inputs) == "table" then recipe.Inputs else {}
+	for matKey, requiredQty in pairs(inputs) do
+		if type(matKey) ~= "string" or type(requiredQty) ~= "number" or requiredQty ~= requiredQty or requiredQty < 0 then
+			return false, "Invalid recipe inputs."
+		end
+		if DataManager.GetMaterial(profile, matKey) < requiredQty then
+			return false, ("Need %d %s."):format(requiredQty, matKey)
+		end
+	end
+
+	DataManager.SetProfileBusy(player, true)
+
+	local prevMats = DataManager.SnapshotMaterials(profile, inputs)
+	local prevQueueLen = #profile.ForgeQueue
+	local duration = math.max(1, math.floor(tonumber(recipe.DurationSeconds) or 1))
+
+	for matKey, requiredQty in pairs(inputs) do
+		DataManager.AddMaterial(profile, matKey, -requiredQty)
+	end
+
+	local readyAt = os.time() + duration
+	local usedPendingSkip = false
+	local pendingSkips = math.max(0, math.floor(tonumber(profile.PendingForgeSkips) or 0))
+	if pendingSkips > 0 and recipe.Unbuyable ~= true then
+		readyAt = os.time()
+		profile.PendingForgeSkips = pendingSkips - 1
+		usedPendingSkip = true
+	end
+
+	table.insert(profile.ForgeQueue, {
+		RecipeId = recipeId,
+		ReadyAt = readyAt,
+		Unbuyable = recipe.Unbuyable == true,
+	})
+
+	local prevPendingSkips = pendingSkips
+	local saved = DataManager.SaveProfileNow(player)
+	if not saved then
+		DataManager.RestoreMaterials(profile, prevMats)
+		while #profile.ForgeQueue > prevQueueLen do
+			table.remove(profile.ForgeQueue)
+		end
+		profile.PendingForgeSkips = prevPendingSkips
+		DataManager.SetProfileBusy(player, false)
+		DataManager.SyncAttributes(player)
+		return false, "Failed to start forge timer. Please try again."
+	end
+
+	DataManager.SetProfileBusy(player, false)
+	DataManager.SyncAttributes(player)
+	if usedPendingSkip then
+		return true, ("Forging %s — Instant Finish applied!"):format(tostring(recipe.Label or recipeId))
+	end
+	return true, ("Forging %s (%ds)."):format(tostring(recipe.Label or recipeId), duration)
+end
+
+function DataManager.ClaimCompletedForge(player: Player, slotIndex: number): (boolean, string)
+	local idx = math.floor(tonumber(slotIndex) or 0)
+
+	if DataManager.IsProfileBusy(player) then
+		return false, "Please wait for current save to finish."
+	end
+
+	local profile = profilesByUserId[player.UserId]
+	if not profile then
+		return false, "Profile not loaded."
+	end
+
+	if type(profile.ForgeQueue) ~= "table" then
+		profile.ForgeQueue = {}
+	end
+	if type(profile.BlueprintInventory) ~= "table" then
+		profile.BlueprintInventory = {}
+	end
+	if type(profile.UnlockedRelics) ~= "table" then
+		profile.UnlockedRelics = {}
+	end
+
+	-- idx <= 0 means "claim earliest ready slot" (VIP multi-slot safe)
+	if idx < 1 then
+		local now = os.time()
+		local bestIdx = 0
+		local bestReady = math.huge
+		for i, job in ipairs(profile.ForgeQueue) do
+			if type(job) == "table" then
+				local readyAt = tonumber(job.ReadyAt) or tonumber(job.CompletesAt) or 0
+				if readyAt > 0 and readyAt <= now and readyAt < bestReady then
+					bestReady = readyAt
+					bestIdx = i
+				end
+			end
+		end
+		if bestIdx < 1 then
+			return false, "No forge jobs ready to claim."
+		end
+		idx = bestIdx
+	end
+
+	local entry = profile.ForgeQueue[idx]
+	if type(entry) ~= "table" or type(entry.RecipeId) ~= "string" then
+		return false, "Invalid forge slot."
+	end
+
+	local readyAt = tonumber(entry.ReadyAt) or tonumber(entry.CompletesAt) or 0
+	if os.time() < readyAt then
+		local remaining = math.max(1, readyAt - os.time())
+		return false, ("Forge still cooking (%ds left)."):format(remaining)
+	end
+
+	local recipe = GameConfig.ForgeRecipes[entry.RecipeId]
+	if not recipe then
+		return false, "Recipe missing."
+	end
+
+	DataManager.SetProfileBusy(player, true)
+
+	local prevQueue = table.clone(profile.ForgeQueue)
+	local prevBlueprints = table.clone(profile.BlueprintInventory)
+	local prevRelics = table.clone(profile.UnlockedRelics)
+	local outputPiece = if type(recipe.OutputPiece) == "string" then recipe.OutputPiece else nil
+	local outputRelic = if type(recipe.OutputRelic) == "string" then recipe.OutputRelic else nil
+	local prevPieceStock = if outputPiece then (profile.BlueprintInventory[outputPiece] or 0) else 0
+
+	table.remove(profile.ForgeQueue, idx)
+	if outputPiece then
+		profile.BlueprintInventory[outputPiece] = prevPieceStock + 1
+	end
+	if outputRelic then
+		profile.UnlockedRelics[outputRelic] = true
+	end
+
+	local saved = DataManager.SaveProfileNow(player)
+	if not saved then
+		profile.ForgeQueue = prevQueue
+		profile.BlueprintInventory = prevBlueprints
+		profile.UnlockedRelics = prevRelics
+		DataManager.SetProfileBusy(player, false)
+		DataManager.SyncAttributes(player)
+		return false, "Failed to claim forged item. Please try again."
+	end
+
+	DataManager.SetProfileBusy(player, false)
+	DataManager.SyncAttributes(player)
+	return true, ("Claimed %s!"):format(tostring(recipe.Label or entry.RecipeId))
+end
+
+function DataManager.HasProcessedReceipt(player: Player, receiptId: string): boolean
+	if type(receiptId) ~= "string" or receiptId == "" then
+		return false
+	end
+	local profile = profilesByUserId[player.UserId]
+	if not profile then
+		return false
+	end
+	if type(profile.ProcessedReceipts) ~= "table" then
+		profile.ProcessedReceipts = {}
+	end
+	return profile.ProcessedReceipts[receiptId] == true
+end
+
+function DataManager.ApplyDevProductGrant(
+	player: Player,
+	receiptId: string,
+	mutateFn: (profile: any) -> boolean
+): boolean
+	if type(receiptId) ~= "string" or receiptId == "" then
+		return false
+	end
+	if type(mutateFn) ~= "function" then
+		return false
+	end
+
+	if DataManager.HasProcessedReceipt(player, receiptId) then
+		return true
+	end
+
+	local waitDeadline = os.clock() + 5.0
+	while player.Parent and DataManager.IsProfileBusy(player) and os.clock() < waitDeadline do
+		task.wait(0.1)
+	end
+
+	local profile = profilesByUserId[player.UserId]
+	if not profile or not player.Parent then
+		return false
+	end
+	if DataManager.IsProfileBusy(player) then
+		return false
+	end
+
+	if type(profile.ProcessedReceipts) ~= "table" then
+		profile.ProcessedReceipts = {}
+	end
+	if type(profile.Materials) ~= "table" then
+		profile.Materials = createEmptyMaterials()
+	end
+	if type(profile.Ores) ~= "table" then
+		profile.Ores = { Iron = 0, Titanium = 0, Obsidian = 0 }
+	end
+	if type(profile.ForgeQueue) ~= "table" then
+		profile.ForgeQueue = {}
+	end
+	if type(profile.BlueprintInventory) ~= "table" then
+		profile.BlueprintInventory = {}
+	end
+	if type(profile.UnlockedRelics) ~= "table" then
+		profile.UnlockedRelics = {}
+	end
+	if type(profile.Currency) ~= "table" then
+		profile.Currency = { Trophies = 0 }
+	end
+
+	-- Idempotent re-check after wait
+	if profile.ProcessedReceipts[receiptId] == true then
+		return true
+	end
+
+	DataManager.SetProfileBusy(player, true)
+
+	local function deepCloneForgeQueue(queue: { any }): { any }
+		local copy = {}
+		for i, entry in ipairs(queue) do
+			if type(entry) == "table" then
+				copy[i] = table.clone(entry)
+			else
+				copy[i] = entry
+			end
+		end
+		return copy
+	end
+
+	local prevTrophies = profile.Currency.Trophies or 0
+	local prevOres = table.clone(profile.Ores)
+	local prevMaterials = table.clone(profile.Materials)
+	local prevQueue = deepCloneForgeQueue(if type(profile.ForgeQueue) == "table" then profile.ForgeQueue else {})
+	local prevMaxSlots = tonumber(profile.MaxForgeSlots) or 2
+	local prevPendingSkips = math.max(0, math.floor(tonumber(profile.PendingForgeSkips) or 0))
+	local prevBlueprints = table.clone(profile.BlueprintInventory)
+	local prevRelics = table.clone(profile.UnlockedRelics)
+	local prevMutated = table.clone(if type(profile.MutatedOres) == "table" then profile.MutatedOres else {})
+	local prevStarterPackClaimed = profile.StarterPackClaimed == true
+	local prevDoubleOreUntil = math.max(0, math.floor(tonumber(profile.DoubleOreUntil) or 0))
+	local prevReceipts = table.clone(profile.ProcessedReceipts)
+	local prevReceiptOrder = table.clone(if type(profile.ProcessedReceiptOrder) == "table" then profile.ProcessedReceiptOrder else {})
+
+	local okMutate, appliedOrErr = pcall(mutateFn, profile)
+	if not okMutate or appliedOrErr ~= true then
+		profile.Currency.Trophies = prevTrophies
+		profile.Ores = prevOres
+		profile.Materials = prevMaterials
+		profile.ForgeQueue = prevQueue
+		profile.MaxForgeSlots = prevMaxSlots
+		profile.PendingForgeSkips = prevPendingSkips
+		profile.BlueprintInventory = prevBlueprints
+		profile.UnlockedRelics = prevRelics
+		profile.MutatedOres = prevMutated
+		profile.StarterPackClaimed = prevStarterPackClaimed
+		profile.DoubleOreUntil = prevDoubleOreUntil
+		profile.ProcessedReceipts = prevReceipts
+		profile.ProcessedReceiptOrder = prevReceiptOrder
+		DataManager.SetProfileBusy(player, false)
+		DataManager.SyncAttributes(player)
+		return false
+	end
+
+	profile.ProcessedReceipts[receiptId] = true
+	if type(profile.ProcessedReceiptOrder) ~= "table" then
+		profile.ProcessedReceiptOrder = {}
+	end
+	table.insert(profile.ProcessedReceiptOrder, receiptId)
+	-- Trim the recent-order log only — never delete from ProcessedReceipts (Roblox may redeliver old PurchaseIds)
+	while #profile.ProcessedReceiptOrder > 200 do
+		table.remove(profile.ProcessedReceiptOrder, 1)
+	end
+
+	local saved = DataManager.SaveProfileNow(player)
+	if not saved then
+		profile.ProcessedReceipts = prevReceipts
+		profile.ProcessedReceiptOrder = prevReceiptOrder
+		profile.Currency.Trophies = prevTrophies
+		profile.Ores = prevOres
+		profile.Materials = prevMaterials
+		profile.ForgeQueue = prevQueue
+		profile.MaxForgeSlots = prevMaxSlots
+		profile.PendingForgeSkips = prevPendingSkips
+		profile.BlueprintInventory = prevBlueprints
+		profile.UnlockedRelics = prevRelics
+		profile.MutatedOres = prevMutated
+		profile.StarterPackClaimed = prevStarterPackClaimed
+		profile.DoubleOreUntil = prevDoubleOreUntil
+		DataManager.SetProfileBusy(player, false)
+		DataManager.SyncAttributes(player)
+		return false
+	end
+
+	DataManager.SetProfileBusy(player, false)
+	DataManager.SyncAttributes(player)
+	return true
+end
+
+function DataManager.GetPendingOffline(player: Player)
+	local profile = profilesByUserId[player.UserId]
+	if not profile or not profile.PendingOffline or profile.PendingOffline.Trophies <= 0 then
+		return nil
+	end
+	return profile.PendingOffline
+end
+
+function DataManager.IsClaimingOffline(player: Player): boolean
+	return busyByUserId[player.UserId] == true
+end
+
+function DataManager.IsProfileBusy(player: Player): boolean
+	return busyByUserId[player.UserId] == true
+end
+
+function DataManager.SetProfileBusy(player: Player, isBusy: boolean)
+	if isBusy then
+		busyByUserId[player.UserId] = true
+	else
+		busyByUserId[player.UserId] = nil
+	end
+end
+
+function DataManager.ClaimOfflineRewards(player: Player)
+	local userId = player.UserId
+	if busyByUserId[userId] then
+		return nil
+	end
+
+	local profile = profilesByUserId[userId]
+	if not profile or not profile.PendingOffline or profile.PendingOffline.Trophies <= 0 then
+		return nil
+	end
+
+	busyByUserId[userId] = true
+
+	local claimed = {
+		Trophies = profile.PendingOffline.Trophies,
+		Iron = profile.PendingOffline.Iron,
+		Runs = profile.PendingOffline.Runs,
+	}
+
+	profile.PendingOffline.Trophies = 0
+	profile.PendingOffline.Iron = 0
+	profile.PendingOffline.Runs = 0
+	profile.Currency.Trophies += claimed.Trophies
+	DataManager.AddMaterial(profile, "Iron", claimed.Iron)
+
+	local saved = savePlayer(player, false)
+	if not saved then
+		profile.PendingOffline.Trophies = claimed.Trophies
+		profile.PendingOffline.Iron = claimed.Iron
+		profile.PendingOffline.Runs = claimed.Runs
+		profile.Currency.Trophies -= claimed.Trophies
+		DataManager.AddMaterial(profile, "Iron", -claimed.Iron)
+		busyByUserId[userId] = nil
+		return nil
+	end
+
+	busyByUserId[userId] = nil
+	DataManager.SyncAttributes(player)
+	return claimed
 end
 
 function DataManager.SyncAttributes(player: Player)
-	local profile = profiles[player.UserId]
+	local profile = profilesByUserId[player.UserId]
 	if not profile then
 		return
 	end
 
-	player:SetAttribute("Upper", profile.Stats.Upper)
-	player:SetAttribute("Lower", profile.Stats.Lower)
-	player:SetAttribute("Cardio", profile.Stats.Cardio)
-	player:SetAttribute("Core", profile.Stats.Core)
-	player:SetAttribute("Trophies", profile.Currency.Trophies)
+	local upper = profile.Stats.Upper or 5
+	local lower = profile.Stats.Lower or 5
+	local cardio = profile.Stats.Cardio or 5
 
-	for oreName, qty in pairs(profile.Ores) do
-		player:SetAttribute("Ore_" .. oreName, qty)
+	mirrorQuarryOres(profile)
+	for materialId, _ in pairs(GameConfig.Materials) do
+		local qty = DataManager.GetMaterial(profile, materialId)
+		player:SetAttribute("Ore_" .. materialId, qty)
+		player:SetAttribute("Mat_" .. materialId, qty)
 	end
+	local mutated = if type(profile.MutatedOres) == "table" then profile.MutatedOres else {}
+	player:SetAttribute("Mutated_Molten", tonumber(mutated.Molten) or 0)
+	player:SetAttribute("Mutated_Prismatic", tonumber(mutated.Prismatic) or 0)
+	player:SetAttribute("Mutated_VoidTouched", tonumber(mutated.VoidTouched) or 0)
 
-	for abilityName, unlocked in pairs(profile.UnlockedAbilities) do
-		player:SetAttribute("Ability_" .. abilityName, unlocked)
+	player:SetAttribute("Stat_Upper", upper)
+	player:SetAttribute("Stat_Lower", lower)
+	player:SetAttribute("Stat_Cardio", cardio)
+	player:SetAttribute("Upper", upper)
+	player:SetAttribute("Lower", lower)
+	player:SetAttribute("Cardio", cardio)
+	player:SetAttribute("Muscle", upper + lower + cardio)
+
+	local ownedMap: { [string]: boolean } = {}
+	if type(profile.OwnedEquipment) == "table" then
+		for k, v in pairs(profile.OwnedEquipment) do
+			if type(k) == "string" and v == true then
+				ownedMap[k] = true
+			elseif type(v) == "string" then
+				ownedMap[v] = true
+			end
+		end
 	end
-
-	for _, equipName in ipairs(profile.GymEquipment) do
-		if type(equipName) == "string" then
-			player:SetAttribute("Equip_" .. equipName, true)
+	if type(profile.GymEquipment) == "table" then
+		for k, v in pairs(profile.GymEquipment) do
+			if type(k) == "string" and v == true then
+				ownedMap[k] = true
+			elseif type(v) == "string" then
+				ownedMap[v] = true
+			end
 		end
 	end
 
-	local syncEvent = Remotes.GetEvent("ProfileSynced")
-	syncEvent:FireClient(player, {
-		Ores = profile.Ores,
-		Stats = profile.Stats,
-		Currency = profile.Currency,
-		UnlockedAbilities = profile.UnlockedAbilities,
-		GymEquipment = profile.GymEquipment,
-	})
+	for equipId, _ in pairs(GameConfig.GymEquipment) do
+		player:SetAttribute("Equip_" .. equipId, ownedMap[equipId] == true)
+	end
+
+	player:SetAttribute("Ability_HeavyPush", profile.UnlockedAbilities.HeavyPush == true)
+	player:SetAttribute("Ability_HighJump", profile.UnlockedAbilities.HighJump == true)
+	player:SetAttribute("Ability_AirDash", profile.UnlockedAbilities.AirDash == true)
+
+	player:SetAttribute("Trophies", profile.Currency.Trophies or 0)
+	player:SetAttribute("ObbyCount", #profile.ObbySegments)
+
+	player:SetAttribute("Upgrade_PickaxeTier", profile.Upgrades.PickaxeTier)
+	player:SetAttribute("Upgrade_GymTier", profile.Upgrades.GymTier)
+	player:SetAttribute("Upgrade_ObbyCapTier", profile.Upgrades.ObbyCapTier)
+	player:SetAttribute(
+		"MaxObbyPieces",
+		GameConfig.GetMaxObbyPieces(profile.Upgrades.ObbyCapTier, player:GetAttribute("Gamepass_ExpandedPlot") == true)
+	)
+
+	for trailId, _ in pairs(GameConfig.Trails) do
+		player:SetAttribute("TrailOwned_" .. trailId, profile.OwnedTrails[trailId] == true)
+	end
+	player:SetAttribute("EquippedTrail", profile.EquippedTrail)
+
+	player:SetAttribute("Rebirths", profile.Rebirths)
+	player:SetAttribute("ObbyLikes", profile.ObbyLikes)
+	player:SetAttribute("ObbyBestTime", profile.BestTime)
+	player:SetAttribute("ObbyBestRunner", profile.BestRunner)
+
+	local pending = profile.PendingOffline
+	player:SetAttribute("PendingOfflineTrophies", if pending then pending.Trophies else 0)
+	player:SetAttribute("PendingOfflineIron", if pending then pending.Iron else 0)
+	player:SetAttribute("PendingOfflineRuns", if pending then pending.Runs else 0)
+
+	local foundEggs = if type(profile.FoundEasterEggs) == "table" then profile.FoundEasterEggs else {}
+	-- Baseline known relics so unclaimed eggs clear to false across sessions
+	local knownEggs = {
+		"UnderBridgeTroll",
+		"ArchitectsTrialSummit",
+		"WaterfallCrystalShrine",
+		"SkyIslandAnvil",
+	}
+	for _, eggId in ipairs(knownEggs) do
+		player:SetAttribute("EggFound_" .. eggId, foundEggs[eggId] == true)
+	end
+	-- Hydrate every persisted discovery key (including future eggs)
+	for eggId, claimed in pairs(foundEggs) do
+		if type(eggId) == "string" and claimed == true then
+			player:SetAttribute("EggFound_" .. eggId, true)
+		end
+	end
+
+	local mastery = if type(profile.UnlockedMasteryPieces) == "table" then profile.UnlockedMasteryPieces else {}
+	for pieceId, pieceDef in pairs(GameConfig.ObbyPieces) do
+		if pieceDef.Unbuyable == true then
+			player:SetAttribute("Mastery_" .. pieceId, mastery[pieceId] == true or GameConfig.IsMasteryPieceUnlocked(profile, pieceId))
+		end
+	end
+
+	local relics = if type(profile.UnlockedRelics) == "table" then profile.UnlockedRelics else {}
+	player:SetAttribute("Relic_ChronoBoots", relics.ChronoBoots == true)
+	player:SetAttribute("GuestCompletions", tonumber(profile.GuestCompletions) or 0)
+	player:SetAttribute("CourseVerified", profile.CourseVerified == true)
+	player:SetAttribute("MaxForgeSlots", tonumber(profile.MaxForgeSlots) or 2)
+	player:SetAttribute("PendingForgeSkips", math.max(0, math.floor(tonumber(profile.PendingForgeSkips) or 0)))
+
+	player:SetAttribute("FtueStep", math.max(0, math.floor(tonumber(profile.FtueStep) or 0)))
+	player:SetAttribute("FirstJoinAt", math.max(0, math.floor(tonumber(profile.FirstJoinAt) or 0)))
+	player:SetAttribute("LaneFails", math.max(0, math.floor(tonumber(profile.LaneFails) or 0)))
+	player:SetAttribute("LaneClears", math.max(0, math.floor(tonumber(profile.LaneClears) or 0)))
+	player:SetAttribute("StarterPackClaimed", profile.StarterPackClaimed == true)
+	player:SetAttribute("DoubleOreUntil", math.max(0, math.floor(tonumber(profile.DoubleOreUntil) or 0)))
+
+	local queue = if type(profile.ForgeQueue) == "table" then profile.ForgeQueue else {}
+	player:SetAttribute("ForgeQueueCount", #queue)
+	local now = os.time()
+	local nextReadyAt = 0
+	local claimSlot = 0
+	local claimReadyAt = math.huge
+	for i, job in ipairs(queue) do
+		if type(job) == "table" then
+			local readyAt = tonumber(job.ReadyAt) or tonumber(job.CompletesAt) or 0
+			if readyAt > 0 and (nextReadyAt == 0 or readyAt < nextReadyAt) then
+				nextReadyAt = readyAt
+			end
+			if readyAt > 0 and readyAt <= now and readyAt < claimReadyAt then
+				claimReadyAt = readyAt
+				claimSlot = i
+			end
+		end
+	end
+	player:SetAttribute("ForgeQueueNextAt", nextReadyAt)
+	player:SetAttribute("ForgeQueueClaimSlot", claimSlot)
 end
 
-
-function DataManager.GetProfile(player: Player): PlayerProfile?
-	return profiles[player.UserId]
-end
-
-local function loadPlayerProfile(player: Player)
+local function loadPlayer(player: Player)
 	local userId = player.UserId
-	local key = "Player_" .. tostring(userId)
-	local mySessionId = game.JobId .. "_" .. tostring(os.time()) .. "_" .. tostring(math.random(1000, 9999))
-	sessionIds[userId] = mySessionId
-	releasedSessions[mySessionId] = nil
-
-	local loadedProfile: PlayerProfile? = nil
-
-	for attempt = 1, 5 do
-		if not player:IsDescendantOf(Players) or sessionIds[userId] ~= mySessionId then
-			return
-		end
-
-		local ok, result = pcall(function()
-			return dataStore:UpdateAsync(key, function(oldRecord: any)
-				local now = os.time()
-				if type(oldRecord) == "table" and type(oldRecord._Lock) == "table" then
-					local lockAge = now - (tonumber(oldRecord._Lock.Timestamp) or 0)
-					if oldRecord._Lock.SessionId ~= mySessionId and lockAge < SESSION_LOCK_TIMEOUT then
-						return nil
-					end
-				end
-
-				local cleanData = reconcileProfile(type(oldRecord) == "table" and oldRecord.Data or oldRecord)
-				return {
-					_Lock = {
-						SessionId = mySessionId,
-						Timestamp = now,
-					},
-					Data = cleanData,
-				}
-			end)
-		end)
-
-		if ok and type(result) == "table" and type(result.Data) == "table" then
-			loadedProfile = result.Data
-			break
-		end
-
-		task.wait(2 ^ (attempt - 1))
-	end
-
-	-- If player left or session was superseded during load, release our lock immediately
-	if not player:IsDescendantOf(Players) or sessionIds[userId] ~= mySessionId or releasedSessions[mySessionId] then
-		if loadedProfile then
-			task.spawn(clearLockForSession, userId, mySessionId)
-		end
+	if loadingByUserId[userId] or profilesByUserId[userId] then
 		return
 	end
-
-	if not loadedProfile then
-		player:Kick("Unable to load your save data safely. Please rejoin in a moment.")
-		return
-	end
-
-	profiles[userId] = loadedProfile
-	DataManager.SyncAttributes(player)
-end
-
-function DataManager.SaveProfile(player: Player, releaseLock: boolean): boolean
-	local userId = player.UserId
-	local profile = profiles[userId]
-	local mySessionId = sessionIds[userId]
-	if not profile or not mySessionId then
-		return false
-	end
-
-	if not releaseLock and releasedSessions[mySessionId] then
-		return false
-	end
+	loadingByUserId[userId] = true
 
 	local key = "Player_" .. tostring(userId)
-	activeSaveCount[userId] = (activeSaveCount[userId] or 0) + 1
+	local sessionToken = HttpService:GenerateGUID(false)
+	releasingByUserId[userId] = nil
 
-	local saved = false
-	for attempt = 1, 4 do
-		if not releaseLock and (releasedSessions[mySessionId] or sessionIds[userId] ~= mySessionId) then
-			break
-		end
-
-		local lockAborted = false
-		local ok, result = pcall(function()
-			return dataStore:UpdateAsync(key, function(oldRecord: any)
-				if not releaseLock and (releasedSessions[mySessionId] or sessionIds[userId] ~= mySessionId) then
-					lockAborted = true
-					return nil
-				end
-
-				if type(oldRecord) == "table" and type(oldRecord._Lock) == "table" then
-					if oldRecord._Lock.SessionId ~= mySessionId then
-						lockAborted = true
-						return nil
-					end
-				end
-
-				return {
-					_Lock = if releaseLock
-						then nil
-						else {
-							SessionId = mySessionId,
-							Timestamp = os.time(),
-						},
-					Data = profile,
-				}
-			end)
-		end)
-
-		if lockAborted then
-			warn(("[DataManager] Save aborted for %s due to session lock state"):format(player.Name))
-			break
-		end
-
-		if ok and type(result) == "table" and type(result.Data) == "table" then
-			saved = true
-			break
-		end
-
-		task.wait(1.5 ^ attempt)
-	end
-
-	activeSaveCount[userId] = math.max(0, (activeSaveCount[userId] or 1) - 1)
-	return saved
-end
-
-local function handlePlayerLeave(player: Player)
-	local userId = player.UserId
-	local currentSession = sessionIds[userId]
-	if currentSession then
-		releasedSessions[currentSession] = true
-	end
-
-	-- During BindToClose, the shutdown flusher owns save/lock cleanup from a pre-wait snapshot.
-	if not isShuttingDown then
-		if profiles[userId] and currentSession then
-			local saved = DataManager.SaveProfile(player, true)
-			if not saved then
-				clearLockForSession(userId, currentSession)
-			end
-		elseif currentSession then
-			clearLockForSession(userId, currentSession)
-		end
-	end
-
-	profiles[userId] = nil
-	if sessionIds[userId] == currentSession then
-		sessionIds[userId] = nil
-	end
-end
-
-local function init()
-	Remotes.GetFolder()
-
-	for _, player in ipairs(Players:GetPlayers()) do
-		task.spawn(loadPlayerProfile, player)
-	end
-
-	Players.PlayerAdded:Connect(loadPlayerProfile)
-	Players.PlayerRemoving:Connect(handlePlayerLeave)
-
-	task.spawn(function()
-		while not isShuttingDown do
-			task.wait(AUTO_SAVE_INTERVAL)
-			for _, player in ipairs(Players:GetPlayers()) do
-				local sid = sessionIds[player.UserId]
-				if sid and not releasedSessions[sid] then
-					task.spawn(DataManager.SaveProfile, player, false)
-				end
-			end
+	-- Legacy import from ForgeYourObby_V1; prefer decision uses live UpdateAsync envelope flag
+	local legacyData: any = nil
+	pcall(function()
+		local rawLegacy = legacyV1Store:GetAsync(key)
+		if type(rawLegacy) == "table" then
+			legacyData = if type(rawLegacy._Profile) == "table" then rawLegacy._Profile else rawLegacy
 		end
 	end)
 
-	game:BindToClose(function()
-		-- Snapshot before isShuttingDown / Studio yield so PlayerRemoving cannot wipe
-		-- the only copy of profile/session state before we flush.
-		local flushList: {
-			{
-				player: Player,
-				userId: number,
-				sessionId: string,
-				profile: PlayerProfile?,
-			}
-		} = {}
-		for _, player in ipairs(Players:GetPlayers()) do
-			local userId = player.UserId
-			local sid = sessionIds[userId]
-			if sid then
-				table.insert(flushList, {
-					player = player,
-					userId = userId,
-					sessionId = sid,
-					profile = profiles[userId],
-				})
-				releasedSessions[sid] = true
+	local lockRejected = false
+	local loadedProfile: any = nil
+
+	local ok = updateWithRetry(profileStore, key, function(old)
+		if type(old) == "table" and old._SessionToken and old._ActiveSession and old._SessionToken ~= sessionToken then
+			local age = os.time() - (tonumber(old._LastHeartbeat) or 0)
+			if age < 120 then
+				lockRejected = true
+				return nil
 			end
 		end
 
-		isShuttingDown = true
-		if RunService:IsStudio() then
-			task.wait(1)
+		lockRejected = false
+		local storeProfile = if type(old) == "table" and type(old._Profile) == "table" then old._Profile else old
+		local alreadyMigratedInStore = type(storeProfile) == "table" and storeProfile.LegacyV1Migrated == true
+
+		-- Only import from legacyV1Store when live store has no profile yet.
+		-- Never let a stale V1 snapshot overwrite an existing PlayerData_v1 record.
+		local chosenRaw = storeProfile
+		if not alreadyMigratedInStore and legacyData ~= nil and storeProfile == nil then
+			chosenRaw = legacyData
 		end
 
-		local pending = 0
-		for _, entry in ipairs(flushList) do
-			pending += 1
-			task.spawn(function()
-				if entry.profile then
-					profiles[entry.userId] = entry.profile
-					sessionIds[entry.userId] = entry.sessionId
-					local saved = DataManager.SaveProfile(entry.player, true)
-					if not saved then
-						clearLockForSession(entry.userId, entry.sessionId)
-					end
-					profiles[entry.userId] = nil
-					if sessionIds[entry.userId] == entry.sessionId then
-						sessionIds[entry.userId] = nil
-					end
-				else
-					clearLockForSession(entry.userId, entry.sessionId)
-				end
-				pending -= 1
-			end)
+		local base = reconcileProfile(chosenRaw)
+		base.LegacyV1Migrated = true
+		loadedProfile = base
+		return {
+			_Profile = base,
+			_SessionToken = sessionToken,
+			_ActiveSession = true,
+			_LastHeartbeat = os.time(),
+		}
+	end)
+
+	if lockRejected then
+		loadingByUserId[userId] = nil
+		if player.Parent then
+			player:Kick("Your profile is still closing on another server. Please rejoin in a few seconds.")
 		end
-		local deadline = os.clock() + 25
-		while pending > 0 and os.clock() < deadline do
+		return
+	end
+
+	if not ok or not loadedProfile then
+		loadingByUserId[userId] = nil
+		if player.Parent then
+			player:Kick("Unable to load your profile safely. Please rejoin in a moment.")
+		end
+		return
+	end
+
+	sessionTokensByUserId[userId] = sessionToken
+	profilesByUserId[userId] = loadedProfile
+	loadingByUserId[userId] = nil
+
+	if not player.Parent then
+		savePlayer(player, true)
+		return
+	end
+
+	-- Accumulate offline simulated visitor runs and persist atomically
+	local prevLogoutUnix = loadedProfile.LastLogoutUnix
+	local prevTrophies = loadedProfile.PendingOffline.Trophies
+	local prevIron = loadedProfile.PendingOffline.Iron
+	local prevRuns = loadedProfile.PendingOffline.Runs
+
+	local accrued = false
+	local nowUnix = os.time()
+	if prevLogoutUnix > 0 and #loadedProfile.ObbySegments > 0 then
+		local maxOfflineSec = GameConfig.Offline.MaxHours * 3600
+		local elapsed = math.clamp(nowUnix - prevLogoutUnix, 0, maxOfflineSec)
+		if elapsed >= 120 then
+			local runs = math.max(1, math.floor(elapsed / GameConfig.Offline.SecondsPerSimulatedRun))
+			local qualityFactor = 1 + (#loadedProfile.ObbySegments * 0.1) + (loadedProfile.ObbyLikes * 0.15)
+			local rebirthMult = GameConfig.GetRebirthTrophyMultiplier(loadedProfile.Rebirths)
+			local trophiesEarned = math.max(1, math.floor(runs * GameConfig.Offline.BaseTrophiesPerRun * qualityFactor * rebirthMult * 0.35 + 0.5))
+			local ironEarned = math.max(1, math.floor(runs * 0.5))
+
+			loadedProfile.PendingOffline.Trophies += trophiesEarned
+			loadedProfile.PendingOffline.Iron += ironEarned
+			loadedProfile.PendingOffline.Runs += runs
+			loadedProfile.LastLogoutUnix = nowUnix
+			accrued = true
+		end
+	end
+
+	if accrued then
+		busyByUserId[userId] = true
+		local persisted = savePlayer(player, false)
+		busyByUserId[userId] = nil
+		if not persisted then
+			-- Revert in-memory accrual if DataStore write failed so state stays consistent
+			loadedProfile.PendingOffline.Trophies = prevTrophies
+			loadedProfile.PendingOffline.Iron = prevIron
+			loadedProfile.PendingOffline.Runs = prevRuns
+			loadedProfile.LastLogoutUnix = prevLogoutUnix
+		end
+	end
+
+	DataManager.SyncAttributes(player)
+	AnalyticsTracker.StartPlayerSession(player)
+end
+
+local function saveByUserId(userId: number, releaseLock: boolean): boolean
+	local profile = profilesByUserId[userId]
+	local token = sessionTokensByUserId[userId]
+	if not profile or not token then
+		return false
+	end
+
+	if releaseLock then
+		-- Wait out transactional busy so gift/shop refunds can finish before session release
+		local busyDeadline = os.clock() + 15.0
+		while busyByUserId[userId] and os.clock() < busyDeadline do
 			task.wait(0.1)
 		end
+		releasingByUserId[userId] = true
+		profile.LastLogoutUnix = os.time()
+	elseif releasingByUserId[userId] then
+		return false
+	end
+
+	local key = "Player_" .. tostring(userId)
+	local updateOk, savedValue = updateWithRetry(profileStore, key, function(old)
+		if type(old) == "table" then
+			if old._SessionToken and old._SessionToken ~= token and old._ActiveSession then
+				return nil
+			end
+			-- Prevent a late autosave from reactivating a released session
+			if not releaseLock and old._SessionToken == token and old._ActiveSession == false then
+				return nil
+			end
+		end
+
+		return {
+			_Profile = profile,
+			_SessionToken = token,
+			_ActiveSession = not releaseLock,
+			_LastHeartbeat = os.time(),
+		}
 	end)
+
+	local savedOk = updateOk and savedValue ~= nil
+	if releaseLock and savedOk then
+		profilesByUserId[userId] = nil
+		sessionTokensByUserId[userId] = nil
+		releasingByUserId[userId] = nil
+		busyByUserId[userId] = nil
+	end
+
+	return savedOk
 end
 
-init()
+savePlayer = function(player: Player, releaseLock: boolean): boolean
+	local ok = saveByUserId(player.UserId, releaseLock)
+	if releaseLock and not ok and not player.Parent then
+		-- Kept in profilesByUserId/releasingByUserId so background retry & BindToClose flush it
+		return false
+	end
+	return ok
+end
+
+function DataManager.SaveProfileNow(player: Player): boolean
+	return savePlayer(player, false)
+end
+
+-- Periodic autosave (60s for active players) + retry flush (15s for departed players with pending lock release)
+task.spawn(function()
+	local elapsedSinceAutosave = 0
+	while true do
+		task.wait(15)
+		elapsedSinceAutosave += 15
+
+		for userId, _ in pairs(releasingByUserId) do
+			if profilesByUserId[userId] then
+				saveByUserId(userId, true)
+			end
+		end
+
+		if elapsedSinceAutosave >= 60 then
+			elapsedSinceAutosave = 0
+			for _, player in ipairs(Players:GetPlayers()) do
+				if profilesByUserId[player.UserId]
+					and not releasingByUserId[player.UserId]
+					and not DataManager.IsProfileBusy(player)
+				then
+					saveByUserId(player.UserId, false)
+				end
+			end
+		end
+	end
+end)
+
+Players.PlayerAdded:Connect(loadPlayer)
+for _, player in ipairs(Players:GetPlayers()) do
+	task.spawn(loadPlayer, player)
+end
+
+Players.PlayerRemoving:Connect(function(player)
+	-- Let in-flight gift/shop/rebirth saves finish before releasing the session lock
+	local waitDeadline = os.clock() + 15.0
+	while busyByUserId[player.UserId] and os.clock() < waitDeadline do
+		task.wait(0.1)
+	end
+	local ok = savePlayer(player, true)
+	if not ok then
+		savePlayer(player, true)
+	end
+end)
+
+game:BindToClose(function()
+	local remainingIds = {}
+	for userId, _ in pairs(profilesByUserId) do
+		table.insert(remainingIds, userId)
+	end
+	for _, userId in ipairs(remainingIds) do
+		saveByUserId(userId, true)
+	end
+end)
 
 return DataManager

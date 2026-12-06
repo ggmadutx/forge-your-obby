@@ -12,12 +12,25 @@ local REMOTE_EVENTS = {
 	"TrainingFeedback",
 	"AbilityUsed",
 	"ObbyFeedback",
+	"ClutchAlertEvent",
 }
 
 local REMOTE_FUNCTIONS = {
 	"CraftEquip",
 	"PlaceObbyPiece",
 	"ClearObby",
+	"ClaimOfflineRewards",
+	"BuyMerchantItem",
+	"GiftObbyPiece",
+	"LikeObby",
+	"BuyUpgrade",
+	"EquipTrail",
+	"Rebirth",
+	"StartForge",
+	"ClaimForge",
+	"StartForgeRecipe", -- alias
+	"ClaimCompletedForge", -- alias
+	"VerifyCourse",
 }
 
 function Remotes.GetFolder(): Folder
