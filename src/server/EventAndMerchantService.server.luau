@@ -616,6 +616,7 @@ rebirthFunc.OnServerInvoke = function(player: Player): (boolean, string)
 	local prevSegments = table.clone(profile.ObbySegments)
 	local prevBestTime = profile.BestTime
 	local prevBestRunner = profile.BestRunner
+	local prevCourseVerified = profile.CourseVerified == true
 
 	profile.Rebirths += 1
 	profile.Stats.Upper = 5
@@ -635,6 +636,8 @@ rebirthFunc.OnServerInvoke = function(player: Player): (boolean, string)
 	table.clear(profile.ObbySegments)
 	profile.BestTime = 0
 	profile.BestRunner = ""
+	-- Empty lane after rebirth must not stay advertised as skill-verified
+	profile.CourseVerified = false
 
 	local saved = DataManager.SaveProfileNow(player)
 	if not saved then
@@ -649,6 +652,7 @@ rebirthFunc.OnServerInvoke = function(player: Player): (boolean, string)
 		profile.ObbySegments = prevSegments
 		profile.BestTime = prevBestTime
 		profile.BestRunner = prevBestRunner
+		profile.CourseVerified = prevCourseVerified
 		DataManager.SetProfileBusy(player, false)
 		DataManager.SyncAttributes(player)
 		return false, "Failed to save Rebirth. Please try again."
@@ -820,6 +824,52 @@ local function pruneExpiredChaosEvents()
 	end
 end
 
+local meteorRainGeneration = 0
+
+local function startMeteorRainForWave(eventUntil: number)
+	local chaosDef = GameConfig.ChaosEvents.LowGravityMeteor
+	local rain = if chaosDef and type(chaosDef.MeteorRain) == "table" then chaosDef.MeteorRain else nil
+	if not rain then
+		return
+	end
+
+	meteorRainGeneration += 1
+	local myRain = meteorRainGeneration
+	local interval = math.max(2, tonumber(rain.IntervalSeconds) or 7)
+	local matId = if type(rain.Material) == "string" then rain.Material else "AetherShard"
+	local amount = math.max(1, math.floor(tonumber(rain.Amount) or 1))
+	local chance = math.clamp(tonumber(rain.Chance) or 0.55, 0, 1)
+
+	task.spawn(function()
+		while myRain == meteorRainGeneration and os.clock() < eventUntil do
+			task.wait(interval)
+			if myRain ~= meteorRainGeneration or os.clock() >= eventUntil then
+				break
+			end
+			if (chaosEndsByName.LowGravityMeteor or 0) <= os.clock() then
+				break
+			end
+			for _, plr in ipairs(Players:GetPlayers()) do
+				local character = plr.Character
+				local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+				if root and isInObbyArena(root.Position) and math.random() <= chance then
+					local profile = DataManager.GetProfile(plr)
+					if profile and not DataManager.IsProfileBusy(plr) then
+						local timedDouble = (tonumber(plr:GetAttribute("DoubleOreUntil")) or 0) > os.time()
+						local passMult = if plr:GetAttribute("Gamepass_DoubleOre") == true or timedDouble
+							then (tonumber(GameConfig.Monetization.DoubleOreMultiplier) or 2)
+							else 1
+						local grant = math.max(1, math.floor(amount * passMult + 0.5))
+						DataManager.AddMaterial(profile, matId, grant)
+						DataManager.SyncAttributes(plr)
+						feedbackEvent:FireClient(plr, "Info", 0, ("Meteor shard! +%d %s"):format(grant, matId))
+					end
+				end
+			end
+		end
+	end)
+end
+
 local function activateChaosEvent(eventName: string, durationSeconds: number, triggeredBy: string)
 	local duration = math.max(1, math.floor(tonumber(durationSeconds) or 1))
 	chaosGeneration += 1
@@ -834,6 +884,10 @@ local function activateChaosEvent(eventName: string, durationSeconds: number, tr
 
 	syncChaosAttributes(triggeredBy)
 	refreshChaosLowGLoop()
+
+	if eventName == "LowGravityMeteor" then
+		startMeteorRainForWave(eventUntil)
+	end
 
 	for _, plr in ipairs(Players:GetPlayers()) do
 		local chaosDef = GameConfig.ChaosEvents[eventName]

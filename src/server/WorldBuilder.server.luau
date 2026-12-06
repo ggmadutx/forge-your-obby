@@ -1,6 +1,7 @@
 --!strict
 -- Builds vibrant color-zoned landmarks, Architect's Trial tower, and map Easter eggs.
 
+local CollectionService = game:GetService("CollectionService")
 local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -439,6 +440,69 @@ local function buildWorldZones()
 			end
 		end
 	end
+
+	-- Scavenged / elemental MineNodes (Hardwood, ScrapGears, MagmaCore, FrostCrystal)
+	local function placeMaterialNode(
+		folder: Instance,
+		name: string,
+		oreType: string,
+		size: Vector3,
+		cf: CFrame,
+		color: Color3,
+		material: Enum.Material,
+		label: string,
+		sub: string
+	)
+		local node = makePart(folder, name, size, cf, color, material)
+		node:SetAttribute("OreType", oreType)
+		CollectionService:AddTag(node, "MineNode")
+		addZoneSignOnPart(node, label, sub, color, 48)
+	end
+
+	placeMaterialNode(
+		quarry,
+		"HardwoodStump",
+		"Hardwood",
+		Vector3.new(5, 4, 5),
+		quarryCenter * CFrame.new(-22, 2.2, 14),
+		Color3.fromRGB(120, 78, 42),
+		Enum.Material.Wood,
+		"HARDWOOD STUMP",
+		"Perimeter lumber  |  Tier 1"
+	)
+	placeMaterialNode(
+		quarry,
+		"ScrapCrate",
+		"ScrapGears",
+		Vector3.new(4.5, 3.2, 4.5),
+		quarryCenter * CFrame.new(20, 1.8, 12),
+		Color3.fromRGB(160, 168, 178),
+		Enum.Material.Metal,
+		"SCRAP CRATE",
+		"Map salvage  |  Tier 2"
+	)
+	placeMaterialNode(
+		quarry,
+		"LavaVentCore",
+		"MagmaCore",
+		Vector3.new(5.5, 3.5, 5.5),
+		quarryCenter * CFrame.new(14, 2, -14),
+		Color3.fromRGB(255, 96, 36),
+		Enum.Material.CrackedLava,
+		"LAVA VENT",
+		"Magma Core  |  Tier 3"
+	)
+	placeMaterialNode(
+		quarry,
+		"GlacierCrystal",
+		"FrostCrystal",
+		Vector3.new(5, 5, 5),
+		quarryCenter * CFrame.new(-12, 2.6, -12),
+		Color3.fromRGB(145, 232, 255),
+		Enum.Material.Ice,
+		"GLACIER PEAK",
+		"Frost Crystal  |  Tier 3"
+	)
 
 	-- 5. IRON GYM PAVILION + SKY-ISLAND EASTER EGG
 	local gym = Instance.new("Folder")

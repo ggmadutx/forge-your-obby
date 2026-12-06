@@ -8,6 +8,18 @@ local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 local DataManager = require(ServerScriptService.Server.DataManager)
 local ObstacleRuntime = require(script.Parent:WaitForChild("ObstacleRuntime"))
+local FeaturedLanes = require(script.Parent:WaitForChild("FeaturedLanes"))
+local AnalyticsTracker = require(script.Parent:WaitForChild("AnalyticsTracker"))
+
+local FRIEND_COOP_TROPHY_MULT = 1.15
+local FTUE_STARTER_TROPHIES = 10
+local CLUTCH_PROGRESS_RATIO = 0.7
+-- Phase 9 anti-exploit: speed sanity + segment coverage
+local MIN_SECONDS_PER_SEGMENT = 0.42
+local REQUIRED_COVERAGE_RATIO = 0.60
+
+-- SocialAndSpectateService owns creation; wait rather than racing a second bindable
+local clutchBroadcastBindable = ServerScriptService:WaitForChild("BroadcastClutchRunner", 30) :: BindableEvent
 
 -- Shared server-side BindableEvent helpers
 local rebirthBindable = ServerScriptService:FindFirstChild("PlayerRebirthedEvent") :: BindableEvent?
@@ -27,7 +39,6 @@ end
 local PIECE_SPACING_Z = 12
 local PUSH_REACH = 10
 local FINISH_PAD_RADIUS = 8.5
-local MIN_SECONDS_PER_PIECE = 0.45
 local ABILITY_COOLDOWN = 1.5
 
 local PIECE_SPECS: { [string]: { Size: Vector3, Color: Color3, YOffset: number } } = {
@@ -173,6 +184,8 @@ type RunState = {
 	SegmentCount: number,
 	MutationSum: number,
 	HasGoldenRing: boolean,
+	TouchedIndices: { [number]: boolean },
+	CourseTitle: string,
 }
 
 local function snapshotCourseForRun(segments: { any }): (number, number, boolean)
@@ -280,11 +293,31 @@ local function clearRunsTargetingOwner(ownerUserId: number)
 	end
 end
 
+local function markSegmentTouched(runner: Player, ownerUserId: number, segmentIndex: number)
+	local state = runStateByRunnerId[runner.UserId]
+	if not state or not state.Active or state.TargetOwnerId ~= ownerUserId then
+		return
+	end
+	if segmentIndex < 1 or segmentIndex > state.SegmentCount then
+		return
+	end
+	state.TouchedIndices[segmentIndex] = true
+
+	-- Phase 8/9 clutch alert on final 2 segments of long courses
+	if state.SegmentCount >= 5 and segmentIndex >= (state.SegmentCount - 1) and clutchBroadcastBindable then
+		clutchBroadcastBindable:Fire(runner, state.CourseTitle)
+	elseif state.SegmentCount >= 1 and (segmentIndex / state.SegmentCount) >= CLUTCH_PROGRESS_RATIO and clutchBroadcastBindable then
+		clutchBroadcastBindable:Fire(runner, state.CourseTitle)
+	end
+end
+
 local function advanceCheckpoint(runner: Player, ownerUserId: number, segmentIndex: number, totalSegments: number): boolean
 	local state = runStateByRunnerId[runner.UserId]
 	if not state or not state.Active or state.TargetOwnerId ~= ownerUserId then
 		return false
 	end
+
+	markSegmentTouched(runner, ownerUserId, segmentIndex)
 
 	if segmentIndex == state.ClearedIndex + 1 then
 		state.ClearedIndex = segmentIndex
@@ -293,6 +326,41 @@ local function advanceCheckpoint(runner: Player, ownerUserId: number, segmentInd
 	end
 
 	return false
+end
+
+local function validateRunLegitimacy(runner: Player, segmentCount: number, elapsedSeconds: number): (boolean, string)
+	local runState = runStateByRunnerId[runner.UserId]
+	if not runState or not runState.Active then
+		return false, "Run did not start from Start Pad."
+	end
+
+	local minAllowedTime = math.max(1.2, segmentCount * MIN_SECONDS_PER_SEGMENT)
+	if elapsedSeconds < minAllowedTime then
+		warn(("[AntiExploit] Rejected impossibly fast clear by %s (%.2fs < %.2fs)"):format(
+			runner.Name,
+			elapsedSeconds,
+			minAllowedTime
+		))
+		return false, "Run completed too quickly."
+	end
+
+	local touchedCount = 0
+	for _ in pairs(runState.TouchedIndices) do
+		touchedCount += 1
+	end
+
+	local requiredSegments = math.max(1, math.floor(segmentCount * REQUIRED_COVERAGE_RATIO))
+	if touchedCount < requiredSegments then
+		warn(("[AntiExploit] Skipped segments by %s (%d/%d touched, need %d)"):format(
+			runner.Name,
+			touchedCount,
+			segmentCount,
+			requiredSegments
+		))
+		return false, "Skipped required course segments."
+	end
+
+	return true, "Valid"
 end
 
 local function tryCompleteRun(runner: Player)
@@ -360,9 +428,12 @@ local function tryCompleteRun(runner: Player)
 	end
 
 	local elapsed = os.clock() - state.StartedAt
-	local minDuration = segmentCount * MIN_SECONDS_PER_PIECE
-	if elapsed < minDuration then
+	local legit, legitReason = validateRunLegitimacy(runner, segmentCount, elapsed)
+	if not legit then
 		completingRunByUserId[runnerId] = nil
+		runStateByRunnerId[runnerId] = nil
+		feedbackEvent:FireClient(runner, "Info", 0, "Clear rejected: " .. legitReason)
+		feedbackEvent:FireClient(runner, "ResetGates", ownerUserId)
 		return
 	end
 
@@ -382,7 +453,8 @@ local function tryCompleteRun(runner: Player)
 	local vipMult = if runner:GetAttribute("Gamepass_ArchitectVip") == true
 		then (tonumber(GameConfig.Monetization.ArchitectVipTrophyMultiplier) or 1.25)
 		else 1
-	local reward = math.max(1, math.floor(mutationSum * ringMult * rebirthMult * vipMult + 0.5))
+	local friendCoopMult = if runner:GetAttribute("FriendCoOpActive") == true then FRIEND_COOP_TROPHY_MULT else 1
+	local reward = math.max(1, math.floor(mutationSum * ringMult * rebirthMult * vipMult * friendCoopMult + 0.5))
 	if workspace:GetAttribute("ActiveArenaEvent") == "SolarFlare" then
 		reward = math.max(1, math.floor(reward * 1.5 + 0.5))
 	end
@@ -505,9 +577,50 @@ local function tryCompleteRun(runner: Player)
 
 	-- Only consume the active run once the reward is durably saved
 	runStateByRunnerId[runnerId] = nil
+
+	-- Phase 8 FTUE step 2: first own-lane clear grants starter trophies
+	local ftueStep = math.max(0, math.floor(tonumber(runnerProfile.FtueStep) or 0))
+	if not isGuestRun and ftueStep == 1 and not DataManager.IsProfileBusy(runner) then
+		DataManager.SetProfileBusy(runner, true)
+		local prevFtue = runnerProfile.FtueStep
+		local prevTrophies = runnerProfile.Currency.Trophies or 0
+		runnerProfile.FtueStep = 2
+		runnerProfile.Currency.Trophies = prevTrophies + FTUE_STARTER_TROPHIES
+		if DataManager.SaveProfileNow(runner) then
+			AnalyticsTracker.LogStep(runner, 3, "Completed_First_Lane")
+			feedbackEvent:FireClient(
+				runner,
+				"Info",
+				0,
+				("FTUE complete! +%d Starter Trophies"):format(FTUE_STARTER_TROPHIES)
+			)
+		else
+			runnerProfile.FtueStep = prevFtue
+			runnerProfile.Currency.Trophies = prevTrophies
+		end
+		DataManager.SetProfileBusy(runner, false)
+	elseif not isGuestRun then
+		AnalyticsTracker.LogStep(runner, 3, "Completed_First_Lane")
+	end
+
+	DataManager.RecordLaneOutcome(ownerUserId, true)
 	DataManager.SyncAttributes(runner)
 	if ownerRecordPersisted and ownerPlayer then
 		DataManager.SyncAttributes(ownerPlayer)
+	end
+	-- Refresh owner hologram stats after a clear
+	if ownerPlayer then
+		local folder = obbyFoldersByUserId[ownerUserId]
+		local startPad = folder and folder:FindFirstChild("StartPad")
+		if startPad and startPad:IsA("BasePart") then
+			local ownerProf = DataManager.GetProfile(ownerPlayer)
+			FeaturedLanes.EnsureHologram(
+				startPad,
+				ownerPlayer.Name .. "'s Lane",
+				if ownerProf then (tonumber(ownerProf.LaneFails) or 0) else 0,
+				if ownerProf then (tonumber(ownerProf.LaneClears) or 0) else 0
+			)
+		end
 	end
 
 	if newlyVerified then
@@ -639,6 +752,14 @@ local function rebuildPlayerObby(ownerPlayer: Player, clearActiveRuns: boolean?)
 		local existing = runStateByRunnerId[toucher.UserId]
 		if not existing or not existing.Active or existing.TargetOwnerId ~= ownerUserId or existing.ClearedIndex > 0 then
 			local segCount, mutationSum, hasGoldenRing = snapshotCourseForRun(currentOwnerProfile.ObbySegments)
+			local courseTitle = "Lane Run"
+			if currentOwnerProfile.CourseVerified == true then
+				courseTitle = "Verified Lane"
+			elseif segCount >= (tonumber(GameConfig.CourseVerification.MinPieces) or 5) then
+				courseTitle = "Trial Run"
+			else
+				courseTitle = ownerPlayer.Name .. "'s Lane"
+			end
 			runStateByRunnerId[toucher.UserId] = {
 				Active = true,
 				TargetOwnerId = ownerUserId,
@@ -648,17 +769,41 @@ local function rebuildPlayerObby(ownerPlayer: Player, clearActiveRuns: boolean?)
 				SegmentCount = segCount,
 				MutationSum = mutationSum,
 				HasGoldenRing = hasGoldenRing,
+				TouchedIndices = {},
+				CourseTitle = courseTitle,
 			}
 			feedbackEvent:FireClient(toucher, "ResetGates", ownerUserId)
 			feedbackEvent:FireClient(toucher, "RunStarted", segCount, ownerPlayer.Name, ownerUserId)
 		end
 	end)
 
-	local count = #profile.ObbySegments
+	local liveSegments = profile.ObbySegments
+	local isFeaturedFallback = #liveSegments == 0
+	local laneTitle = ownerPlayer.Name .. "'s Lane"
+	if isFeaturedFallback then
+		local presets = FeaturedLanes.Presets
+		local preset = presets[((laneIndex - 1) % #presets) + 1]
+		liveSegments = preset.Segments
+		laneTitle = ("%s [%s]"):format(preset.Name, preset.Difficulty)
+	end
+
+	if isFeaturedFallback then
+		FeaturedLanes.EnsureHologram(startPad, laneTitle .. " — Showcase", 0, 0)
+	else
+		FeaturedLanes.EnsureHologram(
+			startPad,
+			laneTitle,
+			math.max(0, math.floor(tonumber(profile.LaneFails) or 0)),
+			math.max(0, math.floor(tonumber(profile.LaneClears) or 0))
+		)
+	end
+
+	local count = #liveSegments
 	local laneOrigin = CFrame.new(origin)
-	for i, segment in ipairs(profile.ObbySegments) do
-		local pieceType = if type(segment) == "table" then tostring(segment.Type) else tostring(segment)
-		local mutationName = getSegmentMutation(segment)
+	for i, segment in ipairs(liveSegments) do
+		local rawType = if type(segment) == "table" then tostring(segment.Type) else tostring(segment)
+		local pieceType = GameConfig.ResolveObstacleId(rawType) or rawType
+		local mutationName = if isFeaturedFallback then "Standard" else getSegmentMutation(segment)
 		local spec = PIECE_SPECS[pieceType] or PIECE_SPECS.StoneBlock
 
 		local segmentPart = Instance.new("Part")
@@ -670,12 +815,16 @@ local function rebuildPlayerObby(ownerPlayer: Player, clearActiveRuns: boolean?)
 		segmentPart:SetAttribute("SegmentIndex", i)
 		segmentPart:SetAttribute("OwnerUserId", ownerUserId)
 		segmentPart:SetAttribute("Mutation", mutationName)
+		segmentPart:SetAttribute("FeaturedFallback", isFeaturedFallback)
 		segmentPart.Parent = folder
 		applyBlockTheme(segmentPart, ownerPlayer, spec.Color)
-		local isVip = ownerPlayer ~= nil and ownerPlayer:GetAttribute("Gamepass_ArchitectVip") == true
-		ObstacleRuntime.AttachBehavior(segmentPart, pieceType, laneOrigin, mutationName, isVip)
+		-- Showcase fallbacks are display-only (StartPad requires real ObbySegments)
+		if not isFeaturedFallback then
+			local isVip = ownerPlayer ~= nil and ownerPlayer:GetAttribute("Gamepass_ArchitectVip") == true
+			ObstacleRuntime.AttachBehavior(segmentPart, pieceType, laneOrigin, mutationName, isVip)
+		end
 
-		if not isPushGateType(pieceType) then
+		if not isFeaturedFallback and not isPushGateType(pieceType) then
 			segmentPart.Touched:Connect(function(hit: BasePart)
 				local character = hit.Parent
 				local toucher = character and Players:GetPlayerFromCharacter(character)
@@ -696,30 +845,34 @@ local function rebuildPlayerObby(ownerPlayer: Player, clearActiveRuns: boolean?)
 		end
 	end
 
-	-- Finish Trophy platform placed immediately after the last piece
-	local finishZ = -((count + 1) * PIECE_SPACING_Z)
-	local finishPad = Instance.new("Part")
-	finishPad.Name = "FinishTrophyPad"
-	finishPad.Size = Vector3.new(12, 1.5, 12)
-	finishPad.Position = origin + Vector3.new(0, 1.25, finishZ)
-	finishPad.Anchored = true
-	finishPad.Material = Enum.Material.Neon
-	finishPad.Color = Color3.fromRGB(255, 205, 50)
-	finishPad.Parent = folder
-	finishPadsByUserId[ownerUserId] = finishPad
+	-- Finish Trophy platform (skip for featured showcase fallbacks)
+	if not isFeaturedFallback then
+		local finishZ = -((count + 1) * PIECE_SPACING_Z)
+		local finishPad = Instance.new("Part")
+		finishPad.Name = "FinishTrophyPad"
+		finishPad.Size = Vector3.new(12, 1.5, 12)
+		finishPad.Position = origin + Vector3.new(0, 1.25, finishZ)
+		finishPad.Anchored = true
+		finishPad.Material = Enum.Material.Neon
+		finishPad.Color = Color3.fromRGB(255, 205, 50)
+		finishPad.Parent = folder
+		finishPadsByUserId[ownerUserId] = finishPad
 
-	finishPad.Touched:Connect(function(hit: BasePart)
-		local character = hit.Parent
-		local toucher = character and Players:GetPlayerFromCharacter(character)
-		if not toucher then
-			return
-		end
+		finishPad.Touched:Connect(function(hit: BasePart)
+			local character = hit.Parent
+			local toucher = character and Players:GetPlayerFromCharacter(character)
+			if not toucher then
+				return
+			end
 
-		local state = runStateByRunnerId[toucher.UserId]
-		if state and state.Active and state.TargetOwnerId == ownerUserId then
-			tryCompleteRun(toucher)
-		end
-	end)
+			local state = runStateByRunnerId[toucher.UserId]
+			if state and state.Active and state.TargetOwnerId == ownerUserId then
+				tryCompleteRun(toucher)
+			end
+		end)
+	else
+		finishPadsByUserId[ownerUserId] = nil
+	end
 end
 
 rebirthBindable.Event:Connect(function(player: any)
@@ -747,7 +900,22 @@ local function bindPlayer(player: Player)
 		local existing = runStateByRunnerId[player.UserId]
 		runStateByRunnerId[player.UserId] = nil
 		if existing and existing.Active then
+			DataManager.RecordLaneOutcome(existing.TargetOwnerId, false)
 			feedbackEvent:FireClient(player, "ResetGates", existing.TargetOwnerId)
+			local ownerPlr = Players:GetPlayerByUserId(existing.TargetOwnerId)
+			if ownerPlr then
+				local folder = obbyFoldersByUserId[existing.TargetOwnerId]
+				local startPad = folder and folder:FindFirstChild("StartPad")
+				local ownerProf = DataManager.GetProfile(ownerPlr)
+				if startPad and startPad:IsA("BasePart") and ownerProf then
+					FeaturedLanes.EnsureHologram(
+						startPad,
+						ownerPlr.Name .. "'s Lane",
+						tonumber(ownerProf.LaneFails) or 0,
+						tonumber(ownerProf.LaneClears) or 0
+					)
+				end
+			end
 		end
 	end)
 
@@ -855,19 +1023,29 @@ placeFunc.OnServerInvoke = function(player: Player, pieceType: any): (boolean, s
 		return false, ("Forge the %s blueprint first (Ancient Forge)."):format(pieceDef.Label or pieceType)
 	end
 
+	-- Skill-unlocked mastery pieces place free (egg/guest unlock is the cost)
+	local masteryUnlocked = pieceDef.Unbuyable == true
+		and (
+			profile.UnlockedMasteryPieces[pieceType] == true
+			or GameConfig.IsMasteryPieceUnlocked(profile, pieceType)
+		)
+
 	DataManager.SetProfileBusy(player, true)
 
 	local usedBlueprint = false
 	local prevBlueprint = blueprintStock
 	local prevOres: { [string]: number }? = nil
-	if blueprintStock > 0 then
+	if masteryUnlocked then
+		-- no material / blueprint charge
+	elseif blueprintStock > 0 then
 		profile.BlueprintInventory[pieceType] = blueprintStock - 1
 		usedBlueprint = true
 	elseif pieceDef.MerchantExclusive then
 		DataManager.SetProfileBusy(player, false)
 		return false, ("Buy %s from the Forge Merchant first!"):format(pieceType)
 	else
-		for oreName, requiredQty in pairs(pieceDef.Cost) do
+		local costTable = if type(pieceDef.Cost) == "table" then pieceDef.Cost else {}
+		for oreName, requiredQty in pairs(costTable) do
 			local currentQty = DataManager.GetMaterial(profile, oreName)
 			if currentQty < requiredQty then
 				DataManager.SetProfileBusy(player, false)
@@ -875,8 +1053,8 @@ placeFunc.OnServerInvoke = function(player: Player, pieceType: any): (boolean, s
 			end
 		end
 
-		prevOres = DataManager.SnapshotMaterials(profile, pieceDef.Cost)
-		for oreName, requiredQty in pairs(pieceDef.Cost) do
+		prevOres = DataManager.SnapshotMaterials(profile, costTable)
+		for oreName, requiredQty in pairs(costTable) do
 			DataManager.AddMaterial(profile, oreName, -requiredQty)
 		end
 	end
@@ -902,6 +1080,19 @@ placeFunc.OnServerInvoke = function(player: Player, pieceType: any): (boolean, s
 		DataManager.SetProfileBusy(player, false)
 		DataManager.SyncAttributes(player)
 		return false, "Place failed to save. Please try again."
+	end
+
+	-- Phase 8 FTUE: first StoneBlock place advances guide to step 1 (persist before unlock busy)
+	if pieceType == "StoneBlock" then
+		local prevFtue = math.max(0, math.floor(tonumber(profile.FtueStep) or 0))
+		if prevFtue < 1 then
+			profile.FtueStep = 1
+			if not DataManager.SaveProfileNow(player) then
+				profile.FtueStep = prevFtue
+			else
+				AnalyticsTracker.LogStep(player, 2, "Placed_First_Stone")
+			end
+		end
 	end
 
 	DataManager.SetProfileBusy(player, false)

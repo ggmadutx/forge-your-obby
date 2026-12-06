@@ -131,12 +131,18 @@ local function addStoreRow(
 	priceText: string,
 	iconId: string,
 	accent: Color3,
-	onClick: () -> ()
+	onClick: () -> (),
+	rowAttrs: { [string]: any }?
 )
 	local row = Instance.new("Frame")
 	row.Size = UDim2.new(1, -10, 0, 66)
 	row.BackgroundColor3 = Color3.fromRGB(28, 34, 48)
 	row.LayoutOrder = nextOrder()
+	if type(rowAttrs) == "table" then
+		for attrName, attrValue in pairs(rowAttrs) do
+			row:SetAttribute(attrName, attrValue)
+		end
+	end
 	row.Parent = scroll
 	local rowCorner = Instance.new("UICorner")
 	rowCorner.CornerRadius = UDim.new(0, 10)
@@ -228,25 +234,63 @@ if type(catalog) == "table" then
 	if type(products) == "table" then
 		for _, prod in ipairs(products) do
 			if type(prod) == "table" then
-				local id = tonumber(prod.Id) or 0
-				addStoreRow(
-					tostring(prod.Title or "Product"),
-					tostring(prod.Subtitle or ""),
-					tostring(prod.PriceLabel or "BUY"),
-					tostring(prod.Icon or "rbxassetid://0"),
-					if typeof(prod.Accent) == "Color3" then prod.Accent else Color3.fromRGB(255, 188, 52),
-					function()
-						if id > 1000 then
-							MarketplaceService:PromptProductPurchase(LocalPlayer, id)
-						else
-							setStatus("Replace placeholder DevProduct Id before publish.", false)
-						end
-					end
-				)
+				local eligibleFor24hPack = true
+				if prod.First24HoursOnly == true then
+					local firstJoinAt = (LocalPlayer:GetAttribute("FirstJoinAt") :: number?) or os.time()
+					eligibleFor24hPack = (os.time() - firstJoinAt) <= 86400
+						and LocalPlayer:GetAttribute("StarterPackClaimed") ~= true
+				end
+				if eligibleFor24hPack then
+					local id = tonumber(prod.Id) or 0
+					local isFirst24 = prod.First24HoursOnly == true
+					addStoreRow(
+						tostring(prod.Title or "Product"),
+						tostring(prod.Subtitle or ""),
+						tostring(prod.PriceLabel or "BUY"),
+						tostring(prod.Icon or "rbxassetid://0"),
+						if typeof(prod.Accent) == "Color3" then prod.Accent else Color3.fromRGB(255, 188, 52),
+						function()
+							if isFirst24 and LocalPlayer:GetAttribute("StarterPackClaimed") == true then
+								setStatus("Starter Architect Pack already claimed.", false)
+								return
+							end
+							if isFirst24 then
+								local firstJoinAt = (LocalPlayer:GetAttribute("FirstJoinAt") :: number?) or os.time()
+								if (os.time() - firstJoinAt) > 86400 then
+									setStatus("Starter Architect Pack expired (first 24 hours only).", false)
+									return
+								end
+							end
+							if id > 1000 then
+								MarketplaceService:PromptProductPurchase(LocalPlayer, id)
+							else
+								setStatus("Replace placeholder DevProduct Id before publish.", false)
+							end
+						end,
+						if isFirst24 then { First24HoursOnly = true } else nil
+					)
+				end
 			end
 		end
 	end
 end
+
+local function purgeFirst24PackRowsIfNeeded()
+	local firstJoinAt = (LocalPlayer:GetAttribute("FirstJoinAt") :: number?) or os.time()
+	local stillEligible = (os.time() - firstJoinAt) <= 86400
+		and LocalPlayer:GetAttribute("StarterPackClaimed") ~= true
+	if stillEligible then
+		return
+	end
+	for _, child in ipairs(scroll:GetChildren()) do
+		if child:IsA("Frame") and child:GetAttribute("First24HoursOnly") == true then
+			child:Destroy()
+		end
+	end
+end
+
+LocalPlayer:GetAttributeChangedSignal("StarterPackClaimed"):Connect(purgeFirst24PackRowsIfNeeded)
+LocalPlayer:GetAttributeChangedSignal("FirstJoinAt"):Connect(purgeFirst24PackRowsIfNeeded)
 
 addSectionHeader("ANCIENT FORGE")
 
@@ -362,7 +406,7 @@ refreshQueueStatus()
 
 local recipeIds: { string } = {}
 for recipeId, recipe in pairs(GameConfig.ForgeRecipes) do
-	if type(recipe) == "table" and recipe.Unbuyable ~= true then
+	if type(recipe) == "table" then
 		table.insert(recipeIds, recipeId)
 	end
 end
@@ -372,12 +416,13 @@ for _, recipeId in ipairs(recipeIds) do
 	local recipe = GameConfig.ForgeRecipes[recipeId]
 	local durationSec = math.max(0, math.floor(tonumber(recipe.DurationSeconds) or 0))
 	local mins = math.max(1, math.floor(durationSec / 60))
+	local isRelic = recipe.Unbuyable == true
 	addStoreRow(
-		"Forge: " .. tostring(recipe.Label or recipeId),
-		("Craft Time: %dm"):format(mins),
-		"START",
+		(if isRelic then "Relic: " else "Forge: ") .. tostring(recipe.Label or recipeId),
+		(if isRelic then "Unbuyable time-gate · %dm" else "Craft Time: %dm"):format(mins),
+		if isRelic then "RELIC" else "START",
 		"rbxassetid://0",
-		Color3.fromRGB(255, 166, 64),
+		if isRelic then Color3.fromRGB(186, 120, 255) else Color3.fromRGB(255, 166, 64),
 		function()
 			local ok, msg = StartForgeFunc:InvokeServer(recipeId)
 			if ok then

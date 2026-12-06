@@ -12,6 +12,7 @@ local REMOTE_EVENTS = {
 	"TrainingFeedback",
 	"AbilityUsed",
 	"ObbyFeedback",
+	"ClutchAlertEvent",
 }
 
 local REMOTE_FUNCTIONS = {

@@ -5,6 +5,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
+local AnalyticsTracker = require(script.Parent:WaitForChild("AnalyticsTracker"))
 
 local DataManager = {}
 local profileStore = DataStoreService:GetDataStore("ForgeYourObby_PlayerData_v1")
@@ -62,6 +63,13 @@ local function createDefaultProfile()
 		CourseVerified = false,
 		ProcessedReceipts = {},
 		ProcessedReceiptOrder = {},
+		-- Phase 8 retention / FTUE
+		FtueStep = 0,
+		FirstJoinAt = 0,
+		LaneFails = 0,
+		LaneClears = 0,
+		StarterPackClaimed = false,
+		DoubleOreUntil = 0,
 	}
 end
 
@@ -235,6 +243,52 @@ local function hydrateProfile(raw: any)
 	profile.GuestCompletions = math.max(0, math.floor(tonumber(profile.GuestCompletions) or 0))
 	profile.CourseVerified = profile.CourseVerified == true
 
+	profile.FtueStep = math.max(0, math.floor(tonumber(profile.FtueStep) or 0))
+	profile.LaneFails = math.max(0, math.floor(tonumber(profile.LaneFails) or 0))
+	profile.LaneClears = math.max(0, math.floor(tonumber(profile.LaneClears) or 0))
+	profile.StarterPackClaimed = profile.StarterPackClaimed == true
+	profile.DoubleOreUntil = math.max(0, math.floor(tonumber(profile.DoubleOreUntil) or 0))
+
+	-- Pre-FTUE / legacy progress only (do not treat mid-FTUE FtueStep=1 as "veteran done")
+	local hasLegacyProgress = (tonumber(profile.Currency and profile.Currency.Trophies) or 0) > 0
+		or (type(profile.ObbySegments) == "table" and #profile.ObbySegments > 0)
+		or (tonumber(profile.Rebirths) or 0) > 0
+
+	if type(profile.FirstJoinAt) == "number" and profile.FirstJoinAt > 0 then
+		profile.FirstJoinAt = math.floor(profile.FirstJoinAt)
+	else
+		-- Existing progress: stamp outside the 24h starter window so veterans aren't offered the pack
+		profile.FirstJoinAt = if hasLegacyProgress then 1 else os.time()
+		if hasLegacyProgress then
+			profile.StarterPackClaimed = true
+		end
+	end
+
+	-- Veterans who never saw FTUE (step still 0) skip the banner; mid-FTUE step 1 must continue
+	if hasLegacyProgress and profile.FtueStep == 0 then
+		profile.FtueStep = 2
+	end
+
+	if type(profile.BlueprintInventory) ~= "table" then
+		profile.BlueprintInventory = {}
+	end
+	if type(profile.Materials) ~= "table" then
+		profile.Materials = createEmptyMaterials()
+	end
+
+	-- Brand-new FTUE: seed Iron + StoneBlock blueprint so Step 1 needs no mining first
+	if profile.FtueStep == 0 and not hasLegacyProgress then
+		local ironQty = math.max(0, math.floor(tonumber(profile.Materials.Iron) or 0))
+		if ironQty < 4 then
+			profile.Materials.Iron = 4
+			mirrorQuarryOres(profile)
+		end
+		local stoneStock = math.max(0, math.floor(tonumber(profile.BlueprintInventory.StoneBlock) or 0))
+		local aliasStock = math.max(0, math.floor(tonumber(profile.BlueprintInventory.Stone) or 0))
+		profile.BlueprintInventory.StoneBlock = math.max(stoneStock, aliasStock, 1)
+		profile.BlueprintInventory.Stone = nil
+	end
+
 	profile.ProcessedReceipts = if type(profile.ProcessedReceipts) == "table" then profile.ProcessedReceipts else {}
 	local cleanedReceipts: { [string]: boolean } = {}
 	for purchaseId, processed in pairs(profile.ProcessedReceipts) do
@@ -257,13 +311,11 @@ local function hydrateProfile(raw: any)
 			table.insert(cleanedOrder, purchaseId)
 		end
 	end
-	while #cleanedOrder > 100 do
-		local oldest = table.remove(cleanedOrder, 1)
-		if type(oldest) == "string" then
-			cleanedReceipts[oldest] = nil
-		end
+	while #cleanedOrder > 200 do
+		table.remove(cleanedOrder, 1)
 	end
 	profile.ProcessedReceiptOrder = cleanedOrder
+	-- Keep full ProcessedReceipts map for idempotency (do not prune grants)
 	profile.ProcessedReceipts = cleanedReceipts
 
 	for pieceId, needed in pairs(GameConfig.MasteryUnlocks.GuestCompletionPieces) do
@@ -352,6 +404,44 @@ function DataManager.RestoreMaterials(profile: any, snapshot: { [string]: number
 	end
 end
 
+function DataManager.AdvanceFtueStep(player: Player, targetStep: number)
+	local step = math.floor(tonumber(targetStep) or 0)
+	if step ~= step or step == math.huge or step < 0 then
+		return
+	end
+	local profile = profilesByUserId[player.UserId]
+	if not profile then
+		return
+	end
+	local current = math.max(0, math.floor(tonumber(profile.FtueStep) or 0))
+	if step > current then
+		profile.FtueStep = step
+		player:SetAttribute("FtueStep", step)
+	end
+end
+
+function DataManager.RecordLaneOutcome(ownerUserId: number, didClear: boolean)
+	local uid = math.floor(tonumber(ownerUserId) or 0)
+	if uid <= 0 then
+		return
+	end
+	local profile = profilesByUserId[uid]
+	if not profile then
+		return
+	end
+	local plr = Players:GetPlayerByUserId(uid)
+	if not plr then
+		return
+	end
+	if didClear then
+		profile.LaneClears = math.max(0, math.floor(tonumber(profile.LaneClears) or 0)) + 1
+		plr:SetAttribute("LaneClears", profile.LaneClears)
+	else
+		profile.LaneFails = math.max(0, math.floor(tonumber(profile.LaneFails) or 0)) + 1
+		plr:SetAttribute("LaneFails", profile.LaneFails)
+	end
+end
+
 function DataManager.ClaimEasterEgg(player: Player, eggId: string, trophyReward: number, unlockPieceId: string?): (boolean, string)
 	if type(eggId) ~= "string" or eggId == "" then
 		return false, "Invalid relic id."
@@ -426,10 +516,7 @@ function DataManager.StartForgeRecipe(player: Player, recipeId: string): (boolea
 		return false, "Unknown forge recipe."
 	end
 
-	if recipe.Unbuyable == true then
-		return false, "This relic cannot be started via standard queue."
-	end
-
+	-- Unbuyable recipes (relics) are craftable with materials + time; InstantForge cannot skip them.
 	local profile = profilesByUserId[player.UserId]
 	if not profile then
 		return false, "Profile not loaded."
@@ -686,6 +773,8 @@ function DataManager.ApplyDevProductGrant(
 	local prevBlueprints = table.clone(profile.BlueprintInventory)
 	local prevRelics = table.clone(profile.UnlockedRelics)
 	local prevMutated = table.clone(if type(profile.MutatedOres) == "table" then profile.MutatedOres else {})
+	local prevStarterPackClaimed = profile.StarterPackClaimed == true
+	local prevDoubleOreUntil = math.max(0, math.floor(tonumber(profile.DoubleOreUntil) or 0))
 	local prevReceipts = table.clone(profile.ProcessedReceipts)
 	local prevReceiptOrder = table.clone(if type(profile.ProcessedReceiptOrder) == "table" then profile.ProcessedReceiptOrder else {})
 
@@ -700,6 +789,8 @@ function DataManager.ApplyDevProductGrant(
 		profile.BlueprintInventory = prevBlueprints
 		profile.UnlockedRelics = prevRelics
 		profile.MutatedOres = prevMutated
+		profile.StarterPackClaimed = prevStarterPackClaimed
+		profile.DoubleOreUntil = prevDoubleOreUntil
 		profile.ProcessedReceipts = prevReceipts
 		profile.ProcessedReceiptOrder = prevReceiptOrder
 		DataManager.SetProfileBusy(player, false)
@@ -712,11 +803,9 @@ function DataManager.ApplyDevProductGrant(
 		profile.ProcessedReceiptOrder = {}
 	end
 	table.insert(profile.ProcessedReceiptOrder, receiptId)
-	while #profile.ProcessedReceiptOrder > 100 do
-		local oldest = table.remove(profile.ProcessedReceiptOrder, 1)
-		if type(oldest) == "string" and oldest ~= receiptId then
-			profile.ProcessedReceipts[oldest] = nil
-		end
+	-- Trim the recent-order log only — never delete from ProcessedReceipts (Roblox may redeliver old PurchaseIds)
+	while #profile.ProcessedReceiptOrder > 200 do
+		table.remove(profile.ProcessedReceiptOrder, 1)
 	end
 
 	local saved = DataManager.SaveProfileNow(player)
@@ -732,6 +821,8 @@ function DataManager.ApplyDevProductGrant(
 		profile.BlueprintInventory = prevBlueprints
 		profile.UnlockedRelics = prevRelics
 		profile.MutatedOres = prevMutated
+		profile.StarterPackClaimed = prevStarterPackClaimed
+		profile.DoubleOreUntil = prevDoubleOreUntil
 		DataManager.SetProfileBusy(player, false)
 		DataManager.SyncAttributes(player)
 		return false
@@ -919,6 +1010,13 @@ function DataManager.SyncAttributes(player: Player)
 	player:SetAttribute("MaxForgeSlots", tonumber(profile.MaxForgeSlots) or 2)
 	player:SetAttribute("PendingForgeSkips", math.max(0, math.floor(tonumber(profile.PendingForgeSkips) or 0)))
 
+	player:SetAttribute("FtueStep", math.max(0, math.floor(tonumber(profile.FtueStep) or 0)))
+	player:SetAttribute("FirstJoinAt", math.max(0, math.floor(tonumber(profile.FirstJoinAt) or 0)))
+	player:SetAttribute("LaneFails", math.max(0, math.floor(tonumber(profile.LaneFails) or 0)))
+	player:SetAttribute("LaneClears", math.max(0, math.floor(tonumber(profile.LaneClears) or 0)))
+	player:SetAttribute("StarterPackClaimed", profile.StarterPackClaimed == true)
+	player:SetAttribute("DoubleOreUntil", math.max(0, math.floor(tonumber(profile.DoubleOreUntil) or 0)))
+
 	local queue = if type(profile.ForgeQueue) == "table" then profile.ForgeQueue else {}
 	player:SetAttribute("ForgeQueueCount", #queue)
 	local now = os.time()
@@ -1060,6 +1158,7 @@ local function loadPlayer(player: Player)
 	end
 
 	DataManager.SyncAttributes(player)
+	AnalyticsTracker.StartPlayerSession(player)
 end
 
 local function saveByUserId(userId: number, releaseLock: boolean): boolean

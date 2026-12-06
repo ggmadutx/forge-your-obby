@@ -48,10 +48,16 @@ GameConfig.Materials = {
 }
 
 -- MiningService reads ore defs from GameConfig.Ores (MaxHP / MinUpperStat / BaseYield / RespawnSeconds)
+-- Includes scavenged / elemental mats so MineNode OreType grants the full Materials registry.
 GameConfig.Ores = {
 	Iron = { MaxHP = 30, BaseYield = 2, RespawnSeconds = 4, MinUpperStat = 0 },
 	Titanium = { MaxHP = 60, BaseYield = 2, RespawnSeconds = 6, MinUpperStat = 15 },
 	Obsidian = { MaxHP = 100, BaseYield = 2, RespawnSeconds = 8, MinUpperStat = 30 },
+	Hardwood = { MaxHP = 22, BaseYield = 2, RespawnSeconds = 5, MinUpperStat = 0 },
+	ScrapGears = { MaxHP = 40, BaseYield = 1, RespawnSeconds = 7, MinUpperStat = 10 },
+	MagmaCore = { MaxHP = 85, BaseYield = 1, RespawnSeconds = 11, MinUpperStat = 25 },
+	FrostCrystal = { MaxHP = 75, BaseYield = 1, RespawnSeconds = 10, MinUpperStat = 20 },
+	AetherShard = { MaxHP = 55, BaseYield = 1, RespawnSeconds = 14, MinUpperStat = 0 },
 }
 
 GameConfig.NodeMutations = {
@@ -350,7 +356,13 @@ GameConfig.ChaosEvents = {
 		DurationSeconds = 90,
 		LiftFactor = 0.55, -- counteract 55% of gravity (~88/196 effective feel without mutating Workspace.Gravity)
 		Name = "LOW GRAVITY METEOR",
-		Desc = "Chaos low-g surge across the Obby Arena!",
+		Desc = "Chaos low-g surge + Aether shard meteor rain!",
+		MeteorRain = {
+			IntervalSeconds = 7,
+			Material = "AetherShard",
+			Amount = 1,
+			Chance = 0.55,
+		},
 	},
 	TrophyFrenzy = {
 		DurationSeconds = 300,
@@ -365,11 +377,12 @@ GameConfig.CourseVerification = {
 	TrophyBonus = 3,
 }
 
--- Replace placeholder IDs with live Roblox catalog IDs before publish
+-- Replace placeholder Ids (0) with live Roblox catalog IDs before publish.
+-- Ids <= 1000 are treated as disabled so VIP/DoubleOre never bind to wrong assets.
 GameConfig.StoreCatalog = {
 	Gamepasses = {
 		{
-			Id = 000000001, -- ArchitectVip
+			Id = 0, -- ArchitectVip — set live gamepass id before publish
 			Key = "ArchitectVip",
 			Title = "Architect VIP",
 			Subtitle = "+25% Trophies • +1 Forge Slot • Gold Marble Theme",
@@ -378,7 +391,7 @@ GameConfig.StoreCatalog = {
 			Accent = Color3.fromRGB(255, 204, 64),
 		},
 		{
-			Id = 000000002, -- DoubleOre
+			Id = 0, -- DoubleOre — set live gamepass id before publish
 			Key = "DoubleOre",
 			Title = "2x Ore & Materials",
 			Subtitle = "Double quarry ores & scavenged drops permanently",
@@ -389,7 +402,7 @@ GameConfig.StoreCatalog = {
 	},
 	DevProducts = {
 		{
-			Id = 100000001, -- TrophyBundleSmall
+			Id = 0, -- TrophyBundleSmall — set live developer product id before publish
 			Key = "TrophyBundleSmall",
 			Title = "+50 Trophy Crate",
 			Subtitle = "Instant Trophy boost for gear & blueprints",
@@ -398,7 +411,7 @@ GameConfig.StoreCatalog = {
 			Accent = Color3.fromRGB(255, 188, 52),
 		},
 		{
-			Id = 100000002, -- ChaosLowGravity
+			Id = 0, -- ChaosLowGravity
 			Key = "ChaosLowGravity",
 			Title = "Low-Gravity Meteor Chaos",
 			Subtitle = "Server-wide 3m low gravity + meteor ore spawns",
@@ -407,7 +420,7 @@ GameConfig.StoreCatalog = {
 			Accent = Color3.fromRGB(178, 96, 255),
 		},
 		{
-			Id = 100000003, -- ChaosTrophyFrenzy
+			Id = 0, -- ChaosTrophyFrenzy
 			Key = "ChaosTrophyFrenzy",
 			Title = "2x Trophy Frenzy (5m)",
 			Subtitle = "Doubles Trophy payouts for the entire server",
@@ -416,13 +429,23 @@ GameConfig.StoreCatalog = {
 			Accent = Color3.fromRGB(255, 92, 118),
 		},
 		{
-			Id = 100000004, -- InstantForgeFinish
+			Id = 0, -- InstantForgeFinish
 			Key = "InstantForgeFinish",
 			Title = "Instant Forge Finish",
 			Subtitle = "Completes active standard forge timer immediately",
 			PriceLabel = "29 R$",
 			Icon = "rbxassetid://0",
 			Accent = Color3.fromRGB(82, 235, 168),
+		},
+		{
+			Id = 0, -- StarterArchitectPack (first 24 hours only) — set live developer product id before publish
+			Key = "StarterArchitectPack",
+			Title = "Starter Architect Pack",
+			Subtitle = "250 Trophies + 1 Sweeper Blueprint + 60m 2x Ore",
+			PriceLabel = "49 R$",
+			Icon = "rbxassetid://0",
+			Accent = Color3.fromRGB(255, 206, 68),
+			First24HoursOnly = true,
 		},
 	},
 }
@@ -445,10 +468,18 @@ local function buildIdMap(entries: { any }): { [string]: number }
 	local map: { [string]: number } = {}
 	for _, entry in ipairs(entries) do
 		if type(entry) == "table" and type(entry.Key) == "string" and tonumber(entry.Id) then
-			map[entry.Key] = math.floor(tonumber(entry.Id) :: number)
+			local id = math.floor(tonumber(entry.Id) :: number)
+			-- Keep placeholder/disabled ids out of the live map (must be replaced before publish)
+			if id > 1000 then
+				map[entry.Key] = id
+			end
 		end
 	end
 	return map
+end
+
+function GameConfig.IsLiveCatalogId(id: number?): boolean
+	return type(id) == "number" and id == id and id > 1000
 end
 
 GameConfig.Monetization = {
@@ -459,6 +490,13 @@ GameConfig.Monetization = {
 	TrophyBundleAmount = 50,
 	ChaosLowGravitySeconds = 180,
 	ChaosTrophyFrenzySeconds = 300,
+	StarterArchitectPack = {
+		TrophyAmount = 250,
+		BlueprintPiece = "SweeperBeam",
+		BlueprintAmount = 1,
+		DoubleOreSeconds = 3600, -- 60m personal 2x ore boost
+		First24HoursOnly = true,
+	},
 }
 
 function GameConfig.GetBlockTheme(themeKey: string?): any

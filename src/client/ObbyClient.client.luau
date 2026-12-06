@@ -775,6 +775,15 @@ feedbackEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any,
 		local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
 		local hum = character and character:FindFirstChildOfClass("Humanoid")
 		if root and hum then
+			-- Do not stack obstacle invert with server chaos/arena lift forces
+			local nowServer = workspace:GetServerTimeNow()
+			local chaosLowG = (tonumber(ReplicatedStorage:GetAttribute("ChaosLowGravityEndsAt")) or 0) > nowServer
+			local arenaZero = workspace:GetAttribute("ActiveArenaEvent") == "ZeroGravity"
+			if chaosLowG or arenaZero then
+				showToast("Gravity already warped — invert skipped", Color3.fromRGB(180, 200, 230))
+				return
+			end
+
 			local oldForce = root:FindFirstChild("GravityInvertForce")
 			if oldForce then
 				oldForce:Destroy()
