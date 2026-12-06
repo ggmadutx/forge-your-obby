@@ -36,7 +36,8 @@ if not runEngagedBindable then
 	runEngagedBindable.Parent = ServerScriptService
 end
 
-local PIECE_SPACING_Z = 12
+local PIECE_SPACING_Z = 16
+local PLOT_WIDTH = 16
 local PUSH_REACH = 10
 local FINISH_PAD_RADIUS = 8.5
 local ABILITY_COOLDOWN = 1.5
@@ -148,12 +149,12 @@ local function getCourseMutationMultiplierSum(segments: { any }): number
 end
 
 local function applyBlockTheme(part: BasePart, ownerPlayer: Player?, baseColor: Color3)
-	local themeKey = if ownerPlayer and ownerPlayer:GetAttribute("Gamepass_ArchitectVip") == true
-		then "ArchitectVip"
+	local themeKey = if ownerPlayer and ownerPlayer:GetAttribute("Gamepass_VIPArchitect") == true
+		then "VIPArchitect"
 		else "Standard"
 	local theme = GameConfig.GetBlockTheme(themeKey)
 	-- Base palette + optional surface print; VIP marble/trim + mutation VFX applied in ObstacleRuntime
-	if themeKey ~= "ArchitectVip" then
+	if themeKey ~= "VIPArchitect" then
 		part.Material = theme.Material or Enum.Material.SmoothPlastic
 	end
 	part.Color = baseColor
@@ -263,6 +264,14 @@ end
 
 local function getLaneOrigin(laneIndex: number): Vector3
 	return Vector3.new(40 + (laneIndex * 24), 1, -20)
+end
+
+local function getToucherPlayer(hit: BasePart): Player?
+	local character = hit:FindFirstAncestorOfClass("Model")
+	if not character or not character:FindFirstChildOfClass("Humanoid") then
+		return nil
+	end
+	return Players:GetPlayerFromCharacter(character)
 end
 
 local function isPushGateType(pieceType: any): boolean
@@ -450,11 +459,8 @@ local function tryCompleteRun(runner: Player)
 	end
 
 	local rebirthMult = GameConfig.GetRebirthTrophyMultiplier(tonumber(runnerProfile.Rebirths) or 0)
-	local vipMult = if runner:GetAttribute("Gamepass_ArchitectVip") == true
-		then (tonumber(GameConfig.Monetization.ArchitectVipTrophyMultiplier) or 1.25)
-		else 1
 	local friendCoopMult = if runner:GetAttribute("FriendCoOpActive") == true then FRIEND_COOP_TROPHY_MULT else 1
-	local reward = math.max(1, math.floor(mutationSum * ringMult * rebirthMult * vipMult * friendCoopMult + 0.5))
+	local reward = math.max(1, math.floor(mutationSum * ringMult * rebirthMult * friendCoopMult + 0.5))
 	if workspace:GetAttribute("ActiveArenaEvent") == "SolarFlare" then
 		reward = math.max(1, math.floor(reward * 1.5 + 0.5))
 	end
@@ -646,9 +652,10 @@ local function tryCompleteRun(runner: Player)
 					DataManager.SetProfileBusy(currentOwner, true)
 					local prevTrophies = currentOwnerProfile.Currency.Trophies or 0
 					local prevGuestCompletions = tonumber(currentOwnerProfile.GuestCompletions) or 0
+					local royalty, prevRoyaltyRemainder = DataManager.CalculateCreatorRoyalty(currentOwner, currentOwnerProfile)
 					local prevMastery = table.clone(if type(currentOwnerProfile.UnlockedMasteryPieces) == "table" then currentOwnerProfile.UnlockedMasteryPieces else {})
 
-					currentOwnerProfile.Currency.Trophies = prevTrophies + 1
+					currentOwnerProfile.Currency.Trophies = prevTrophies + royalty
 					currentOwnerProfile.GuestCompletions = prevGuestCompletions + 1
 					if type(currentOwnerProfile.UnlockedMasteryPieces) ~= "table" then
 						currentOwnerProfile.UnlockedMasteryPieces = {}
@@ -665,7 +672,7 @@ local function tryCompleteRun(runner: Player)
 					if ownerSaved then
 						DataManager.SetProfileBusy(currentOwner, false)
 						DataManager.SyncAttributes(currentOwner)
-						feedbackEvent:FireClient(currentOwner, "CreatorRoyalty", 1, runner.Name)
+						feedbackEvent:FireClient(currentOwner, "CreatorRoyalty", royalty, runner.Name)
 						for _, pieceId in ipairs(newlyUnlocked) do
 							local label = if GameConfig.ObbyPieces[pieceId] then GameConfig.ObbyPieces[pieceId].Label else pieceId
 							feedbackEvent:FireClient(currentOwner, "Info", 0, ("Mastery unlocked: %s"):format(tostring(label)))
@@ -675,6 +682,7 @@ local function tryCompleteRun(runner: Player)
 
 					currentOwnerProfile.Currency.Trophies = prevTrophies
 					currentOwnerProfile.GuestCompletions = prevGuestCompletions
+					currentOwnerProfile.VIPRoyaltyRemainder = prevRoyaltyRemainder
 					currentOwnerProfile.UnlockedMasteryPieces = prevMastery
 					DataManager.SetProfileBusy(currentOwner, false)
 					DataManager.SyncAttributes(currentOwner)
@@ -738,8 +746,7 @@ local function rebuildPlayerObby(ownerPlayer: Player, clearActiveRuns: boolean?)
 	startPad.Parent = folder
 
 	startPad.Touched:Connect(function(hit: BasePart)
-		local character = hit.Parent
-		local toucher = character and Players:GetPlayerFromCharacter(character)
+		local toucher = getToucherPlayer(hit)
 		if not toucher then
 			return
 		end
@@ -820,15 +827,24 @@ local function rebuildPlayerObby(ownerPlayer: Player, clearActiveRuns: boolean?)
 		applyBlockTheme(segmentPart, ownerPlayer, spec.Color)
 		-- Showcase fallbacks are display-only (StartPad requires real ObbySegments)
 		if not isFeaturedFallback then
-			local isVip = ownerPlayer ~= nil and ownerPlayer:GetAttribute("Gamepass_ArchitectVip") == true
-			ObstacleRuntime.AttachBehavior(segmentPart, pieceType, laneOrigin, mutationName, isVip)
+			local isVip = ownerPlayer ~= nil and ownerPlayer:GetAttribute("Gamepass_VIPArchitect") == true
+			ObstacleRuntime.AttachBehavior(
+				segmentPart,
+				pieceType,
+				laneOrigin,
+				mutationName,
+				isVip,
+				function(runner: Player)
+					advanceCheckpoint(runner, ownerUserId, i, count)
+				end
+			)
 		end
 
-		if not isFeaturedFallback and not isPushGateType(pieceType) then
+		if not isFeaturedFallback and not isPushGateType(pieceType) and pieceType ~= "IllusionSplitBridge" then
 			segmentPart.Touched:Connect(function(hit: BasePart)
-				local character = hit.Parent
-				local toucher = character and Players:GetPlayerFromCharacter(character)
-				if not toucher or not character or not character:IsA("Model") then
+				local toucher = getToucherPlayer(hit)
+				local character = toucher and toucher.Character
+				if not toucher or not character then
 					return
 				end
 
@@ -859,8 +875,7 @@ local function rebuildPlayerObby(ownerPlayer: Player, clearActiveRuns: boolean?)
 		finishPadsByUserId[ownerUserId] = finishPad
 
 		finishPad.Touched:Connect(function(hit: BasePart)
-			local character = hit.Parent
-			local toucher = character and Players:GetPlayerFromCharacter(character)
+			local toucher = getToucherPlayer(hit)
 			if not toucher then
 				return
 			end
@@ -925,7 +940,12 @@ local function bindPlayer(player: Player)
 		end
 	end)
 
-	player:GetAttributeChangedSignal("Gamepass_ArchitectVip"):Connect(function()
+	player:GetAttributeChangedSignal("Gamepass_VIPArchitect"):Connect(function()
+		if DataManager.GetProfile(player) then
+			rebuildPlayerObby(player)
+		end
+	end)
+	player:GetAttributeChangedSignal("Gamepass_ExpandedPlot"):Connect(function()
 		if DataManager.GetProfile(player) then
 			rebuildPlayerObby(player)
 		end
@@ -999,9 +1019,20 @@ placeFunc.OnServerInvoke = function(player: Player, pieceType: any): (boolean, s
 	end
 
 	local obbyCapTier = if type(profile.Upgrades) == "table" then (tonumber(profile.Upgrades.ObbyCapTier) or 1) else 1
-	local maxPieces = GameConfig.GetMaxObbyPieces(obbyCapTier)
+	local hasExpandedPlot = player:GetAttribute("Gamepass_ExpandedPlot") == true
+	local maxPieces = GameConfig.GetMaxObbyPieces(obbyCapTier, hasExpandedPlot)
 	if #profile.ObbySegments >= maxPieces then
 		return false, ("Max obby length (%d pieces) reached."):format(maxPieces)
+	end
+	local pieceSpec = PIECE_SPECS[pieceType]
+	if not pieceSpec or pieceSpec.Size.X > PLOT_WIDTH or pieceSpec.Size.Z > PIECE_SPACING_Z then
+		return false, "Obstacle does not fit within your plot."
+	end
+	local nextIndex = #profile.ObbySegments + 1
+	local plotLength = (maxPieces + 1) * PIECE_SPACING_Z
+	local nextCenterZ = -(nextIndex * PIECE_SPACING_Z)
+	if math.abs(nextCenterZ) + pieceSpec.Size.Z * 0.5 > plotLength then
+		return false, "Obstacle would be outside your plot."
 	end
 
 	local requiredTier = tonumber(pieceDef.RequiredObbyCapTier) or 1

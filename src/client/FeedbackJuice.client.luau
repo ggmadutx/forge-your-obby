@@ -13,13 +13,17 @@ local LocalPlayer = Players.LocalPlayer
 local miningFeedback = Remotes.GetEvent("MiningFeedback")
 local obbyFeedback = Remotes.GetEvent("ObbyFeedback")
 
--- Replace IDs with your preferred Roblox Creator Store SFX IDs
 local SFX_IDS = {
-	MineHit = "rbxassetid://9118823101",
-	MutationChime = "rbxassetid://9118828562",
-	CourseClear = "rbxassetid://9118826040",
-	EasterEgg = "rbxassetid://9118828562",
-	Fail = "rbxassetid://9118823101",
+	-- TODO: rbxassetid://... Paste the uploaded mine-hit SFX ID.
+	MineHit = "rbxassetid://0",
+	-- TODO: rbxassetid://... Paste the uploaded mutation-chime SFX ID.
+	MutationChime = "rbxassetid://0",
+	-- TODO: rbxassetid://... Paste the uploaded course-clear SFX ID.
+	CourseClear = "rbxassetid://0",
+	-- TODO: rbxassetid://... Paste the uploaded easter-egg SFX ID.
+	EasterEgg = "rbxassetid://0",
+	-- TODO: rbxassetid://... Paste the uploaded fail SFX ID.
+	Fail = "rbxassetid://0",
 }
 
 local function playOneShot(soundId: string, volume: number, pitchMin: number, pitchMax: number)

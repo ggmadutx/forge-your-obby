@@ -60,6 +60,7 @@ local function createDefaultProfile()
 		MaxForgeSlots = 2,
 		PendingForgeSkips = 0,
 		GuestCompletions = 0,
+		VIPRoyaltyRemainder = 0,
 		CourseVerified = false,
 		ProcessedReceipts = {},
 		ProcessedReceiptOrder = {},
@@ -241,6 +242,7 @@ local function hydrateProfile(raw: any)
 	profile.MaxForgeSlots = math.max(1, math.floor(tonumber(profile.MaxForgeSlots) or 2))
 	profile.PendingForgeSkips = math.max(0, math.floor(tonumber(profile.PendingForgeSkips) or 0))
 	profile.GuestCompletions = math.max(0, math.floor(tonumber(profile.GuestCompletions) or 0))
+	profile.VIPRoyaltyRemainder = math.clamp(tonumber(profile.VIPRoyaltyRemainder) or 0, 0, 0.999)
 	profile.CourseVerified = profile.CourseVerified == true
 
 	profile.FtueStep = math.max(0, math.floor(tonumber(profile.FtueStep) or 0))
@@ -352,6 +354,18 @@ local savePlayer: (Player, boolean) -> boolean
 
 function DataManager.GetProfile(player: Player)
 	return profilesByUserId[player.UserId]
+end
+
+function DataManager.CalculateCreatorRoyalty(player: Player, profile: any): (number, number)
+	local previousRemainder = math.clamp(tonumber(profile.VIPRoyaltyRemainder) or 0, 0, 0.999)
+	if player:GetAttribute("Gamepass_VIPArchitect") ~= true then
+		return 1, previousRemainder
+	end
+
+	local multiplier = tonumber(GameConfig.Monetization.VIPArchitectRoyaltyMultiplier) or 1.25
+	local totalRoyalty = previousRemainder + (multiplier - 1)
+	profile.VIPRoyaltyRemainder = totalRoyalty % 1
+	return 1 + math.floor(totalRoyalty), previousRemainder
 end
 
 function DataManager.GetMaterial(profile: any, matKey: string): number
@@ -961,7 +975,10 @@ function DataManager.SyncAttributes(player: Player)
 	player:SetAttribute("Upgrade_PickaxeTier", profile.Upgrades.PickaxeTier)
 	player:SetAttribute("Upgrade_GymTier", profile.Upgrades.GymTier)
 	player:SetAttribute("Upgrade_ObbyCapTier", profile.Upgrades.ObbyCapTier)
-	player:SetAttribute("MaxObbyPieces", GameConfig.GetMaxObbyPieces(profile.Upgrades.ObbyCapTier))
+	player:SetAttribute(
+		"MaxObbyPieces",
+		GameConfig.GetMaxObbyPieces(profile.Upgrades.ObbyCapTier, player:GetAttribute("Gamepass_ExpandedPlot") == true)
+	)
 
 	for trailId, _ in pairs(GameConfig.Trails) do
 		player:SetAttribute("TrailOwned_" .. trailId, profile.OwnedTrails[trailId] == true)

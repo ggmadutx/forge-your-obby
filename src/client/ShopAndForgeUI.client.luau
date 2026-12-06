@@ -157,6 +157,7 @@ local function addStoreRow(
 	icon.Size = UDim2.fromOffset(48, 48)
 	icon.Position = UDim2.fromOffset(10, 9)
 	icon.BackgroundColor3 = Color3.fromRGB(16, 20, 28)
+	-- TODO: rbxassetid://... Replace catalog icon placeholders after Studio uploads.
 	icon.Image = if type(iconId) == "string" and iconId ~= "" then iconId else "rbxassetid://0"
 	icon.Parent = row
 	local iconCorner = Instance.new("UICorner")
@@ -234,63 +235,25 @@ if type(catalog) == "table" then
 	if type(products) == "table" then
 		for _, prod in ipairs(products) do
 			if type(prod) == "table" then
-				local eligibleFor24hPack = true
-				if prod.First24HoursOnly == true then
-					local firstJoinAt = (LocalPlayer:GetAttribute("FirstJoinAt") :: number?) or os.time()
-					eligibleFor24hPack = (os.time() - firstJoinAt) <= 86400
-						and LocalPlayer:GetAttribute("StarterPackClaimed") ~= true
-				end
-				if eligibleFor24hPack then
-					local id = tonumber(prod.Id) or 0
-					local isFirst24 = prod.First24HoursOnly == true
-					addStoreRow(
-						tostring(prod.Title or "Product"),
-						tostring(prod.Subtitle or ""),
-						tostring(prod.PriceLabel or "BUY"),
-						tostring(prod.Icon or "rbxassetid://0"),
-						if typeof(prod.Accent) == "Color3" then prod.Accent else Color3.fromRGB(255, 188, 52),
-						function()
-							if isFirst24 and LocalPlayer:GetAttribute("StarterPackClaimed") == true then
-								setStatus("Starter Architect Pack already claimed.", false)
-								return
-							end
-							if isFirst24 then
-								local firstJoinAt = (LocalPlayer:GetAttribute("FirstJoinAt") :: number?) or os.time()
-								if (os.time() - firstJoinAt) > 86400 then
-									setStatus("Starter Architect Pack expired (first 24 hours only).", false)
-									return
-								end
-							end
-							if id > 1000 then
-								MarketplaceService:PromptProductPurchase(LocalPlayer, id)
-							else
-								setStatus("Replace placeholder DevProduct Id before publish.", false)
-							end
-						end,
-						if isFirst24 then { First24HoursOnly = true } else nil
-					)
-				end
+				local id = tonumber(prod.Id) or 0
+				addStoreRow(
+					tostring(prod.Title or "Product"),
+					tostring(prod.Subtitle or ""),
+					tostring(prod.PriceLabel or "BUY"),
+					tostring(prod.Icon or "rbxassetid://0"),
+					if typeof(prod.Accent) == "Color3" then prod.Accent else Color3.fromRGB(255, 188, 52),
+					function()
+						if id > 1000 then
+							MarketplaceService:PromptProductPurchase(LocalPlayer, id)
+						else
+							setStatus("Developer product is not configured.", false)
+						end
+					end
+				)
 			end
 		end
 	end
 end
-
-local function purgeFirst24PackRowsIfNeeded()
-	local firstJoinAt = (LocalPlayer:GetAttribute("FirstJoinAt") :: number?) or os.time()
-	local stillEligible = (os.time() - firstJoinAt) <= 86400
-		and LocalPlayer:GetAttribute("StarterPackClaimed") ~= true
-	if stillEligible then
-		return
-	end
-	for _, child in ipairs(scroll:GetChildren()) do
-		if child:IsA("Frame") and child:GetAttribute("First24HoursOnly") == true then
-			child:Destroy()
-		end
-	end
-end
-
-LocalPlayer:GetAttributeChangedSignal("StarterPackClaimed"):Connect(purgeFirst24PackRowsIfNeeded)
-LocalPlayer:GetAttributeChangedSignal("FirstJoinAt"):Connect(purgeFirst24PackRowsIfNeeded)
 
 addSectionHeader("ANCIENT FORGE")
 
@@ -421,6 +384,7 @@ for _, recipeId in ipairs(recipeIds) do
 		(if isRelic then "Relic: " else "Forge: ") .. tostring(recipe.Label or recipeId),
 		(if isRelic then "Unbuyable time-gate · %dm" else "Craft Time: %dm"):format(mins),
 		if isRelic then "RELIC" else "START",
+		-- TODO: rbxassetid://... Paste the uploaded Ancient Forge recipe icon ID.
 		"rbxassetid://0",
 		if isRelic then Color3.fromRGB(186, 120, 255) else Color3.fromRGB(255, 166, 64),
 		function()

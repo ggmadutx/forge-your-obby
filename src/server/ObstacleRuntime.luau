@@ -14,8 +14,8 @@ local ObstacleRuntime = {}
 local feedbackEvent = Remotes.GetEvent("ObbyFeedback")
 
 local function getToucherPlayer(hit: BasePart): Player?
-	local model = hit.Parent
-	if not model or not model:IsA("Model") then
+	local model = hit:FindFirstAncestorOfClass("Model")
+	if not model then
 		return nil
 	end
 	local hum = model:FindFirstChildOfClass("Humanoid")
@@ -83,7 +83,7 @@ function ObstacleRuntime.ApplyVisualSkin(part: BasePart, mutation: string?, isVi
 	local mutationKey = normalizeMutationKey(mutation)
 
 	if isVip then
-		local vipTheme = GameConfig.GetBlockTheme("ArchitectVip")
+		local vipTheme = GameConfig.GetBlockTheme("VIPArchitect")
 		part.Material = vipTheme.Material or Enum.Material.Marble
 		part.Color = Color3.fromRGB(248, 242, 226)
 		local trimColor = if vipTheme.TrimColor then vipTheme.TrimColor else Color3.fromRGB(255, 204, 64)
@@ -137,7 +137,14 @@ function ObstacleRuntime.ApplyVisualSkin(part: BasePart, mutation: string?, isVi
 	end
 end
 
-function ObstacleRuntime.AttachBehavior(part: BasePart, pieceType: string, laneOrigin: CFrame, mutation: string?, isVip: boolean?)
+function ObstacleRuntime.AttachBehavior(
+	part: BasePart,
+	pieceType: string,
+	laneOrigin: CFrame,
+	mutation: string?,
+	isVip: boolean?,
+	onCheckpointTouched: ((Player) -> ())?
+)
 	ObstacleRuntime.ApplyVisualSkin(part, mutation, isVip)
 	local mutated = hasActiveMutation(mutation)
 
@@ -281,6 +288,7 @@ function ObstacleRuntime.AttachBehavior(part: BasePart, pieceType: string, laneO
 	elseif pieceType == "IllusionSplitBridge" then
 		part.Transparency = 0.75
 		part.CanCollide = false
+		part.CanTouch = false
 
 		local function makePlank(name: string, xOffset: number): Part
 			local plank = Instance.new("Part")
@@ -292,6 +300,12 @@ function ObstacleRuntime.AttachBehavior(part: BasePart, pieceType: string, laneO
 			plank.Anchored = true
 			plank.Parent = part
 			ObstacleRuntime.ApplyVisualSkin(plank, mutation, isVip)
+			plank.Touched:Connect(function(hit: BasePart)
+				local player = getToucherPlayer(hit)
+				if player and onCheckpointTouched then
+					onCheckpointTouched(player)
+				end
+			end)
 			return plank
 		end
 

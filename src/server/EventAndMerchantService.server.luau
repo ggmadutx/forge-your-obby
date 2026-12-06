@@ -856,7 +856,7 @@ local function startMeteorRainForWave(eventUntil: number)
 					local profile = DataManager.GetProfile(plr)
 					if profile and not DataManager.IsProfileBusy(plr) then
 						local timedDouble = (tonumber(plr:GetAttribute("DoubleOreUntil")) or 0) > os.time()
-						local passMult = if plr:GetAttribute("Gamepass_DoubleOre") == true or timedDouble
+						local passMult = if plr:GetAttribute("Gamepass_DoubleOres") == true or timedDouble
 							then (tonumber(GameConfig.Monetization.DoubleOreMultiplier) or 2)
 							else 1
 						local grant = math.max(1, math.floor(amount * passMult + 0.5))
@@ -1319,7 +1319,8 @@ local function spawnNpcRunOnLane(ownerPlayer: Player)
 							and not laneHasUnclearedAbilityGate(currentOwner, currentProfile)
 						then
 							DataManager.SetProfileBusy(currentOwner, true)
-							currentProfile.Currency.Trophies += 1
+							local royalty, prevRoyaltyRemainder = DataManager.CalculateCreatorRoyalty(currentOwner, currentProfile)
+							currentProfile.Currency.Trophies += royalty
 							local saved = DataManager.SaveProfileNow(currentOwner)
 
 							if saved then
@@ -1328,11 +1329,12 @@ local function spawnNpcRunOnLane(ownerPlayer: Player)
 								activeNpcRunByOwnerId[targetOwnerId] = nil
 								DataManager.SetProfileBusy(currentOwner, false)
 								DataManager.SyncAttributes(currentOwner)
-								feedbackEvent:FireClient(currentOwner, "NpcRoyalty", 1, npcName)
+								feedbackEvent:FireClient(currentOwner, "NpcRoyalty", royalty, npcName)
 								return
 							end
 
-							currentProfile.Currency.Trophies = math.max(0, (currentProfile.Currency.Trophies or 0) - 1)
+							currentProfile.Currency.Trophies = math.max(0, (currentProfile.Currency.Trophies or 0) - royalty)
+							currentProfile.VIPRoyaltyRemainder = prevRoyaltyRemainder
 							DataManager.SetProfileBusy(currentOwner, false)
 							DataManager.SyncAttributes(currentOwner)
 						end

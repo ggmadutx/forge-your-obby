@@ -34,7 +34,12 @@ local function applyCharacterVisuals(player: Player, character: Model)
 
 	local trailId = tostring(player:GetAttribute("EquippedTrail") or "None")
 	local trailDef = GameConfig.Trails[trailId]
-	if trailId ~= "None" and trailDef then
+	local isVip = player:GetAttribute("Gamepass_VIPArchitect") == true
+	local trailColor = if isVip
+		then Color3.fromRGB(255, 215, 65)
+		elseif trailDef then trailDef.Color
+		else Color3.fromRGB(255, 255, 255)
+	if isVip or (trailId ~= "None" and trailDef) then
 		local att0 = Instance.new("Attachment")
 		att0.Name = "TrailAtt0"
 		att0.Position = Vector3.new(0, 1.4, 0)
@@ -49,7 +54,7 @@ local function applyCharacterVisuals(player: Player, character: Model)
 		trail.Name = "ForgeCharacterTrail"
 		trail.Attachment0 = att0
 		trail.Attachment1 = att1
-		trail.Color = ColorSequence.new(trailDef.Color)
+		trail.Color = ColorSequence.new(trailColor)
 		trail.Lifetime = 0.45
 		trail.MinLength = 0.1
 		trail.LightEmission = 0.6
@@ -58,6 +63,32 @@ local function applyCharacterVisuals(player: Player, character: Model)
 			NumberSequenceKeypoint.new(1, 1),
 		})
 		trail.Parent = root
+	end
+
+	local oldVipTag = character:FindFirstChild("VIPArchitectTag")
+	if oldVipTag then
+		oldVipTag:Destroy()
+	end
+	if isVip then
+		local head = character:FindFirstChild("Head") :: BasePart?
+		if head then
+			local tag = Instance.new("BillboardGui")
+			tag.Name = "VIPArchitectTag"
+			tag.Size = UDim2.fromOffset(150, 28)
+			tag.StudsOffset = Vector3.new(0, 2.8, 0)
+			tag.AlwaysOnTop = true
+			tag.Parent = head
+
+			local label = Instance.new("TextLabel")
+			label.Size = UDim2.fromScale(1, 1)
+			label.BackgroundTransparency = 1
+			label.Font = Enum.Font.GothamBold
+			label.Text = "VIP ARCHITECT"
+			label.TextColor3 = Color3.fromRGB(255, 215, 65)
+			label.TextStrokeTransparency = 0.3
+			label.TextScaled = true
+			label.Parent = tag
+		end
 	end
 
 	-- 2. Welded Pickaxe Visual on Right Hand / Arm
@@ -87,8 +118,8 @@ local function applyCharacterVisuals(player: Player, character: Model)
 		local head = Instance.new("Part")
 		head.Name = "Head"
 		head.Size = Vector3.new(2.2, 0.28, 0.32)
-		head.Color = style.Color
-		head.Material = style.Material
+		head.Color = if isVip then Color3.fromRGB(255, 215, 65) else style.Color
+		head.Material = if isVip then Enum.Material.Neon else style.Material
 		head.CanCollide = false
 		head.Massless = true
 		head.CFrame = shaft.CFrame * CFrame.new(0, 0, -1.35)
@@ -113,7 +144,7 @@ local function bindPlayer(player: Player)
 		task.defer(applyCharacterVisuals, player, char)
 	end)
 
-	for _, attr in ipairs({ "EquippedTrail", "Upgrade_PickaxeTier" }) do
+	for _, attr in ipairs({ "EquippedTrail", "Upgrade_PickaxeTier", "Gamepass_VIPArchitect" }) do
 		player:GetAttributeChangedSignal(attr):Connect(function()
 			if player.Character then
 				applyCharacterVisuals(player, player.Character)

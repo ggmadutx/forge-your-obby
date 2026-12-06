@@ -377,75 +377,60 @@ GameConfig.CourseVerification = {
 	TrophyBonus = 3,
 }
 
--- Replace placeholder Ids (0) with live Roblox catalog IDs before publish.
--- Ids <= 1000 are treated as disabled so VIP/DoubleOre never bind to wrong assets.
+-- Live Creator Hub catalog IDs. Add only products that are published and purchasable.
 GameConfig.StoreCatalog = {
 	Gamepasses = {
 		{
-			Id = 0, -- ArchitectVip — set live gamepass id before publish
-			Key = "ArchitectVip",
-			Title = "Architect VIP",
-			Subtitle = "+25% Trophies • +1 Forge Slot • Gold Marble Theme",
-			PriceLabel = "349 R$",
+			Id = 2107635423,
+			Key = "ExpandedPlot",
+			Title = "Expanded Obby Plot",
+			Subtitle = "Expand your build area and raise your piece cap",
+			PriceLabel = "249 R$",
+			-- TODO: rbxassetid://... Paste the uploaded Expanded Plot icon ID.
 			Icon = "rbxassetid://0",
-			Accent = Color3.fromRGB(255, 204, 64),
+			Accent = Color3.fromRGB(100, 195, 255),
 		},
 		{
-			Id = 0, -- DoubleOre — set live gamepass id before publish
-			Key = "DoubleOre",
-			Title = "2x Ore & Materials",
+			Id = 2105541906,
+			Key = "DoubleOres",
+			Title = "2x Quarry Ores",
 			Subtitle = "Double quarry ores & scavenged drops permanently",
-			PriceLabel = "249 R$",
+			PriceLabel = "299 R$",
+			-- TODO: rbxassetid://... Paste the uploaded Double Ores icon ID.
 			Icon = "rbxassetid://0",
 			Accent = Color3.fromRGB(64, 214, 255),
+		},
+		{
+			Id = 2108751322,
+			Key = "VIPArchitect",
+			Title = "VIP Architect",
+			Subtitle = "+25% creator royalties, VIP block theme & forge slot",
+			PriceLabel = "399 R$",
+			-- TODO: rbxassetid://... Paste the uploaded VIP Architect icon ID.
+			Icon = "rbxassetid://0",
+			Accent = Color3.fromRGB(255, 204, 64),
 		},
 	},
 	DevProducts = {
 		{
-			Id = 0, -- TrophyBundleSmall — set live developer product id before publish
-			Key = "TrophyBundleSmall",
-			Title = "+50 Trophy Crate",
-			Subtitle = "Instant Trophy boost for gear & blueprints",
+			Id = 3740806415,
+			Key = "StarterOrePack",
+			Title = "Starter Ore Pack",
+			Subtitle = "50 Iron, 15 Titanium & 5 Obsidian",
 			PriceLabel = "49 R$",
-			Icon = "rbxassetid://0",
-			Accent = Color3.fromRGB(255, 188, 52),
-		},
-		{
-			Id = 0, -- ChaosLowGravity
-			Key = "ChaosLowGravity",
-			Title = "Low-Gravity Meteor Chaos",
-			Subtitle = "Server-wide 3m low gravity + meteor ore spawns",
-			PriceLabel = "79 R$",
-			Icon = "rbxassetid://0",
-			Accent = Color3.fromRGB(178, 96, 255),
-		},
-		{
-			Id = 0, -- ChaosTrophyFrenzy
-			Key = "ChaosTrophyFrenzy",
-			Title = "2x Trophy Frenzy (5m)",
-			Subtitle = "Doubles Trophy payouts for the entire server",
-			PriceLabel = "99 R$",
-			Icon = "rbxassetid://0",
-			Accent = Color3.fromRGB(255, 92, 118),
-		},
-		{
-			Id = 0, -- InstantForgeFinish
-			Key = "InstantForgeFinish",
-			Title = "Instant Forge Finish",
-			Subtitle = "Completes active standard forge timer immediately",
-			PriceLabel = "29 R$",
-			Icon = "rbxassetid://0",
-			Accent = Color3.fromRGB(82, 235, 168),
-		},
-		{
-			Id = 0, -- StarterArchitectPack (first 24 hours only) — set live developer product id before publish
-			Key = "StarterArchitectPack",
-			Title = "Starter Architect Pack",
-			Subtitle = "250 Trophies + 1 Sweeper Blueprint + 60m 2x Ore",
-			PriceLabel = "49 R$",
+			-- TODO: rbxassetid://... Paste the uploaded Starter Ore Pack icon ID.
 			Icon = "rbxassetid://0",
 			Accent = Color3.fromRGB(255, 206, 68),
-			First24HoursOnly = true,
+		},
+		{
+			Id = 3740805725,
+			Key = "InstantForge",
+			Title = "Instant Forge Finish",
+			Subtitle = "Finish an active standard forge timer immediately",
+			PriceLabel = "30 R$",
+			-- TODO: rbxassetid://... Paste the uploaded Instant Forge icon ID.
+			Icon = "rbxassetid://0",
+			Accent = Color3.fromRGB(82, 235, 168),
 		},
 	},
 }
@@ -455,11 +440,13 @@ GameConfig.BlockThemes = {
 	Standard = {
 		Material = Enum.Material.SmoothPlastic,
 		TrimColor = Color3.fromRGB(72, 198, 255),
-		PrintTexture = "", -- Optional rbxassetid:// tile print
+		-- TODO: rbxassetid://... Paste the uploaded standard block print texture ID.
+		PrintTexture = "",
 	},
-	ArchitectVip = {
+	VIPArchitect = {
 		Material = Enum.Material.Marble,
 		TrimColor = Color3.fromRGB(255, 208, 68),
+		-- TODO: rbxassetid://... Paste the uploaded VIP block print texture ID.
 		PrintTexture = "",
 	},
 }
@@ -469,7 +456,7 @@ local function buildIdMap(entries: { any }): { [string]: number }
 	for _, entry in ipairs(entries) do
 		if type(entry) == "table" and type(entry.Key) == "string" and tonumber(entry.Id) then
 			local id = math.floor(tonumber(entry.Id) :: number)
-			-- Keep placeholder/disabled ids out of the live map (must be replaced before publish)
+			-- Keep placeholder IDs out of the live map.
 			if id > 1000 then
 				map[entry.Key] = id
 			end
@@ -485,17 +472,11 @@ end
 GameConfig.Monetization = {
 	Gamepasses = buildIdMap(GameConfig.StoreCatalog.Gamepasses),
 	DevProducts = buildIdMap(GameConfig.StoreCatalog.DevProducts),
-	ArchitectVipTrophyMultiplier = 1.25,
+	VIPArchitectRoyaltyMultiplier = 1.25,
 	DoubleOreMultiplier = 2.0,
-	TrophyBundleAmount = 50,
-	ChaosLowGravitySeconds = 180,
-	ChaosTrophyFrenzySeconds = 300,
-	StarterArchitectPack = {
-		TrophyAmount = 250,
-		BlueprintPiece = "SweeperBeam",
-		BlueprintAmount = 1,
-		DoubleOreSeconds = 3600, -- 60m personal 2x ore boost
-		First24HoursOnly = true,
+	ExpandedPlotPieces = 20,
+	StarterOrePack = {
+		Ores = { Iron = 50, Titanium = 15, Obsidian = 5 },
 	},
 }
 
@@ -564,9 +545,10 @@ end
 -- Back-compat alias
 GameConfig.CreateEmptyOreBag = GameConfig.CreateEmptyMaterialsBag
 
-function GameConfig.GetMaxObbyPieces(obbyCapTier: number): number
+function GameConfig.GetMaxObbyPieces(obbyCapTier: number, hasExpandedPlot: boolean?): number
 	local tier = math.clamp(obbyCapTier, 1, GameConfig.Upgrades.ObbyCapTier.MaxTier)
-	return GameConfig.Upgrades.ObbyCapTier.BaseMaxPieces + (tier - 1) * GameConfig.Upgrades.ObbyCapTier.PiecesPerTier
+	local baseMax = GameConfig.Upgrades.ObbyCapTier.BaseMaxPieces + (tier - 1) * GameConfig.Upgrades.ObbyCapTier.PiecesPerTier
+	return baseMax + (if hasExpandedPlot then GameConfig.Monetization.ExpandedPlotPieces else 0)
 end
 
 function GameConfig.GetGymMultiplier(gymTier: number): number
