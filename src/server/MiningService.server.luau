@@ -8,6 +8,7 @@ local ServerScriptService = game:GetService("ServerScriptService")
 local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 local DataManager = require(ServerScriptService.Server.DataManager)
+local AnalyticsTracker = require(ServerScriptService.Server.AnalyticsTracker)
 
 type NodeState = {
 	Id: string,
@@ -176,6 +177,7 @@ mineEvent.OnServerEvent:Connect(function(player: Player, nodeId: any)
 
 		DataManager.AddMaterial(profile, node.OreType, finalYield)
 		DataManager.SyncAttributes(player)
+		AnalyticsTracker.LogStep(player, 4, "Mined_First_Ore")
 
 		feedbackEvent:FireClient(player, "Broke", node.Id, node.OreType, finalYield, node.Mutation)
 

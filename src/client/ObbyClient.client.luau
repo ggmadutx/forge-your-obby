@@ -9,6 +9,18 @@ local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 
 local player = Players.LocalPlayer
+-- Touch-primary: hide [Key] hints; still enlarge hit targets whenever TouchEnabled
+local IS_TOUCH = UserInputService.TouchEnabled
+local TOUCH_ONLY = IS_TOUCH and not UserInputService.KeyboardEnabled
+local TOUCH_MIN_PX = 44
+local MOBILE_CONTROL_CLEARANCE = 148 -- keep dock above jump / thumbstick zones
+
+local function keyLabel(key: string?, label: string): string
+	if TOUCH_ONLY or type(key) ~= "string" or key == "" then
+		return label
+	end
+	return ("[%s] %s"):format(key, label)
+end
 local placeFunc = Remotes.GetFunction("PlaceObbyPiece")
 local clearFunc = Remotes.GetFunction("ClearObby")
 local likeFunc = Remotes.GetFunction("LikeObby")
@@ -92,15 +104,27 @@ end
 
 local function makeActionBtn(parent: Instance, size: UDim2, pos: UDim2, text: string, bg: Color3, textColor: Color3?): TextButton
 	local btn = Instance.new("TextButton")
-	btn.Size = size
+	local width = size.X.Offset
+	local height = size.Y.Offset
+	if IS_TOUCH and height > 0 and height < TOUCH_MIN_PX then
+		height = TOUCH_MIN_PX
+	end
+	if IS_TOUCH and width > 0 and width < TOUCH_MIN_PX then
+		width = TOUCH_MIN_PX
+	end
+	btn.Size = if size.X.Scale == 0 and size.Y.Scale == 0
+		then UDim2.fromOffset(width, height)
+		else size
 	btn.Position = pos
 	btn.BackgroundColor3 = bg
 	btn.BorderSizePixel = 0
 	btn.Font = Enum.Font.GothamBold
-	btn.TextSize = 11
+	btn.TextSize = if IS_TOUCH then 12 else 11
 	btn.TextColor3 = textColor or Color3.fromRGB(240, 246, 255)
 	btn.Text = text
+	btn.TextWrapped = IS_TOUCH
 	btn.AutoButtonColor = true
+	btn.Active = true
 	local c = Instance.new("UICorner")
 	c.CornerRadius = UDim.new(0, 6)
 	c.Parent = btn
@@ -140,7 +164,7 @@ local statsPill = makeTopStat("StatsPill", 235, Color3.fromRGB(255, 165, 95))
 local coursePill = makeTopStat("CoursePill", 125, Color3.fromRGB(130, 235, 165))
 local trophiesPill = makeTopStat("TrophiesPill", 145, Color3.fromRGB(255, 215, 70))
 
-local shopToggleBtn = makeActionBtn(topBar, UDim2.fromOffset(115, 26), UDim2.new(), "[B] SHOP & STOCK", Color3.fromRGB(235, 165, 45), Color3.fromRGB(20, 24, 32))
+local shopToggleBtn = makeActionBtn(topBar, UDim2.fromOffset(if IS_TOUCH then 128 else 115, if IS_TOUCH then 44 else 26), UDim2.new(), keyLabel("B", "SHOP & STOCK"), Color3.fromRGB(235, 165, 45), Color3.fromRGB(20, 24, 32))
 
 -- 2. Live Speedrun Stopwatch & Arena Event Pill
 local subStatusPill = Instance.new("TextLabel")
@@ -240,13 +264,16 @@ end)
 -- 5. Interactive Clickable/Touch Bottom Action Dock
 local dock = Instance.new("Frame")
 dock.Name = "BottomActionDock"
-dock.Size = UDim2.fromOffset(920, 108)
-dock.Position = UDim2.new(0.5, -460, 1, -118)
+local dockHeight = if IS_TOUCH then 168 else 108
+local dockBottom = if IS_TOUCH then (dockHeight + MOBILE_CONTROL_CLEARANCE) else 118
+dock.Size = if IS_TOUCH then UDim2.new(1, -20, 0, dockHeight) else UDim2.fromOffset(920, dockHeight)
+dock.Position = if IS_TOUCH then UDim2.new(0.5, 0, 1, -dockBottom) else UDim2.new(0.5, -460, 1, -dockBottom)
+dock.AnchorPoint = if IS_TOUCH then Vector2.new(0.5, 0) else Vector2.new(0, 0)
 dock.BackgroundTransparency = 1
 dock.Parent = screenGui
 
 local gymCard = Instance.new("Frame")
-gymCard.Size = UDim2.fromOffset(350, 108)
+gymCard.Size = if IS_TOUCH then UDim2.new(0.38, -4, 1, 0) else UDim2.fromOffset(350, dockHeight)
 styleCard(gymCard, Color3.fromRGB(235, 120, 60), 10)
 gymCard.Parent = dock
 
@@ -258,12 +285,15 @@ gymTitle.Font = Enum.Font.GothamBlack
 gymTitle.TextSize = 11
 gymTitle.TextColor3 = Color3.fromRGB(255, 145, 75)
 gymTitle.TextXAlignment = Enum.TextXAlignment.Left
-gymTitle.Text = "FORGE & GYM (Click or Press Keys)"
+gymTitle.Text = if TOUCH_ONLY then "FORGE & GYM (Tap)" else "FORGE & GYM (Click or Press Keys)"
 gymTitle.Parent = gymCard
 
-local btnUpper = makeActionBtn(gymCard, UDim2.fromOffset(330, 23), UDim2.fromOffset(10, 26), "", Color3.fromRGB(42, 48, 62))
-local btnLower = makeActionBtn(gymCard, UDim2.fromOffset(330, 23), UDim2.fromOffset(10, 52), "", Color3.fromRGB(42, 48, 62))
-local btnCardio = makeActionBtn(gymCard, UDim2.fromOffset(330, 23), UDim2.fromOffset(10, 78), "", Color3.fromRGB(42, 48, 62))
+local gymBtnH = if IS_TOUCH then 44 else 23
+local gymBtnW = if IS_TOUCH then -20 else 330
+local gymBtnSize = if IS_TOUCH then UDim2.new(1, gymBtnW, 0, gymBtnH) else UDim2.fromOffset(gymBtnW, gymBtnH)
+local btnUpper = makeActionBtn(gymCard, gymBtnSize, UDim2.fromOffset(10, 26), "", Color3.fromRGB(42, 48, 62))
+local btnLower = makeActionBtn(gymCard, gymBtnSize, UDim2.fromOffset(10, 26 + gymBtnH + 4), "", Color3.fromRGB(42, 48, 62))
+local btnCardio = makeActionBtn(gymCard, gymBtnSize, UDim2.fromOffset(10, 26 + (gymBtnH + 4) * 2), "", Color3.fromRGB(42, 48, 62))
 
 btnUpper.MouseButton1Click:Connect(function()
 	if player:GetAttribute("Equip_AnvilDumbbells") == true then
@@ -291,30 +321,39 @@ btnCardio.MouseButton1Click:Connect(function()
 end)
 
 local obbyCard = Instance.new("Frame")
-obbyCard.Size = UDim2.fromOffset(558, 108)
-obbyCard.Position = UDim2.fromOffset(362, 0)
+obbyCard.Size = if IS_TOUCH then UDim2.new(0.62, -4, 1, 0) else UDim2.fromOffset(558, dockHeight)
+obbyCard.Position = if IS_TOUCH then UDim2.new(0.38, 4, 0, 0) else UDim2.fromOffset(362, 0)
 styleCard(obbyCard, Color3.fromRGB(85, 175, 245), 10)
 obbyCard.Parent = dock
 
-local btnPush = makeActionBtn(obbyCard, UDim2.fromOffset(132, 24), UDim2.fromOffset(10, 6), "[E] Push: LOCKED", Color3.fromRGB(44, 52, 68))
-local btnJump = makeActionBtn(obbyCard, UDim2.fromOffset(132, 24), UDim2.fromOffset(148, 6), "[F] Jump: LOCKED", Color3.fromRGB(44, 52, 68))
-local btnDash = makeActionBtn(obbyCard, UDim2.fromOffset(132, 24), UDim2.fromOffset(286, 6), "[Q] Dash: LOCKED", Color3.fromRGB(44, 52, 68))
-local btnLike = makeActionBtn(obbyCard, UDim2.fromOffset(124, 24), UDim2.fromOffset(424, 6), "[G] Upvote Lane", Color3.fromRGB(68, 135, 95))
+local abilityH = if IS_TOUCH then 44 else 24
+local placeH = if IS_TOUCH then 44 else 28
+local abilityW = if IS_TOUCH then 110 else 132
+local likeW = if IS_TOUCH then 100 else 124
+local placeW = if IS_TOUCH then 108 else 130
+local abilityY = 6
+local placeY1 = abilityY + abilityH + 6
+local placeY2 = placeY1 + placeH + 6
+
+local btnPush = makeActionBtn(obbyCard, UDim2.fromOffset(abilityW, abilityH), UDim2.fromOffset(10, abilityY), keyLabel("E", "Push: LOCKED"), Color3.fromRGB(44, 52, 68))
+local btnJump = makeActionBtn(obbyCard, UDim2.fromOffset(abilityW, abilityH), UDim2.fromOffset(10 + abilityW + 6, abilityY), keyLabel("F", "Jump: LOCKED"), Color3.fromRGB(44, 52, 68))
+local btnDash = makeActionBtn(obbyCard, UDim2.fromOffset(abilityW, abilityH), UDim2.fromOffset(10 + (abilityW + 6) * 2, abilityY), keyLabel("Q", "Dash: LOCKED"), Color3.fromRGB(44, 52, 68))
+local btnLike = makeActionBtn(obbyCard, UDim2.fromOffset(likeW, abilityH), UDim2.fromOffset(10 + (abilityW + 6) * 3, abilityY), keyLabel("G", "Upvote Lane"), Color3.fromRGB(68, 135, 95))
 
 local function tryPlace(pieceType: string)
 	local ok, msg = placeFunc:InvokeServer(pieceType)
 	showToast(tostring(msg), if ok then Color3.fromRGB(130, 240, 165) else Color3.fromRGB(255, 120, 120))
 end
 
-local b1 = makeActionBtn(obbyCard, UDim2.fromOffset(130, 28), UDim2.fromOffset(10, 36), ("[Z] Stone (%s)"):format(formatPieceCost("StoneBlock")), Color3.fromRGB(42, 48, 62))
-local b2 = makeActionBtn(obbyCard, UDim2.fromOffset(130, 28), UDim2.fromOffset(146, 36), ("[X] Gate (%s)"):format(formatPieceCost("HeavyPushGate")), Color3.fromRGB(42, 48, 62))
-local b3 = makeActionBtn(obbyCard, UDim2.fromOffset(130, 28), UDim2.fromOffset(282, 36), ("[C] Ledge (%s)"):format(formatPieceCost("HighLedge")), Color3.fromRGB(42, 48, 62))
-local b4 = makeActionBtn(obbyCard, UDim2.fromOffset(130, 28), UDim2.fromOffset(418, 36), ("[V] DashGap (%s)"):format(formatPieceCost("DashGap")), Color3.fromRGB(42, 48, 62))
+local b1 = makeActionBtn(obbyCard, UDim2.fromOffset(placeW, placeH), UDim2.fromOffset(10, placeY1), keyLabel("Z", ("Stone (%s)"):format(formatPieceCost("StoneBlock"))), Color3.fromRGB(42, 48, 62))
+local b2 = makeActionBtn(obbyCard, UDim2.fromOffset(placeW, placeH), UDim2.fromOffset(10 + placeW + 6, placeY1), keyLabel("X", ("Gate (%s)"):format(formatPieceCost("HeavyPushGate"))), Color3.fromRGB(42, 48, 62))
+local b3 = makeActionBtn(obbyCard, UDim2.fromOffset(placeW, placeH), UDim2.fromOffset(10 + (placeW + 6) * 2, placeY1), keyLabel("C", ("Ledge (%s)"):format(formatPieceCost("HighLedge"))), Color3.fromRGB(42, 48, 62))
+local b4 = makeActionBtn(obbyCard, UDim2.fromOffset(placeW, placeH), UDim2.fromOffset(10 + (placeW + 6) * 3, placeY1), keyLabel("V", ("DashGap (%s)"):format(formatPieceCost("DashGap"))), Color3.fromRGB(42, 48, 62))
 
-local b5 = makeActionBtn(obbyCard, UDim2.fromOffset(130, 28), UDim2.fromOffset(10, 70), ("[N] Bounce (%s)"):format(formatPieceCost("BouncePad")), Color3.fromRGB(58, 42, 74))
-local b6 = makeActionBtn(obbyCard, UDim2.fromOffset(130, 28), UDim2.fromOffset(146, 70), ("[M] Speed (%s)"):format(formatPieceCost("SpeedStrip")), Color3.fromRGB(68, 56, 36))
-local b7 = makeActionBtn(obbyCard, UDim2.fromOffset(130, 28), UDim2.fromOffset(282, 70), "2x Trophy Ring", Color3.fromRGB(78, 66, 32))
-local bClear = makeActionBtn(obbyCard, UDim2.fromOffset(130, 28), UDim2.fromOffset(418, 70), "[Bksp] Clear Obby", Color3.fromRGB(115, 45, 45))
+local b5 = makeActionBtn(obbyCard, UDim2.fromOffset(placeW, placeH), UDim2.fromOffset(10, placeY2), keyLabel("N", ("Bounce (%s)"):format(formatPieceCost("BouncePad"))), Color3.fromRGB(58, 42, 74))
+local b6 = makeActionBtn(obbyCard, UDim2.fromOffset(placeW, placeH), UDim2.fromOffset(10 + placeW + 6, placeY2), keyLabel("M", ("Speed (%s)"):format(formatPieceCost("SpeedStrip"))), Color3.fromRGB(68, 56, 36))
+local b7 = makeActionBtn(obbyCard, UDim2.fromOffset(placeW, placeH), UDim2.fromOffset(10 + (placeW + 6) * 2, placeY2), "2x Trophy Ring", Color3.fromRGB(78, 66, 32))
+local bClear = makeActionBtn(obbyCard, UDim2.fromOffset(placeW, placeH), UDim2.fromOffset(10 + (placeW + 6) * 3, placeY2), keyLabel("Bksp", "Clear Obby"), Color3.fromRGB(115, 45, 45))
 
 b1.MouseButton1Click:Connect(function() tryPlace("StoneBlock") end)
 b2.MouseButton1Click:Connect(function() tryPlace("HeavyPushGate") end)
@@ -357,7 +396,7 @@ shopHeader.TextXAlignment = Enum.TextXAlignment.Left
 shopHeader.Text = "FORGE UPGRADES, 5-MIN MERCHANT, TRAILS & REBIRTH"
 shopHeader.Parent = shopModal
 
-local closeShopBtn = makeActionBtn(shopModal, UDim2.fromOffset(70, 26), UDim2.new(1, -82, 0, 10), "CLOSE [B]", Color3.fromRGB(130, 48, 48))
+local closeShopBtn = makeActionBtn(shopModal, UDim2.fromOffset(if IS_TOUCH then 88 else 70, if IS_TOUCH then 44 else 26), UDim2.new(1, if IS_TOUCH then -100 else -82, 0, 10), keyLabel("B", "CLOSE"), Color3.fromRGB(130, 48, 48))
 closeShopBtn.MouseButton1Click:Connect(function()
 	shopModal.Visible = false
 end)
@@ -500,13 +539,19 @@ local function refreshUnifiedHud()
 	local hasSq = player:GetAttribute("Equip_PistonSquatRack") == true
 	local hasTm = player:GetAttribute("Equip_TurbineTreadmill") == true
 
-	btnUpper.Text = if hasDb then "[2] Train Upper (Anvil Dumbbells)" else ("[1] Craft Anvil Dumbbells (%s)"):format(formatEquipCost("AnvilDumbbells"))
-	btnLower.Text = if hasSq then "[4] Train Lower (Piston Squat Rack)" else ("[3] Craft Piston Squat Rack (%s)"):format(formatEquipCost("PistonSquatRack"))
-	btnCardio.Text = if hasTm then "[6] Train Cardio (Turbine Treadmill)" else ("[5] Craft Turbine Treadmill (%s)"):format(formatEquipCost("TurbineTreadmill"))
+	btnUpper.Text = if hasDb
+		then keyLabel("2", "Train Upper (Anvil Dumbbells)")
+		else keyLabel("1", ("Craft Anvil Dumbbells (%s)"):format(formatEquipCost("AnvilDumbbells")))
+	btnLower.Text = if hasSq
+		then keyLabel("4", "Train Lower (Piston Squat Rack)")
+		else keyLabel("3", ("Craft Piston Squat Rack (%s)"):format(formatEquipCost("PistonSquatRack")))
+	btnCardio.Text = if hasTm
+		then keyLabel("6", "Train Cardio (Turbine Treadmill)")
+		else keyLabel("5", ("Craft Turbine Treadmill (%s)"):format(formatEquipCost("TurbineTreadmill")))
 
-	btnPush.Text = "[E] Push: " .. (if player:GetAttribute("Ability_HeavyPush") == true then "READY" else "LOCKED")
-	btnJump.Text = "[F] Jump: " .. (if player:GetAttribute("Ability_HighJump") == true then "READY" else "LOCKED")
-	btnDash.Text = "[Q] Dash: " .. (if player:GetAttribute("Ability_AirDash") == true then "READY" else "LOCKED")
+	btnPush.Text = keyLabel("E", "Push: " .. (if player:GetAttribute("Ability_HeavyPush") == true then "READY" else "LOCKED"))
+	btnJump.Text = keyLabel("F", "Jump: " .. (if player:GetAttribute("Ability_HighJump") == true then "READY" else "LOCKED"))
+	btnDash.Text = keyLabel("Q", "Dash: " .. (if player:GetAttribute("Ability_AirDash") == true then "READY" else "LOCKED"))
 
 	local pTier = tonumber(player:GetAttribute("Upgrade_PickaxeTier")) or 1
 	local gTier = tonumber(player:GetAttribute("Upgrade_GymTier")) or 1
@@ -694,7 +739,7 @@ feedbackEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any,
 		if ownerId and ownerId ~= player.UserId then
 			lastVisitedOwnerId = ownerId
 			lastVisitedOwnerName = tostring(arg2 or "Player")
-			btnLike.Text = ("[G] Like %s"):format(lastVisitedOwnerName)
+			btnLike.Text = keyLabel("G", ("Like %s"):format(lastVisitedOwnerName))
 		end
 		showToast(("Run Started on %s's Obby (%d pieces)!"):format(tostring(arg2 or "Your"), tonumber(arg1) or 0), Color3.fromRGB(110, 235, 145))
 	elseif kind == "CheckpointCleared" then

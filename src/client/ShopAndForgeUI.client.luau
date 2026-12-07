@@ -11,6 +11,10 @@ local Remotes = require(ReplicatedStorage.Shared.Remotes)
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+local IS_TOUCH = UserInputService.TouchEnabled
+local TOUCH_ONLY = IS_TOUCH and not UserInputService.KeyboardEnabled
+local TOUCH_MIN_PX = 44
+local MOBILE_CONTROL_CLEARANCE = 148
 
 local StartForgeFunc = Remotes.GetFunction("StartForge")
 local ClaimForgeFunc = Remotes.GetFunction("ClaimForge")
@@ -23,9 +27,9 @@ gui.Parent = PlayerGui
 
 local modal = Instance.new("Frame")
 modal.Name = "ModalFrame"
-modal.Size = UDim2.fromOffset(640, 420)
-modal.Position = UDim2.fromScale(0.5, 0.5)
-modal.AnchorPoint = Vector2.new(0.5, 0.5)
+modal.Size = if IS_TOUCH then UDim2.new(1, -24, 1, -(MOBILE_CONTROL_CLEARANCE + 72)) else UDim2.fromOffset(640, 420)
+modal.Position = if IS_TOUCH then UDim2.new(0.5, 0, 0, 56) else UDim2.fromScale(0.5, 0.5)
+modal.AnchorPoint = if IS_TOUCH then Vector2.new(0.5, 0) else Vector2.new(0.5, 0.5)
 modal.BackgroundColor3 = Color3.fromRGB(18, 22, 32)
 modal.BackgroundTransparency = 0.06
 modal.Visible = false
@@ -52,8 +56,8 @@ header.Text = "FORGE STORE & ANCIENT QUEUE"
 header.Parent = modal
 
 local closeBtn = Instance.new("TextButton")
-closeBtn.Size = UDim2.fromOffset(64, 32)
-closeBtn.Position = UDim2.new(1, -78, 0, 14)
+closeBtn.Size = UDim2.fromOffset(if IS_TOUCH then 88 else 64, if IS_TOUCH then TOUCH_MIN_PX else 32)
+closeBtn.Position = UDim2.new(1, if IS_TOUCH then -102 else -78, 0, 14)
 closeBtn.BackgroundColor3 = Color3.fromRGB(215, 64, 82)
 closeBtn.Font = Enum.Font.GothamBold
 closeBtn.TextSize = 14
@@ -64,9 +68,31 @@ local closeCorner = Instance.new("UICorner")
 closeCorner.CornerRadius = UDim.new(0, 8)
 closeCorner.Parent = closeBtn
 
+modal.ZIndex = 20
+
 closeBtn.MouseButton1Click:Connect(function()
 	modal.Visible = false
 end)
+
+-- Touch open affordance (keyboard users still use H)
+if IS_TOUCH then
+	local openStoreBtn = Instance.new("TextButton")
+	openStoreBtn.Name = "OpenStoreBtn"
+	openStoreBtn.Size = UDim2.fromOffset(128, TOUCH_MIN_PX)
+	openStoreBtn.Position = UDim2.new(0, 12, 0, 16)
+	openStoreBtn.BackgroundColor3 = Color3.fromRGB(255, 196, 54)
+	openStoreBtn.Font = Enum.Font.GothamBold
+	openStoreBtn.TextSize = 13
+	openStoreBtn.TextColor3 = Color3.fromRGB(18, 22, 32)
+	openStoreBtn.Text = "FORGE STORE"
+	openStoreBtn.Parent = gui
+	local openCorner = Instance.new("UICorner")
+	openCorner.CornerRadius = UDim.new(0, 8)
+	openCorner.Parent = openStoreBtn
+	openStoreBtn.MouseButton1Click:Connect(function()
+		modal.Visible = not modal.Visible
+	end)
+end
 
 local statusLbl = Instance.new("TextLabel")
 statusLbl.Name = "StatusLabel"
@@ -77,12 +103,77 @@ statusLbl.Font = Enum.Font.Gotham
 statusLbl.TextSize = 12
 statusLbl.TextXAlignment = Enum.TextXAlignment.Left
 statusLbl.TextColor3 = Color3.fromRGB(190, 202, 224)
-statusLbl.Text = "Press H to toggle"
+statusLbl.Text = if TOUCH_ONLY then "Tap FORGE STORE to toggle" else "Press H to toggle"
 statusLbl.Parent = modal
 
+
+local filterBar = Instance.new("Frame")
+filterBar.Name = "FilterBar"
+filterBar.Size = UDim2.new(1, -32, 0, if IS_TOUCH then TOUCH_MIN_PX else 28)
+filterBar.Position = UDim2.fromOffset(16, 68)
+filterBar.BackgroundTransparency = 1
+filterBar.Parent = modal
+
+local filterLayout = Instance.new("UIListLayout")
+filterLayout.FillDirection = Enum.FillDirection.Horizontal
+filterLayout.Padding = UDim.new(0, 8)
+filterLayout.Parent = filterBar
+
+local activeSection: string? = nil
+local sectionEntries: { { header: TextLabel, rows: { GuiObject } } } = {}
+local currentGroup: { header: TextLabel, rows: { GuiObject } }? = nil
+
+local function applySectionFilter(targetTitle: string?)
+	activeSection = targetTitle
+	for _, grp in ipairs(sectionEntries) do
+		local show = (targetTitle == nil) or (grp.header.Text == targetTitle)
+		grp.header.Visible = show
+		for _, r in ipairs(grp.rows) do
+			r.Visible = show
+		end
+	end
+end
+
+local tabButtons: { { btn: TextButton, target: string? } } = {}
+
+local function refreshTabStyles()
+	for _, item in ipairs(tabButtons) do
+		local isSelected = (item.target == activeSection)
+		item.btn.BackgroundColor3 = if isSelected then Color3.fromRGB(72, 148, 255) else Color3.fromRGB(36, 44, 62)
+		item.btn.TextColor3 = if isSelected then Color3.fromRGB(16, 20, 30) else Color3.fromRGB(220, 230, 248)
+	end
+end
+
+local function makeTabBtn(label: string, targetTitle: string?, orderIndex: number)
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(0, if IS_TOUCH then 148 else 136, 1, 0)
+	btn.LayoutOrder = orderIndex
+	btn.BackgroundColor3 = Color3.fromRGB(36, 44, 62)
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = if IS_TOUCH then 11 else 10
+	btn.TextColor3 = Color3.fromRGB(220, 230, 248)
+	btn.Text = label
+	btn.Parent = filterBar
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, 6)
+	c.Parent = btn
+	table.insert(tabButtons, { btn = btn, target = targetTitle })
+	btn.MouseButton1Click:Connect(function()
+		applySectionFilter(targetTitle)
+		refreshTabStyles()
+		setStatus(targetTitle and ("Showing " .. targetTitle) or "Showing all sections", nil)
+	end)
+end
+
+makeTabBtn("ALL SECTIONS", nil, 1)
+refreshTabStyles()
+makeTabBtn("ROBUX STORE", "ROBUX STORE", 2)
+makeTabBtn("ANCIENT FORGE", "ANCIENT FORGE", 3)
+
+local scrollTop = if IS_TOUCH then 118 else 102
 local scroll = Instance.new("ScrollingFrame")
-scroll.Size = UDim2.new(1, -32, 1, -82)
-scroll.Position = UDim2.fromOffset(16, 70)
+scroll.Size = UDim2.new(1, -32, 1, -(scrollTop + 12))
+scroll.Position = UDim2.fromOffset(16, scrollTop)
 scroll.BackgroundTransparency = 1
 scroll.CanvasSize = UDim2.fromOffset(0, 0)
 scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
@@ -123,6 +214,9 @@ local function addSectionHeader(title: string)
 	lbl.Text = title
 	lbl.LayoutOrder = nextOrder()
 	lbl.Parent = scroll
+	local grp = { header = lbl, rows = {} }
+	table.insert(sectionEntries, grp)
+	currentGroup = grp
 end
 
 local function addStoreRow(
@@ -135,7 +229,7 @@ local function addStoreRow(
 	rowAttrs: { [string]: any }?
 )
 	local row = Instance.new("Frame")
-	row.Size = UDim2.new(1, -10, 0, 66)
+	row.Size = UDim2.new(1, -10, 0, if IS_TOUCH then 72 else 66)
 	row.BackgroundColor3 = Color3.fromRGB(28, 34, 48)
 	row.LayoutOrder = nextOrder()
 	if type(rowAttrs) == "table" then
@@ -144,6 +238,7 @@ local function addStoreRow(
 		end
 	end
 	row.Parent = scroll
+	if currentGroup then table.insert(currentGroup.rows, row) end
 	local rowCorner = Instance.new("UICorner")
 	rowCorner.CornerRadius = UDim.new(0, 10)
 	rowCorner.Parent = row
@@ -188,9 +283,10 @@ local function addStoreRow(
 	subLbl.TextTruncate = Enum.TextTruncate.AtEnd
 	subLbl.Parent = row
 
+	local buyH = if IS_TOUCH then TOUCH_MIN_PX else 38
 	local buyBtn = Instance.new("TextButton")
-	buyBtn.Size = UDim2.fromOffset(108, 38)
-	buyBtn.Position = UDim2.new(1, -118, 0.5, -19)
+	buyBtn.Size = UDim2.fromOffset(108, buyH)
+	buyBtn.Position = UDim2.new(1, -118, 0.5, -math.floor(buyH / 2))
 	buyBtn.BackgroundColor3 = accent
 	buyBtn.Font = Enum.Font.GothamBold
 	buyBtn.TextSize = 14
@@ -259,7 +355,7 @@ addSectionHeader("ANCIENT FORGE")
 
 local queueStatusRow = Instance.new("Frame")
 queueStatusRow.Name = "ForgeQueueStatus"
-queueStatusRow.Size = UDim2.new(1, -10, 0, 66)
+queueStatusRow.Size = UDim2.new(1, -10, 0, if IS_TOUCH then 72 else 66)
 queueStatusRow.BackgroundColor3 = Color3.fromRGB(28, 34, 48)
 queueStatusRow.LayoutOrder = nextOrder()
 queueStatusRow.Parent = scroll
@@ -293,9 +389,10 @@ queueSub.TextColor3 = Color3.fromRGB(190, 202, 224)
 queueSub.Text = "Empty"
 queueSub.Parent = queueStatusRow
 
+local claimH = if IS_TOUCH then TOUCH_MIN_PX else 38
 local claimBtn = Instance.new("TextButton")
-claimBtn.Size = UDim2.fromOffset(108, 38)
-claimBtn.Position = UDim2.new(1, -118, 0.5, -19)
+claimBtn.Size = UDim2.fromOffset(108, claimH)
+claimBtn.Position = UDim2.new(1, -118, 0.5, -math.floor(claimH / 2))
 claimBtn.BackgroundColor3 = Color3.fromRGB(82, 235, 168)
 claimBtn.Font = Enum.Font.GothamBold
 claimBtn.TextSize = 14
@@ -410,3 +507,10 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 		end
 	end
 end)
+
+
+for _, inst in ipairs(modal:GetDescendants()) do
+	if inst:IsA("GuiObject") and inst.ZIndex < 21 then
+		inst.ZIndex = 21
+	end
+end

@@ -2,9 +2,11 @@
 -- Guides new players through their first build & run in under 60 seconds.
 
 local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+local TOUCH_ONLY = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "FtueGuideGui"
@@ -46,7 +48,9 @@ local function refreshFtue()
 	local step = math.max(0, math.floor(tonumber(LocalPlayer:GetAttribute("FtueStep")) or 0))
 	if step == 0 then
 		banner.Visible = true
-		label.Text = "1/2: Press [Z] to place a Stone block on your lane!"
+		label.Text = if TOUCH_ONLY
+			then "1/2: Tap Stone on the bottom dock to place a block on your lane!"
+			else "1/2: Press [Z] to place a Stone block on your lane!"
 	elseif step == 1 then
 		banner.Visible = true
 		label.Text = "2/2: Complete an obby lane to claim +10 Starter Trophies!"

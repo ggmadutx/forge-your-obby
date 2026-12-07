@@ -6,6 +6,7 @@ local ServerScriptService = game:GetService("ServerScriptService")
 local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 local DataManager = require(ServerScriptService.Server.DataManager)
+local AnalyticsTracker = require(ServerScriptService.Server.AnalyticsTracker)
 
 -- Shared server-side BindableEvent helper
 local rebirthBindable = ServerScriptService:FindFirstChild("PlayerRebirthedEvent") :: BindableEvent?
@@ -173,6 +174,7 @@ craftFunc.OnServerInvoke = function(player: Player, equipName: any): (boolean, s
 
 	DataManager.SetProfileBusy(player, false)
 	DataManager.SyncAttributes(player)
+	AnalyticsTracker.LogStep(player, 5, "Crafted_First_Equipment")
 
 	return true, "Forged " .. equipName .. "!"
 end
@@ -242,6 +244,9 @@ trainEvent.OnServerEvent:Connect(function(player: Player, equipName: any)
 
 	DataManager.SyncAttributes(player)
 	applyMuscleScaling(player, profile.Stats)
+	if unlockedNow then
+		AnalyticsTracker.LogStep(player, 6, "Unlocked_First_Ability")
+	end
 
 	feedbackEvent:FireClient(player, "RepComplete", statName, profile.Stats[statName], unlockedNow)
 end)

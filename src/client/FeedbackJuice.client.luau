@@ -15,16 +15,18 @@ local obbyFeedback = Remotes.GetEvent("ObbyFeedback")
 
 local SFX_IDS = {
 	-- TODO: rbxassetid://... Paste the uploaded mine-hit SFX ID.
-	MineHit = "rbxassetid://0",
+	MineHit = "rbxassetid://124854421472802",
 	-- TODO: rbxassetid://... Paste the uploaded mutation-chime SFX ID.
-	MutationChime = "rbxassetid://0",
+	MutationChime = "rbxassetid://109989262857431",
 	-- TODO: rbxassetid://... Paste the uploaded course-clear SFX ID.
-	CourseClear = "rbxassetid://0",
+	CourseClear = "rbxassetid://133709450138621",
 	-- TODO: rbxassetid://... Paste the uploaded easter-egg SFX ID.
 	EasterEgg = "rbxassetid://0",
 	-- TODO: rbxassetid://... Paste the uploaded fail SFX ID.
 	Fail = "rbxassetid://0",
 }
+
+local inActiveRun = false
 
 local function playOneShot(soundId: string, volume: number, pitchMin: number, pitchMax: number)
 	if soundId == "" or soundId == "rbxassetid://0" then
@@ -40,7 +42,19 @@ local function playOneShot(soundId: string, volume: number, pitchMin: number, pi
 	sound.Volume = volume
 	sound.PlaybackSpeed = math.random(lo, hi) / 100
 	sound.Parent = SoundService
+	local played = false
+	sound.Loaded:Once(function()
+		if not played and sound.Parent then
+			played = true
+			sound:Play()
+		end
+	end)
 	sound:Play()
+	task.delay(0.35, function()
+		if sound.Parent and not sound.IsPlaying and not sound.IsLoaded then
+			warn("[FeedbackJuice] SFX not loaded yet:", soundId)
+		end
+	end)
 	sound.Ended:Once(function()
 		sound:Destroy()
 	end)
@@ -92,6 +106,14 @@ local function onJuice(category: string)
 	end
 end
 
+local function failActiveRun()
+	if not inActiveRun then
+		return
+	end
+	inActiveRun = false
+	onJuice("Fail")
+end
+
 miningFeedback.OnClientEvent:Connect(function(kind: any, _nodeId: any, _arg1: any, _arg2: any, mutation: any)
 	if kind == "Hit" then
 		onJuice("Mine")
@@ -106,19 +128,22 @@ end)
 
 obbyFeedback.OnClientEvent:Connect(function(kind: any, ...: any)
 	local args = { ... }
-	if kind == "CourseCompleted" or kind == "Trophy" then
+	if kind == "RunStarted" then
+		inActiveRun = true
+	elseif kind == "CourseCompleted" or kind == "Trophy" then
+		inActiveRun = false
 		onJuice("CourseClear")
 	elseif kind == "EasterEgg" then
 		onJuice("EasterEgg")
 	elseif kind == "Clear rejected" or (kind == "Info" and type(args[2]) == "string" and string.find(args[2], "Clear rejected", 1, true)) then
-		onJuice("Fail")
-	elseif kind == "ResetGates" and LocalPlayer:GetAttribute("FtueStep") == 1 then
-		-- Soft fail cue when a run resets mid-FTUE lane attempt
-		-- (CharacterAdded fail path also fires ResetGates)
+		failActiveRun()
+	elseif kind == "ResetGates" then
+		-- Fired at run start (before RunStarted) and on fail/reject mid-run
+		failActiveRun()
 	end
 end)
 
--- Local fail cue when character dies mid-active run (server records LaneFails)
 LocalPlayer.CharacterAdded:Connect(function()
-	-- No-op hook reserved; fail juice comes from ResetGates during active run via ObbyClient coordination
+	-- Death / respawn mid-run — server clears run state; play fail once here
+	failActiveRun()
 end)

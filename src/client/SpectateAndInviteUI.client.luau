@@ -4,6 +4,7 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local SocialService = game:GetService("SocialService")
+local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
@@ -11,6 +12,8 @@ local Remotes = require(ReplicatedStorage.Shared.Remotes)
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 local clutchEvent = Remotes.GetEvent("ClutchAlertEvent")
+local IS_TOUCH = UserInputService.TouchEnabled
+local TOUCH_MIN_PX = 44
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "SocialAndSpectateGui"
@@ -21,7 +24,7 @@ gui.Parent = PlayerGui
 -- Friend Invite Button (+15% Co-Op Trophy boost when friends share the server)
 local inviteBtn = Instance.new("TextButton")
 inviteBtn.Name = "InviteFriendBtn"
-inviteBtn.Size = UDim2.fromOffset(210, 36)
+inviteBtn.Size = UDim2.fromOffset(210, if IS_TOUCH then TOUCH_MIN_PX else 36)
 inviteBtn.Position = UDim2.new(1, -226, 0, 16)
 inviteBtn.BackgroundColor3 = Color3.fromRGB(54, 178, 255)
 inviteBtn.Font = Enum.Font.GothamBold
@@ -80,8 +83,9 @@ alertText.Text = ""
 alertText.Parent = spectateBar
 
 local watchBtn = Instance.new("TextButton")
-watchBtn.Size = UDim2.fromOffset(104, 30)
-watchBtn.Position = UDim2.new(1, -114, 0.5, -15)
+local watchH = if IS_TOUCH then TOUCH_MIN_PX else 30
+watchBtn.Size = UDim2.fromOffset(104, watchH)
+watchBtn.Position = UDim2.new(1, -114, 0.5, -math.floor(watchH / 2))
 watchBtn.BackgroundColor3 = Color3.fromRGB(255, 88, 124)
 watchBtn.Font = Enum.Font.GothamBold
 watchBtn.TextSize = 12

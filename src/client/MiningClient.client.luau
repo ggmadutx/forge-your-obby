@@ -49,7 +49,7 @@ local function trySwingAtScreenPosition(screenPos: Vector2)
 	end
 	if not camera then return end
 
-	local ray = camera:ViewportPointToRay(screenPos.X, screenPos.Y)
+	local ray = camera:ScreenPointToRay(screenPos.X, screenPos.Y)
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
 	if player.Character then

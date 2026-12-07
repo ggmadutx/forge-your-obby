@@ -387,7 +387,7 @@ GameConfig.StoreCatalog = {
 			Subtitle = "Expand your build area and raise your piece cap",
 			PriceLabel = "249 R$",
 			-- TODO: rbxassetid://... Paste the uploaded Expanded Plot icon ID.
-			Icon = "rbxassetid://0",
+			Icon = "rbxassetid://105356091135278",
 			Accent = Color3.fromRGB(100, 195, 255),
 		},
 		{
@@ -397,7 +397,7 @@ GameConfig.StoreCatalog = {
 			Subtitle = "Double quarry ores & scavenged drops permanently",
 			PriceLabel = "299 R$",
 			-- TODO: rbxassetid://... Paste the uploaded Double Ores icon ID.
-			Icon = "rbxassetid://0",
+			Icon = "rbxassetid://82038624114237",
 			Accent = Color3.fromRGB(64, 214, 255),
 		},
 		{
@@ -407,7 +407,7 @@ GameConfig.StoreCatalog = {
 			Subtitle = "+25% creator royalties, VIP block theme & forge slot",
 			PriceLabel = "399 R$",
 			-- TODO: rbxassetid://... Paste the uploaded VIP Architect icon ID.
-			Icon = "rbxassetid://0",
+			Icon = "rbxassetid://81634455860919",
 			Accent = Color3.fromRGB(255, 204, 64),
 		},
 	},
@@ -419,7 +419,7 @@ GameConfig.StoreCatalog = {
 			Subtitle = "50 Iron, 15 Titanium & 5 Obsidian",
 			PriceLabel = "49 R$",
 			-- TODO: rbxassetid://... Paste the uploaded Starter Ore Pack icon ID.
-			Icon = "rbxassetid://0",
+			Icon = "rbxassetid://87260867692996",
 			Accent = Color3.fromRGB(255, 206, 68),
 		},
 		{
@@ -429,7 +429,7 @@ GameConfig.StoreCatalog = {
 			Subtitle = "Finish an active standard forge timer immediately",
 			PriceLabel = "30 R$",
 			-- TODO: rbxassetid://... Paste the uploaded Instant Forge icon ID.
-			Icon = "rbxassetid://0",
+			Icon = "rbxassetid://137177023883663",
 			Accent = Color3.fromRGB(82, 235, 168),
 		},
 	},
@@ -441,13 +441,13 @@ GameConfig.BlockThemes = {
 		Material = Enum.Material.SmoothPlastic,
 		TrimColor = Color3.fromRGB(72, 198, 255),
 		-- TODO: rbxassetid://... Paste the uploaded standard block print texture ID.
-		PrintTexture = "",
+		PrintTexture = "rbxassetid://113421050140780",
 	},
 	VIPArchitect = {
 		Material = Enum.Material.Marble,
 		TrimColor = Color3.fromRGB(255, 208, 68),
 		-- TODO: rbxassetid://... Paste the uploaded VIP block print texture ID.
-		PrintTexture = "",
+		PrintTexture = "rbxassetid://78531415039663",
 	},
 }
 
