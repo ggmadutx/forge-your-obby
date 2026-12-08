@@ -570,6 +570,23 @@ local function buildWorldZones()
 			end
 		end
 		local oreKey = rockOreType[rockName]
+		-- If Studio rocks are missing, spawn procedural veins in the quarry
+		if not targetPart and oreKey then
+			targetPart = makePart(
+				quarry,
+				rockName,
+				Vector3.new(7, 5, 7),
+				CFrame.new(meta.Pos),
+				meta.Color,
+				Enum.Material.Rock
+			)
+			addZoneSignOnPart(targetPart, meta.Label, meta.Sub, meta.Color, 26)
+		end
+		-- Auto-tag so authors don't need Tag Editor / Properties Tags UI
+		if targetPart and oreKey then
+			targetPart:SetAttribute("OreType", oreKey)
+			CollectionService:AddTag(targetPart, "MineNode")
+		end
 		local iconId = if oreKey and type(quarryIcons) == "table" then quarryIcons[oreKey] else nil
 		if targetPart and GameConfig.IsLiveAssetId(iconId) then
 			applyStudTexture(targetPart, iconId, 5, 0.35, Color3.fromRGB(245, 240, 230))
