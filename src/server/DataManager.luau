@@ -577,7 +577,8 @@ function DataManager.AdvanceFtueStep(player: Player, targetStep: number)
 		return
 	end
 	local current = math.max(0, math.floor(tonumber(profile.FtueStep) or 0))
-	if step > current then
+	-- Sequential only: prevents mining from jumping 0 → 3 and skipping first-clear FTUE.
+	if step == current + 1 then
 		profile.FtueStep = step
 		player:SetAttribute("FtueStep", step)
 	end

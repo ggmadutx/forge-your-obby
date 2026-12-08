@@ -1,10 +1,13 @@
 --!strict
 -- Builds vibrant color-zoned landmarks, Architect's Trial tower, and map Easter eggs.
+-- Dresses the map with multi-part procedural architecture; optionally clones
+-- stylized Models from ServerStorage when present (place-file art, not Rojo).
 
 local CollectionService = game:GetService("CollectionService")
 local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerStorage = game:GetService("ServerStorage")
 local Workspace = game:GetService("Workspace")
 
 local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
@@ -137,6 +140,505 @@ local function makePart(
 	part.BottomSurface = Enum.SurfaceType.Smooth
 	part.Parent = parent
 	return part
+end
+
+local function makeWedge(
+	parent: Instance,
+	name: string,
+	size: Vector3,
+	cframe: CFrame,
+	color: Color3,
+	material: Enum.Material,
+	canCollide: boolean?
+): WedgePart
+	local wedge = Instance.new("WedgePart")
+	wedge.Name = name
+	wedge.Size = size
+	wedge.CFrame = cframe
+	wedge.Color = color
+	wedge.Material = material
+	wedge.Anchored = true
+	wedge.CanCollide = if canCollide == nil then true else canCollide
+	wedge.Parent = parent
+	return wedge
+end
+
+local function sanitizePropClone(root: Instance)
+	for _, d in ipairs(root:GetDescendants()) do
+		if d:IsA("Script") or d:IsA("LocalScript") or d:IsA("ModuleScript") then
+			d:Destroy()
+		elseif d:IsA("Humanoid") then
+			d:Destroy()
+		end
+	end
+end
+
+local function applyDecorativeFlags(root: Instance, canCollide: boolean, canQuery: boolean)
+	if root:IsA("BasePart") then
+		root.Anchored = true
+		root.CanCollide = canCollide
+		root.CanQuery = canQuery
+		root.CanTouch = canCollide
+	end
+	for _, d in ipairs(root:GetDescendants()) do
+		if d:IsA("BasePart") then
+			d.Anchored = true
+			d.CanCollide = canCollide
+			d.CanQuery = canQuery
+			d.CanTouch = canCollide
+		end
+	end
+end
+
+-- Optional Studio art: ServerStorage Models named below. Missing = procedural fallback.
+-- Searches nested folders + case-insensitive / spaced names (Toolbox packs nest under folders).
+local function findServerTemplate(templateName: string): Instance?
+	local exactNested = ServerStorage:FindFirstChild(templateName, true)
+	if exactNested and (exactNested:IsA("Model") or exactNested:IsA("BasePart")) then
+		return exactNested
+	end
+	local lowerWanted = string.lower(templateName)
+	local wantedCompact = string.gsub(lowerWanted, "[^%w]", "")
+	local caseMatch: Instance? = nil
+	local compactMatch: Instance? = nil
+	for _, d in ipairs(ServerStorage:GetDescendants()) do
+		if d:IsA("Model") or d:IsA("BasePart") then
+			local n = string.lower(d.Name)
+			if n == lowerWanted then
+				caseMatch = d
+				break
+			end
+			local compact = string.gsub(n, "[^%w]", "")
+			if compact == wantedCompact and compactMatch == nil then
+				compactMatch = d
+			end
+		end
+	end
+	return caseMatch or compactMatch
+end
+
+local loggedMissingProps = false
+
+local function getPropHeight(inst: Instance): number
+	if inst:IsA("Model") then
+		local _, size = inst:GetBoundingBox()
+		return size.Y
+	elseif inst:IsA("BasePart") then
+		return inst.Size.Y
+	end
+	return 1
+end
+
+local function groundAlignProp(inst: Instance, worldCf: CFrame)
+	if inst:IsA("Model") then
+		pcall(function()
+			inst:PivotTo(worldCf)
+			local bboxCf, bboxSize = inst:GetBoundingBox()
+			local bottom = bboxCf.Position.Y - bboxSize.Y * 0.5
+			local lift = worldCf.Position.Y - bottom
+			inst:PivotTo(inst:GetPivot() * CFrame.new(0, lift, 0))
+		end)
+	elseif inst:IsA("BasePart") then
+		inst.CFrame = worldCf * CFrame.new(0, inst.Size.Y * 0.5, 0)
+	end
+end
+
+-- targetHeightStuds: optional — scales kits that are tiny/huge from Toolbox into readable sizes
+local function tryPlaceServerProp(
+	parent: Instance,
+	templateName: string,
+	instanceName: string,
+	worldCf: CFrame,
+	scale: number?,
+	canCollide: boolean?,
+	canQuery: boolean?,
+	targetHeightStuds: number?
+): boolean
+	local template = findServerTemplate(templateName)
+	if not template then
+		return false
+	end
+	local clone = template:Clone()
+	clone.Name = instanceName
+	sanitizePropClone(clone)
+	local s = if scale and scale > 0 then scale else 1
+	local collide = if canCollide == nil then false else canCollide
+	local query = if canQuery == nil then false else canQuery
+	applyDecorativeFlags(clone, collide, query)
+	clone.Parent = parent
+
+	if clone:IsA("Model") then
+		local primary = clone.PrimaryPart or clone:FindFirstChildWhichIsA("BasePart", true)
+		if primary and not clone.PrimaryPart then
+			clone.PrimaryPart = primary
+		end
+		if targetHeightStuds and targetHeightStuds > 0 then
+			local h = getPropHeight(clone)
+			if h > 0.2 then
+				s *= (targetHeightStuds / h)
+			end
+		end
+		if math.abs(s - 1) > 0.02 then
+			pcall(function()
+				clone:ScaleTo(s)
+			end)
+		end
+		groundAlignProp(clone, worldCf)
+	elseif clone:IsA("BasePart") then
+		if targetHeightStuds and targetHeightStuds > 0 and clone.Size.Y > 0.2 then
+			s *= (targetHeightStuds / clone.Size.Y)
+		end
+		if math.abs(s - 1) > 0.02 then
+			clone.Size = clone.Size * s
+		end
+		groundAlignProp(clone, worldCf)
+	else
+		clone:Destroy()
+		return false
+	end
+	return true
+end
+
+local function debugLogServerPropsOnce()
+	if loggedMissingProps then
+		return
+	end
+	loggedMissingProps = true
+	local wanted = {
+		"QuarryArch",
+		"StoneArchway",
+		"QuarryCliff",
+		"StylizedRock",
+		"ForgeCanopy",
+		"PlazaAnvil",
+		"StylizedTree",
+		"StylizedBush",
+		"StonePillar",
+	}
+	local found = {}
+	local missing = {}
+	for _, name in ipairs(wanted) do
+		if findServerTemplate(name) then
+			table.insert(found, name)
+		else
+			table.insert(missing, name)
+		end
+	end
+	if #found > 0 then
+		warn("[WorldBuilder] ServerStorage props found: ", table.concat(found, ", "))
+	end
+	if #missing > 0 then
+		warn("[WorldBuilder] ServerStorage props missing (using procedural): ", table.concat(missing, ", "))
+	end
+	-- List direct ServerStorage children so rename typos are obvious in Output
+	local kids = {}
+	for _, child in ipairs(ServerStorage:GetChildren()) do
+		table.insert(kids, child.Name .. " (" .. child.ClassName .. ")")
+	end
+	if #kids > 0 then
+		warn("[WorldBuilder] ServerStorage children: ", table.concat(kids, " | "))
+	else
+		warn("[WorldBuilder] ServerStorage is empty in this session — kits must live in the place file ServerStorage (not Workspace).")
+	end
+end
+
+local function buildProceduralTree(parent: Instance, name: string, cf: CFrame, scale: number)
+	local s = scale
+	local trunk = makePart(
+		parent,
+		name .. "_Trunk",
+		Vector3.new(1.8 * s, 7.2 * s, 1.8 * s),
+		cf * CFrame.new(0, 3.6 * s, 0),
+		Color3.fromRGB(92, 58, 32),
+		Enum.Material.Wood,
+		true,
+		true
+	)
+	trunk.CanQuery = false
+	local canopy = makePart(
+		parent,
+		name .. "_Canopy",
+		Vector3.new(8.5 * s, 4.2 * s, 8.5 * s),
+		cf * CFrame.new(0, 8.2 * s, 0),
+		Color3.fromRGB(62, 148, 78),
+		Enum.Material.LeafyGrass,
+		true,
+		false
+	)
+	canopy.CanQuery = false
+	makePart(
+		parent,
+		name .. "_CanopyHigh",
+		Vector3.new(5.5 * s, 3.2 * s, 5.5 * s),
+		cf * CFrame.new(0.6 * s, 10.4 * s, -0.4 * s),
+		Color3.fromRGB(48, 130, 68),
+		Enum.Material.LeafyGrass,
+		true,
+		false
+	).CanQuery = false
+end
+
+local function buildProceduralBush(parent: Instance, name: string, cf: CFrame, scale: number)
+	local s = scale
+	local bush = makePart(
+		parent,
+		name,
+		Vector3.new(4.2 * s, 2.4 * s, 4.2 * s),
+		cf * CFrame.new(0, 1.1 * s, 0),
+		Color3.fromRGB(58, 132, 72),
+		Enum.Material.LeafyGrass,
+		true,
+		false
+	)
+	bush.CanQuery = false
+	makePart(
+		parent,
+		name .. "_Tuft",
+		Vector3.new(2.6 * s, 1.6 * s, 2.6 * s),
+		cf * CFrame.new(0.8 * s, 2.0 * s, 0.3 * s),
+		Color3.fromRGB(72, 150, 84),
+		Enum.Material.LeafyGrass,
+		true,
+		false
+	).CanQuery = false
+end
+
+local function buildProceduralPillar(parent: Instance, name: string, cf: CFrame)
+	makePart(parent, name .. "_Base", Vector3.new(3.2, 1.2, 3.2), cf * CFrame.new(0, 0.6, 0), Color3.fromRGB(210, 188, 150), Enum.Material.Sandstone)
+	makePart(parent, name .. "_Shaft", Vector3.new(2.2, 9.5, 2.2), cf * CFrame.new(0, 5.8, 0), Color3.fromRGB(228, 208, 168), Enum.Material.Marble)
+	makePart(parent, name .. "_Cap", Vector3.new(3.6, 1.0, 3.6), cf * CFrame.new(0, 11.0, 0), Color3.fromRGB(214, 168, 72), Enum.Material.Metal)
+end
+
+local function buildProceduralArch(parent: Instance, name: string, cf: CFrame)
+	-- Plaza → Quarry mouth: walkable opening stays clear
+	makePart(parent, name .. "_PillarL", Vector3.new(3.5, 14, 3.5), cf * CFrame.new(-8, 7, 0), Color3.fromRGB(92, 78, 68), Enum.Material.Rock)
+	makePart(parent, name .. "_PillarR", Vector3.new(3.5, 14, 3.5), cf * CFrame.new(8, 7, 0), Color3.fromRGB(92, 78, 68), Enum.Material.Rock)
+	makePart(parent, name .. "_Lintels", Vector3.new(20, 2.4, 4), cf * CFrame.new(0, 14.2, 0), Color3.fromRGB(78, 66, 58), Enum.Material.Rock)
+	makePart(parent, name .. "_Beam", Vector3.new(19, 1.2, 1.4), cf * CFrame.new(0, 12.2, 0.6), Color3.fromRGB(110, 72, 42), Enum.Material.Wood, true, false)
+	local runeL = makePart(parent, name .. "_RuneL", Vector3.new(0.4, 6, 0.4), cf * CFrame.new(-8, 7, 1.9), Color3.fromRGB(255, 140, 55), Enum.Material.Neon, true, false, 0.1)
+	local runeR = makePart(parent, name .. "_RuneR", Vector3.new(0.4, 6, 0.4), cf * CFrame.new(8, 7, 1.9), Color3.fromRGB(255, 140, 55), Enum.Material.Neon, true, false, 0.1)
+	runeL.CanQuery = false
+	runeR.CanQuery = false
+	local glow = Instance.new("PointLight")
+	glow.Name = "ArchEmberLight"
+	glow.Color = Color3.fromRGB(255, 150, 70)
+	glow.Brightness = 1.2
+	glow.Range = 28
+	glow.Parent = runeL
+end
+
+local function buildProceduralCliff(parent: Instance, name: string, cf: CFrame, scale: number)
+	local s = scale
+	makePart(
+		parent,
+		name .. "_Mass",
+		Vector3.new(14 * s, 18 * s, 7 * s),
+		cf * CFrame.new(0, 9 * s, 0),
+		Color3.fromRGB(72, 68, 64),
+		Enum.Material.Rock
+	)
+	makeWedge(
+		parent,
+		name .. "_Slope",
+		Vector3.new(10 * s, 10 * s, 6 * s),
+		cf * CFrame.new(0, 5 * s, 4 * s) * CFrame.Angles(0, math.rad(180), 0),
+		Color3.fromRGB(88, 82, 76),
+		Enum.Material.Rock
+	)
+	local crack = makePart(
+		parent,
+		name .. "_EmberCrack",
+		Vector3.new(0.5 * s, 10 * s, 0.5 * s),
+		cf * CFrame.new(2 * s, 7 * s, 3.4 * s),
+		Color3.fromRGB(255, 120, 45),
+		Enum.Material.Neon,
+		true,
+		false,
+		0.15
+	)
+	crack.CanQuery = false
+end
+
+local function buildProceduralForgeCanopy(parent: Instance, name: string, cf: CFrame)
+	-- High pavilion over gym stations — no collision on roof so jumps/camera stay free
+	makePart(parent, name .. "_PostFL", Vector3.new(1.4, 16, 1.4), cf * CFrame.new(-18, 8, -14), Color3.fromRGB(70, 74, 82), Enum.Material.Metal)
+	makePart(parent, name .. "_PostFR", Vector3.new(1.4, 16, 1.4), cf * CFrame.new(18, 8, -14), Color3.fromRGB(70, 74, 82), Enum.Material.Metal)
+	makePart(parent, name .. "_PostBL", Vector3.new(1.4, 16, 1.4), cf * CFrame.new(-18, 8, 14), Color3.fromRGB(70, 74, 82), Enum.Material.Metal)
+	makePart(parent, name .. "_PostBR", Vector3.new(1.4, 16, 1.4), cf * CFrame.new(18, 8, 14), Color3.fromRGB(70, 74, 82), Enum.Material.Metal)
+	local roof = makePart(
+		parent,
+		name .. "_Roof",
+		Vector3.new(42, 1.6, 34),
+		cf * CFrame.new(0, 16.4, 0),
+		Color3.fromRGB(48, 52, 60),
+		Enum.Material.Metal,
+		true,
+		false
+	)
+	roof.CanQuery = false
+	makePart(parent, name .. "_Ridge", Vector3.new(44, 1.2, 2.2), cf * CFrame.new(0, 17.4, 0), Color3.fromRGB(178, 78, 88), Enum.Material.Metal, true, false).CanQuery = false
+	makePart(parent, name .. "_BeamA", Vector3.new(38, 0.7, 0.7), cf * CFrame.new(0, 14.5, -8), Color3.fromRGB(110, 72, 42), Enum.Material.Wood, true, false).CanQuery = false
+	makePart(parent, name .. "_BeamB", Vector3.new(38, 0.7, 0.7), cf * CFrame.new(0, 14.5, 8), Color3.fromRGB(110, 72, 42), Enum.Material.Wood, true, false).CanQuery = false
+	local chimney = makePart(
+		parent,
+		name .. "_Chimney",
+		Vector3.new(3.5, 8, 3.5),
+		cf * CFrame.new(12, 20, -10),
+		Color3.fromRGB(90, 86, 82),
+		Enum.Material.Brick,
+		true,
+		false
+	)
+	chimney.CanQuery = false
+	local ember = makePart(
+		parent,
+		name .. "_ChimneyGlow",
+		Vector3.new(2.2, 1.2, 2.2),
+		cf * CFrame.new(12, 24.2, -10),
+		Color3.fromRGB(255, 130, 50),
+		Enum.Material.Neon,
+		true,
+		false,
+		0.2
+	)
+	ember.CanQuery = false
+	local light = Instance.new("PointLight")
+	light.Color = Color3.fromRGB(255, 140, 70)
+	light.Brightness = 1.4
+	light.Range = 36
+	light.Parent = ember
+end
+
+local function buildProceduralPlazaAnvil(parent: Instance, name: string, cf: CFrame)
+	makePart(parent, name .. "_Pedestal", Vector3.new(8, 2.4, 8), cf * CFrame.new(0, 1.2, 0), Color3.fromRGB(190, 168, 130), Enum.Material.Sandstone)
+	makePart(parent, name .. "_Body", Vector3.new(5.5, 2.8, 3.6), cf * CFrame.new(0, 3.8, 0), Color3.fromRGB(70, 74, 84), Enum.Material.Metal)
+	makePart(parent, name .. "_Horn", Vector3.new(7.2, 1.6, 2.2), cf * CFrame.new(0.4, 5.0, 0), Color3.fromRGB(95, 100, 112), Enum.Material.Metal)
+	makePart(parent, name .. "_GoldBand", Vector3.new(5.8, 0.35, 3.9), cf * CFrame.new(0, 4.4, 0), Color3.fromRGB(255, 196, 70), Enum.Material.Neon, true, false, 0.05).CanQuery = false
+end
+
+local function placeLandmarkOrFallback(
+	parent: Instance,
+	templateName: string,
+	instanceName: string,
+	worldCf: CFrame,
+	scale: number?,
+	canCollide: boolean?,
+	canQuery: boolean?,
+	fallback: () -> (),
+	targetHeightStuds: number?
+)
+	if tryPlaceServerProp(parent, templateName, instanceName, worldCf, scale, canCollide, canQuery, targetHeightStuds) then
+		return
+	end
+	fallback()
+end
+
+local function placeRockOrCliff(
+	parent: Instance,
+	instanceName: string,
+	worldCf: CFrame,
+	scale: number,
+	targetHeight: number
+)
+	if tryPlaceServerProp(parent, "QuarryCliff", instanceName, worldCf, scale, true, true, targetHeight) then
+		return
+	end
+	if tryPlaceServerProp(parent, "StylizedRock", instanceName, worldCf, scale, true, true, targetHeight) then
+		return
+	end
+	buildProceduralCliff(parent, instanceName, worldCf, scale)
+end
+
+local function scatterMeadowLife(parent: Instance)
+	-- Denser fringe using the kits already in ServerStorage. Paths/plaza/pads stay clear.
+	local treeSpots: { { any } } = {
+		-- South meadow
+		{ CFrame.new(-48, 0, 52), 1.0 },
+		{ CFrame.new(-68, 0, 44), 0.92 },
+		{ CFrame.new(-88, 0, 54), 1.12 },
+		{ CFrame.new(-28, 0, 62), 0.88 },
+		{ CFrame.new(-8, 0, 68), 1.05 },
+		{ CFrame.new(12, 0, 70), 0.95 },
+		{ CFrame.new(36, 0, 60), 1.1 },
+		{ CFrame.new(58, 0, 50), 0.9 },
+		{ CFrame.new(78, 0, 42), 1.08 },
+		{ CFrame.new(98, 0, 56), 0.98 },
+		-- North fringe (behind trial / away from quarry wall)
+		{ CFrame.new(-40, 0, -78), 0.95 },
+		{ CFrame.new(-18, 0, -86), 1.05 },
+		{ CFrame.new(18, 0, -84), 0.9 },
+		{ CFrame.new(42, 0, -78), 1.12 },
+		-- Far wings
+		{ CFrame.new(-155, 0, -10), 1.15 },
+		{ CFrame.new(-148, 0, 18), 0.92 },
+		{ CFrame.new(150, 0, -8), 1.05 },
+		{ CFrame.new(148, 0, 22), 0.88 },
+		-- Path lining (offset off the sand roads)
+		{ CFrame.new(-55, 0, -8), 0.85 },
+		{ CFrame.new(-70, 0, -32), 0.9 },
+		{ CFrame.new(55, 0, -8), 0.88 },
+		{ CFrame.new(72, 0, -30), 0.95 },
+	}
+	for i, spot in ipairs(treeSpots) do
+		local cf = spot[1] :: CFrame
+		local scale = spot[2] :: number
+		local yaw = CFrame.Angles(0, math.rad((i * 47) % 360), 0)
+		placeLandmarkOrFallback(parent, "StylizedTree", "MeadowTree_" .. i, cf * yaw, scale, false, false, function()
+			buildProceduralTree(parent, "MeadowTree_" .. i, cf * yaw, scale)
+		end, 14)
+	end
+
+	local bushSpots: { CFrame } = {
+		CFrame.new(-58, 0, 28),
+		CFrame.new(-42, 0, 38),
+		CFrame.new(-30, 0, 48),
+		CFrame.new(-16, 0, 54),
+		CFrame.new(8, 0, 56),
+		CFrame.new(28, 0, 50),
+		CFrame.new(46, 0, 40),
+		CFrame.new(64, 0, 28),
+		CFrame.new(-85, 0, -55),
+		CFrame.new(-60, 0, -68),
+		CFrame.new(60, 0, -66),
+		CFrame.new(88, 0, -55),
+		CFrame.new(-125, 0, 28),
+		CFrame.new(-135, 0, -5),
+		CFrame.new(128, 0, 26),
+		CFrame.new(138, 0, -6),
+		-- Path shoulders
+		CFrame.new(-40, 0, -14),
+		CFrame.new(-90, 0, -28),
+		CFrame.new(40, 0, -14),
+		CFrame.new(92, 0, -26),
+		CFrame.new(30, 0, 24),
+		CFrame.new(70, 0, 20),
+	}
+	for i, cf in ipairs(bushSpots) do
+		local yaw = CFrame.Angles(0, math.rad((i * 63) % 360), 0)
+		local scale = 0.85 + ((i % 5) * 0.06)
+		placeLandmarkOrFallback(parent, "StylizedBush", "MeadowBush_" .. i, cf * yaw, scale, false, false, function()
+			buildProceduralBush(parent, "MeadowBush_" .. i, cf * yaw, scale)
+		end, 3.2)
+	end
+
+	-- Boulder accents (uses QuarryCliff / StylizedRock)
+	local rockSpots: { { any } } = {
+		{ CFrame.new(-95, 0, -18), 0.7, 7 },
+		{ CFrame.new(-78, 0, 8), 0.55, 5 },
+		{ CFrame.new(82, 0, 10), 0.6, 5.5 },
+		{ CFrame.new(105, 0, -18), 0.75, 7.5 },
+		{ CFrame.new(-25, 0, 50), 0.5, 4.5 },
+		{ CFrame.new(28, 0, 52), 0.55, 5 },
+		{ CFrame.new(-120, 0, 5), 0.65, 6 },
+		{ CFrame.new(118, 0, 8), 0.6, 5.5 },
+	}
+	for i, spot in ipairs(rockSpots) do
+		local cf = spot[1] :: CFrame
+		local scale = spot[2] :: number
+		local height = spot[3] :: number
+		local yaw = CFrame.Angles(0, math.rad((i * 51) % 360), 0)
+		placeRockOrCliff(parent, "MeadowRock_" .. i, cf * yaw, scale, height)
+	end
 end
 
 local function makeZoneCurbRing(
@@ -326,21 +828,14 @@ local function attachLaneHeader(obbyFolder: Instance)
 		return
 	end
 
+	-- StartPad signage is owned by FeaturedLanes.LaneStatsHolo only.
+	-- A second ZoneBanner here double-stacked titles and made the lane overlay unreadable.
 	local function bindStartPad(child: Instance)
 		if child.Name == "StartPad" and child:IsA("BasePart") then
-			local owner = Players:GetPlayerByUserId(userId)
-			local ownerName = if owner then owner.Name else ("Player " .. tostring(userId))
-			local count = if owner then (tonumber(owner:GetAttribute("ObbyCount")) or 0) else 0
-			local subtitle = if count > 0
-				then ("Reward: %d %s  |  Step on Green Pad"):format(count, if count == 1 then "Trophy" else "Trophies")
-				else "No Pieces Yet  |  Build with [Z] [X] [C] [V]"
-			addZoneSignOnPart(
-				child,
-				ownerName:upper() .. "'S LANE",
-				subtitle,
-				if count > 0 then Color3.fromRGB(105, 240, 145) else Color3.fromRGB(185, 195, 210),
-				55
-			)
+			local old = child:FindFirstChild("ZoneBanner")
+			if old then
+				old:Destroy()
+			end
 		end
 	end
 
@@ -351,6 +846,8 @@ local function attachLaneHeader(obbyFolder: Instance)
 end
 
 local function buildWorldZones()
+	debugLogServerPropsOnce()
+
 	local existing = Workspace:FindFirstChild("WorldZones")
 	if existing then
 		existing:Destroy()
@@ -424,6 +921,11 @@ local function buildWorldZones()
 	)
 	applySingleFaceTexture(arenaPath, Enum.NormalId.Top, hubTex, 14, 0.4, Color3.fromRGB(245, 228, 190))
 
+	local dress = Instance.new("Folder")
+	dress.Name = "WorldDressing"
+	dress.Parent = root
+	scatterMeadowLife(dress)
+
 	-- 2. HUB PLAZA (Warm Sandstone + Gold Trim)
 	local hub = Instance.new("Folder")
 	hub.Name = "HubPlaza"
@@ -440,7 +942,28 @@ local function buildWorldZones()
 	end
 
 	makePart(hub, "FountainRim", Vector3.new(14, 1.6, 14), CFrame.new(0, 0.5, -14), Color3.fromRGB(245, 240, 228), Enum.Material.Marble)
-	makePart(hub, "FountainWater", Vector3.new(11, 1.2, 11), CFrame.new(0, 0.6, -14), Color3.fromRGB(58, 184, 245), Enum.Material.Glass, true, false, 0.25)
+	local fountainWater = makePart(hub, "FountainWater", Vector3.new(11, 1.2, 11), CFrame.new(0, 0.6, -14), Color3.fromRGB(58, 184, 245), Enum.Material.Glass, true, false, 0.25)
+	local fountainLight = Instance.new("PointLight")
+	fountainLight.Name = "FountainGlow"
+	fountainLight.Color = Color3.fromRGB(120, 210, 255)
+	fountainLight.Brightness = 0.85
+	fountainLight.Range = 22
+	fountainLight.Parent = fountainWater
+
+	-- Plaza monument + pillars (south of fountain so hub sign / FTUE stay readable)
+	placeLandmarkOrFallback(hub, "PlazaAnvil", "PlazaAnvil", CFrame.new(0, 0, 10), 1, true, true, function()
+		buildProceduralPlazaAnvil(hub, "PlazaAnvil", CFrame.new(0, 0, 10))
+	end)
+	for i, pillarCf in ipairs({
+		CFrame.new(-22, 0, -22),
+		CFrame.new(22, 0, -22),
+		CFrame.new(-22, 0, 22),
+		CFrame.new(22, 0, 22),
+	}) do
+		placeLandmarkOrFallback(hub, "StonePillar", "PlazaPillar_" .. i, pillarCf, 1, true, true, function()
+			buildProceduralPillar(hub, "PlazaPillar_" .. i, pillarCf)
+		end)
+	end
 
 	makeSign(hub, "HubSign", Vector3.new(0, 5, -14), "FORGE & OBBY PLAZA", "Build • Mine • Compete", Color3.fromRGB(255, 196, 54))
 
@@ -504,6 +1027,33 @@ local function buildWorldZones()
 	applyStudTexture(quarryWall, quarryTex, 14, 0.52, Color3.fromRGB(190, 160, 140))
 	local quarryLavaTrim = makePart(quarry, "QuarryLavaTrim", Vector3.new(54, 0.7, 1.2), quarryCenter * CFrame.new(0, 0.2, -23.2), Color3.fromRGB(210, 118, 64), Enum.Material.Metal)
 	applyStudTexture(quarryLavaTrim, hazardTex, 5, 0.45, Color3.fromRGB(255, 190, 120))
+
+	-- Quarry mouth on the path from plaza (gameplay floor / veins untouched)
+	local quarryArchCf = quarryCenter * CFrame.new(0, 0, 30) * CFrame.Angles(0, math.rad(180), 0)
+	if not tryPlaceServerProp(quarry, "QuarryArch", "QuarryArch", quarryArchCf, 1, true, false)
+		and not tryPlaceServerProp(quarry, "StoneArchway", "QuarryArch", quarryArchCf, 1, true, false)
+	then
+		buildProceduralArch(quarry, "QuarryArch", quarryArchCf)
+	end
+
+	local cliffPlacements: { { any } } = {
+		{ quarryCenter * CFrame.new(-30, 0, -8) * CFrame.Angles(0, math.rad(70), 0), 1.0, 16 },
+		{ quarryCenter * CFrame.new(30, 0, -6) * CFrame.Angles(0, math.rad(-70), 0), 1.0, 16 },
+		{ quarryCenter * CFrame.new(-22, 0, -22) * CFrame.Angles(0, math.rad(25), 0), 0.9, 14 },
+		{ quarryCenter * CFrame.new(22, 0, -24) * CFrame.Angles(0, math.rad(-30), 0), 0.95, 14 },
+		{ quarryCenter * CFrame.new(0, 0, -34), 1.15, 18 },
+		{ quarryCenter * CFrame.new(-34, 0, 6) * CFrame.Angles(0, math.rad(90), 0), 0.85, 12 },
+		{ quarryCenter * CFrame.new(34, 0, 8) * CFrame.Angles(0, math.rad(-90), 0), 0.85, 12 },
+		{ quarryCenter * CFrame.new(-16, 0, 18) * CFrame.Angles(0, math.rad(140), 0), 0.7, 9 },
+		{ quarryCenter * CFrame.new(16, 0, 18) * CFrame.Angles(0, math.rad(-140), 0), 0.7, 9 },
+	}
+	for i, entry in ipairs(cliffPlacements) do
+		local cf = entry[1] :: CFrame
+		local scale = entry[2] :: number
+		local height = entry[3] :: number
+		placeRockOrCliff(quarry, "QuarryCliff_" .. i, cf, scale, height)
+	end
+
 	makeSign(quarry, "QuarrySign", quarryCenter.Position + Vector3.new(0, 6, 16), "EMBER QUARRY", "Iron • Titanium • Obsidian • Waterfall Cave", Color3.fromRGB(210, 128, 64))
 
 	makePart(
@@ -704,6 +1254,13 @@ local function buildWorldZones()
 	makePart(gym, "GymFloor", gymFloorSize, gymCenter * CFrame.new(0, -0.3, 0), Color3.fromRGB(72, 74, 82), Enum.Material.Cobblestone)
 	makeZoneCurbRing(gym, "Gym", gymCenter * CFrame.new(0, -0.3, 0), gymFloorSize, 1.1, 1.6, Color3.fromRGB(118, 96, 92))
 	makePart(gym, "GymCrimsonBorder", Vector3.new(56, 0.7, 1.4), gymCenter * CFrame.new(0, 0.2, -26), Color3.fromRGB(178, 78, 88), Enum.Material.Metal)
+
+	-- Forge canopy over stations (roof non-colliding); pads / equipment coords unchanged
+	local canopyCf = gymCenter * CFrame.new(0, 0, 4)
+	placeLandmarkOrFallback(gym, "ForgeCanopy", "ForgeCanopy", canopyCf, 1, false, false, function()
+		buildProceduralForgeCanopy(gym, "ForgeCanopy", canopyCf)
+	end)
+
 	makeSign(gym, "GymSign", gymCenter.Position + Vector3.new(0, 6, 16), "IRON FORGE GYM", "Craft gear • Train stats • Climb to Sky Anvil", Color3.fromRGB(210, 96, 108))
 
 	local function tagGym(part: BasePart, equipId: string)

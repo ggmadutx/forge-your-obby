@@ -228,6 +228,33 @@ local function resetFolderGates(folder: Folder?)
 	end
 end
 
+-- Server CanCollide is shared across runners on a lane. Reseal everything, then
+-- re-open segments still marked pushed by any active run on that owner.
+local function syncOwnerGateCollision(ownerUserId: number)
+	local folder = obbyFoldersByUserId[ownerUserId]
+	resetFolderGates(folder)
+	if not folder then
+		return
+	end
+	for _, state in pairs(runStateByRunnerId) do
+		if state.Active and state.TargetOwnerId == ownerUserId then
+			for segIdx, pushed in pairs(state.PushedGates) do
+				if pushed == true then
+					for _, child in ipairs(folder:GetChildren()) do
+						if child:IsA("BasePart")
+							and isPushGateType(child:GetAttribute("PieceType"))
+							and child:GetAttribute("SegmentIndex") == segIdx
+						then
+							child.CanCollide = false
+							child.Transparency = 0.85
+						end
+					end
+				end
+			end
+		end
+	end
+end
+
 local function clearRunsTargetingOwner(ownerUserId: number)
 	for runnerId, state in pairs(runStateByRunnerId) do
 		if state.TargetOwnerId == ownerUserId then
@@ -238,6 +265,7 @@ local function clearRunsTargetingOwner(ownerUserId: number)
 			end
 		end
 	end
+	syncOwnerGateCollision(ownerUserId)
 end
 
 local function resetVerifiedBestTime(profile: any)
@@ -430,6 +458,7 @@ local function tryCompleteRun(runner: Player)
 		completingRunByUserId[runnerId] = nil
 		runStateByRunnerId[runnerId] = nil
 		feedbackEvent:FireClient(runner, "Info", 0, "Clear rejected: " .. legitReason)
+		syncOwnerGateCollision(ownerUserId)
 		feedbackEvent:FireClient(runner, "ResetGates", ownerUserId)
 		return
 	end
@@ -923,6 +952,7 @@ local function rebuildPlayerObby(ownerPlayer: Player, clearActiveRuns: boolean?)
 				TouchedIndices = {},
 				CourseTitle = courseTitle,
 			}
+			syncOwnerGateCollision(ownerUserId)
 			feedbackEvent:FireClient(toucher, "ResetGates", ownerUserId)
 			feedbackEvent:FireClient(toucher, "RunStarted", segCount, ownerPlayer.Name, ownerUserId)
 		end
@@ -1085,6 +1115,7 @@ local function bindPlayer(player: Player)
 		runStateByRunnerId[player.UserId] = nil
 		if existing and existing.Active then
 			DataManager.RecordLaneOutcome(existing.TargetOwnerId, false)
+			syncOwnerGateCollision(existing.TargetOwnerId)
 			feedbackEvent:FireClient(player, "ResetGates", existing.TargetOwnerId)
 			local ownerPlr = Players:GetPlayerByUserId(existing.TargetOwnerId)
 			if ownerPlr then

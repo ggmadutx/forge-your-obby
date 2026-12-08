@@ -133,9 +133,16 @@ function FeaturedLanes.EnsureHologram(
 		guiHeight += 36
 	end
 
+	-- Kill WorldBuilder ZoneBanner if any leftover clones still sit on this pad
+	local zoneBanner = anchorPart:FindFirstChild("ZoneBanner")
+	if zoneBanner then
+		zoneBanner:Destroy()
+	end
+
 	local existingGui = anchorPart:FindFirstChild("LaneStatsHolo") :: BillboardGui?
 	if existingGui then
-		existingGui.Size = UDim2.fromOffset(280, guiHeight)
+		existingGui.Size = UDim2.fromOffset(260, guiHeight)
+		existingGui.StudsOffset = Vector3.new(0, 5.6, 0)
 		local titleLbl = existingGui:FindFirstChild("TitleLabel", true) :: TextLabel?
 		if titleLbl then
 			titleLbl.Text = displayTitle
@@ -173,8 +180,8 @@ function FeaturedLanes.EnsureHologram(
 
 	local gui = Instance.new("BillboardGui")
 	gui.Name = "LaneStatsHolo"
-	gui.Size = UDim2.fromOffset(280, guiHeight)
-	gui.StudsOffset = Vector3.new(0, 5.2, 0)
+	gui.Size = UDim2.fromOffset(260, guiHeight)
+	gui.StudsOffset = Vector3.new(0, 5.6, 0)
 	gui.AlwaysOnTop = false
 	gui.MaxDistance = 70
 	gui.Active = true
@@ -184,7 +191,7 @@ function FeaturedLanes.EnsureHologram(
 	bg.Name = "Frame"
 	bg.Size = UDim2.fromScale(1, 1)
 	bg.BackgroundColor3 = Color3.fromRGB(16, 20, 30)
-	bg.BackgroundTransparency = 0.12
+	bg.BackgroundTransparency = 0.08
 	bg.BorderSizePixel = 0
 	bg.Parent = gui
 
@@ -208,7 +215,7 @@ function FeaturedLanes.EnsureHologram(
 	list.FillDirection = Enum.FillDirection.Vertical
 	list.HorizontalAlignment = Enum.HorizontalAlignment.Left
 	list.VerticalAlignment = Enum.VerticalAlignment.Top
-	list.Padding = UDim.new(0, 6)
+	list.Padding = UDim.new(0, 4)
 	list.SortOrder = Enum.SortOrder.LayoutOrder
 	list.Parent = bg
 
@@ -227,14 +234,14 @@ function FeaturedLanes.EnsureHologram(
 
 	local stats = Instance.new("TextLabel")
 	stats.Name = "StatsLabel"
-	stats.Size = UDim2.new(1, 0, 0, 36)
+	stats.Size = UDim2.new(1, 0, 0, 34)
 	stats.BackgroundTransparency = 1
 	stats.Font = Enum.Font.GothamMedium
-	stats.TextSize = 13
+	stats.TextSize = 12
 	stats.TextWrapped = true
 	stats.TextXAlignment = Enum.TextXAlignment.Left
 	stats.TextYAlignment = Enum.TextYAlignment.Top
-	stats.TextColor3 = Color3.fromRGB(255, 160, 140)
+	stats.TextColor3 = Color3.fromRGB(255, 170, 150)
 	stats.Text = statsText
 	stats.LayoutOrder = 2
 	stats.Parent = bg

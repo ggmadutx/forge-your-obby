@@ -215,7 +215,7 @@ end
 local topRowPrimary = makeTopRow("TopRowPrimary")
 local topRowSecondary = makeTopRow("TopRowSecondary")
 
-local function makeTopStat(parent: Instance, name: string, width: number, color: Color3): TextLabel
+local function makeTopStat(parent: Instance, name: string, width: number, color: Color3, initialText: string?): TextLabel
 	local lbl = Instance.new("TextLabel")
 	lbl.Name = name
 	lbl.Size = UDim2.fromOffset(width, 26)
@@ -223,15 +223,16 @@ local function makeTopStat(parent: Instance, name: string, width: number, color:
 	lbl.Font = Enum.Font.GothamBold
 	lbl.TextSize = if IS_TOUCH then 12 else 13
 	lbl.TextColor3 = color
+	lbl.Text = initialText or ""
 	lbl.TextTruncate = Enum.TextTruncate.AtEnd
 	lbl.Parent = parent
 	return lbl
 end
 
-local coursePill = makeTopStat(topRowPrimary, "CoursePill", 110, Color3.fromRGB(130, 235, 165))
-local trophiesPill = makeTopStat(topRowPrimary, "TrophiesPill", 150, Color3.fromRGB(255, 215, 70))
-local statsPill = makeTopStat(topRowPrimary, "StatsPill", 210, Color3.fromRGB(255, 165, 95))
-local oresPill = makeTopStat(topRowSecondary, "OresPill", if IS_TOUCH then 520 else 620, Color3.fromRGB(175, 225, 255))
+local coursePill = makeTopStat(topRowPrimary, "CoursePill", 110, Color3.fromRGB(130, 235, 165), "OBBY: 0/20")
+local trophiesPill = makeTopStat(topRowPrimary, "TrophiesPill", 150, Color3.fromRGB(255, 215, 70), "TROPHIES: 0 (R0)")
+local statsPill = makeTopStat(topRowPrimary, "StatsPill", 210, Color3.fromRGB(255, 165, 95), "Up: 5 | Low: 5 | Cardio: 5")
+local oresPill = makeTopStat(topRowSecondary, "OresPill", if IS_TOUCH then 520 else 620, Color3.fromRGB(175, 225, 255), "Loading mats…")
 oresPill.TextXAlignment = Enum.TextXAlignment.Center
 
 -- Mutated ore bag (server syncs Mutated_Molten / Prismatic / VoidTouched)
@@ -1483,7 +1484,9 @@ serverAnnounce.OnClientEvent:Connect(function(kind: any, message: any)
 	end)
 end)
 
-local weeklyPill = makeTopStat("WeeklyPill", 180, Color3.fromRGB(210, 180, 255))
+-- Was makeTopStat("WeeklyPill", ...) — wrong arity; aborted the script and left top pills stuck on "Label".
+local weeklyPill = makeTopStat(topRowSecondary, "WeeklyPill", 180, Color3.fromRGB(210, 180, 255), "WEEKLY OPS")
+weeklyPill.Visible = false
 local function refreshWeeklyPill()
 	local ftueStep = math.max(0, math.floor(tonumber(player:GetAttribute("FtueStep")) or 0))
 	-- Hide live-ops chrome until the first-session teach path is done
@@ -2184,6 +2187,10 @@ RunService.RenderStepped:Connect(function()
 end)
 
 -- Abilities & Keyboard Shortcuts
+local function isLocalPushGate(pieceType: any): boolean
+	return pieceType == "HeavyPushGate" or pieceType == "BoulderPushGate"
+end
+
 local function setLocalGateState(ownerUserId: number, targetSegmentIndex: number?, isOpen: boolean)
 	local obbyRoot = workspace:FindFirstChild("PlayerObbies")
 	local folder = obbyRoot and obbyRoot:FindFirstChild("Obby_" .. tostring(ownerUserId))
@@ -2191,7 +2198,7 @@ local function setLocalGateState(ownerUserId: number, targetSegmentIndex: number
 		return
 	end
 	for _, child in ipairs(folder:GetChildren()) do
-		if child:IsA("BasePart") and child:GetAttribute("PieceType") == "HeavyPushGate" then
+		if child:IsA("BasePart") and isLocalPushGate(child:GetAttribute("PieceType")) then
 			local segIdx = child:GetAttribute("SegmentIndex")
 			if targetSegmentIndex == nil or segIdx == targetSegmentIndex then
 				child.CanCollide = not isOpen

@@ -23,6 +23,7 @@ local gui = Instance.new("ScreenGui")
 gui.Name = "ShopAndForgeModalGui"
 gui.ResetOnSpawn = false
 gui.IgnoreGuiInset = true
+gui.DisplayOrder = 40 -- Above ForgeUnifiedHud (20) and FtueGuideGui (25) so close/header stay hittable
 gui.Parent = PlayerGui
 
 local scrim = Instance.new("TextButton")
