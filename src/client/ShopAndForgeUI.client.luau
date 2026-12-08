@@ -248,12 +248,14 @@ local function addStoreRow(
 	rowStroke.Thickness = 1.5
 	rowStroke.Parent = row
 
+	local hasLiveIcon = GameConfig.IsLiveAssetId(iconId)
 	local icon = Instance.new("ImageLabel")
 	icon.Size = UDim2.fromOffset(48, 48)
 	icon.Position = UDim2.fromOffset(10, 9)
 	icon.BackgroundColor3 = Color3.fromRGB(16, 20, 28)
-	-- TODO: rbxassetid://... Replace catalog icon placeholders after Studio uploads.
-	icon.Image = if type(iconId) == "string" and iconId ~= "" then iconId else "rbxassetid://0"
+	icon.BackgroundTransparency = if hasLiveIcon then 0 else 0.35
+	icon.Image = if hasLiveIcon then (iconId :: string) else ""
+	icon.Visible = true -- keep slot for layout; blank image (never rbxassetid://0)
 	icon.Parent = row
 	local iconCorner = Instance.new("UICorner")
 	iconCorner.CornerRadius = UDim.new(0, 8)
@@ -477,12 +479,19 @@ for _, recipeId in ipairs(recipeIds) do
 	local durationSec = math.max(0, math.floor(tonumber(recipe.DurationSeconds) or 0))
 	local mins = math.max(1, math.floor(durationSec / 60))
 	local isRelic = recipe.Unbuyable == true
+	local recipeIcon: string? = if type(recipe.Icon) == "string" then recipe.Icon else nil
+	local assetsIcons = if type(GameConfig.Assets) == "table" then GameConfig.Assets.ForgeRecipeIcons else nil
+	if type(assetsIcons) == "table" and type(assetsIcons[recipeId]) == "string" then
+		recipeIcon = assetsIcons[recipeId]
+	end
+	if not GameConfig.IsLiveAssetId(recipeIcon) then
+		recipeIcon = nil
+	end
 	addStoreRow(
 		(if isRelic then "Relic: " else "Forge: ") .. tostring(recipe.Label or recipeId),
 		(if isRelic then "Unbuyable time-gate · %dm" else "Craft Time: %dm"):format(mins),
 		if isRelic then "RELIC" else "START",
-		-- TODO: rbxassetid://... Paste the uploaded Ancient Forge recipe icon ID.
-		"rbxassetid://0",
+		recipeIcon,
 		if isRelic then Color3.fromRGB(186, 120, 255) else Color3.fromRGB(255, 166, 64),
 		function()
 			local ok, msg = StartForgeFunc:InvokeServer(recipeId)

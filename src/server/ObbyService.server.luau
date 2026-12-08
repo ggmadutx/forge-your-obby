@@ -36,7 +36,9 @@ if not runEngagedBindable then
 	runEngagedBindable.Parent = ServerScriptService
 end
 
-local PIECE_SPACING_Z = 16
+local PIECE_SPACING_Z = if type(GameConfig.ObbyLayout) == "table"
+	then (tonumber(GameConfig.ObbyLayout.PieceSpacingZ) or 16)
+	else 16
 local PLOT_WIDTH = 16
 local PUSH_REACH = 10
 local FINISH_PAD_RADIUS = 8.5
@@ -300,6 +302,33 @@ local function clearRunsTargetingOwner(ownerUserId: number)
 			end
 		end
 	end
+end
+
+local function resetVerifiedBestTime(profile: any)
+	profile.VerifiedBestTime = nil
+	profile.BountyClaimedBy = {}
+end
+
+local function refreshLaneHologram(ownerPlayer: Player)
+	local ownerUserId = ownerPlayer.UserId
+	local folder = obbyFoldersByUserId[ownerUserId]
+	local startPad = folder and folder:FindFirstChild("StartPad")
+	local ownerProf = DataManager.GetProfile(ownerPlayer)
+	if not (startPad and startPad:IsA("BasePart") and ownerProf) then
+		return
+	end
+	local segments = if type(ownerProf.ObbySegments) == "table" then ownerProf.ObbySegments else {}
+	if #segments == 0 then
+		FeaturedLanes.EnsureHologram(startPad, ownerPlayer.Name .. "'s Lane — Showcase", 0, 0, nil)
+		return
+	end
+	FeaturedLanes.EnsureHologram(
+		startPad,
+		ownerPlayer.Name .. "'s Lane",
+		math.max(0, math.floor(tonumber(ownerProf.LaneFails) or 0)),
+		math.max(0, math.floor(tonumber(ownerProf.LaneClears) or 0)),
+		tonumber(ownerProf.VerifiedBestTime)
+	)
 end
 
 local function markSegmentTouched(runner: Player, ownerUserId: number, segmentIndex: number)
@@ -575,6 +604,20 @@ local function tryCompleteRun(runner: Player)
 		end
 	end
 
+	-- Own-lane PB must persist while runner is still busy (blocks place/clear/rebirth races)
+	local verifiedPbToast: number? = nil
+	if not isGuestRun then
+		local prevVbt = tonumber(runnerProfile.VerifiedBestTime)
+		if not prevVbt or prevVbt <= 0 or roundedTime < prevVbt then
+			runnerProfile.VerifiedBestTime = roundedTime
+			if DataManager.SaveProfileNow(runner) then
+				verifiedPbToast = roundedTime
+			else
+				runnerProfile.VerifiedBestTime = prevVbt
+			end
+		end
+	end
+
 	DataManager.SetProfileBusy(runner, false)
 	if ownerLocked then
 		DataManager.SetProfileBusy(ownerPlayer, false)
@@ -614,19 +657,18 @@ local function tryCompleteRun(runner: Player)
 	if ownerRecordPersisted and ownerPlayer then
 		DataManager.SyncAttributes(ownerPlayer)
 	end
+	if verifiedPbToast then
+		feedbackEvent:FireClient(
+			runner,
+			"Info",
+			0,
+			("Verified PB: %.2fs"):format(verifiedPbToast)
+		)
+	end
+
 	-- Refresh owner hologram stats after a clear
 	if ownerPlayer then
-		local folder = obbyFoldersByUserId[ownerUserId]
-		local startPad = folder and folder:FindFirstChild("StartPad")
-		if startPad and startPad:IsA("BasePart") then
-			local ownerProf = DataManager.GetProfile(ownerPlayer)
-			FeaturedLanes.EnsureHologram(
-				startPad,
-				ownerPlayer.Name .. "'s Lane",
-				if ownerProf then (tonumber(ownerProf.LaneFails) or 0) else 0,
-				if ownerProf then (tonumber(ownerProf.LaneClears) or 0) else 0
-			)
-		end
+		refreshLaneHologram(ownerPlayer)
 	end
 
 	if newlyVerified then
@@ -686,6 +728,126 @@ local function tryCompleteRun(runner: Player)
 					currentOwnerProfile.UnlockedMasteryPieces = prevMastery
 					DataManager.SetProfileBusy(currentOwner, false)
 					DataManager.SyncAttributes(currentOwner)
+				end
+				task.wait(0.25)
+			end
+		end)
+
+		-- Phase 10C: beat builder VerifiedBestTime → trophy bounty (anti-farm gated)
+		task.spawn(function()
+			local bountyCfg = if type(GameConfig.VerifiedBounty) == "table" then GameConfig.VerifiedBounty else nil
+			local challengerPay = math.max(0, math.floor(tonumber(bountyCfg and bountyCfg.ChallengerTrophies) or 5))
+			local creatorPay = math.max(0, math.floor(tonumber(bountyCfg and bountyCfg.CreatorTrophies) or 3))
+			local claimCd = math.max(30, math.floor(tonumber(bountyCfg and bountyCfg.ClaimCooldownSeconds) or 300))
+			if challengerPay <= 0 and creatorPay <= 0 then
+				return
+			end
+
+			local deadline = os.clock() + 30.0
+			while os.clock() < deadline do
+				local currentOwner = Players:GetPlayerByUserId(ownerUserId)
+				if not currentOwner or not currentOwner.Parent then
+					return
+				end
+				if not DataManager.IsProfileBusy(runner) and not DataManager.IsProfileBusy(currentOwner) then
+					local ownerProf = DataManager.GetProfile(currentOwner)
+					local runnerProf = DataManager.GetProfile(runner)
+					if not ownerProf or not runnerProf then
+						return
+					end
+
+					local verifiedPb = tonumber(ownerProf.VerifiedBestTime)
+					if not verifiedPb or verifiedPb <= 0 or roundedTime >= verifiedPb then
+						return
+					end
+
+					if type(ownerProf.BountyClaimedBy) ~= "table" then
+						ownerProf.BountyClaimedBy = {}
+					end
+					if type(runnerProf.LastBountyClaimAt) ~= "table" then
+						runnerProf.LastBountyClaimAt = {}
+					end
+
+					local runnerKey = tostring(runner.UserId)
+					local ownerKey = tostring(ownerUserId)
+					if ownerProf.BountyClaimedBy[runnerKey] == true then
+						return
+					end
+					local lastClaim = tonumber(runnerProf.LastBountyClaimAt[ownerKey]) or 0
+					if (os.time() - lastClaim) < claimCd then
+						return
+					end
+
+					DataManager.SetProfileBusy(runner, true)
+					DataManager.SetProfileBusy(currentOwner, true)
+
+					local prevRunnerT = runnerProf.Currency.Trophies or 0
+					local prevOwnerT = ownerProf.Currency.Trophies or 0
+					local prevBountyLedger = ownerProf.BountyTrophies or 0
+					local prevClaimed = table.clone(ownerProf.BountyClaimedBy)
+					local prevLastClaims = table.clone(runnerProf.LastBountyClaimAt)
+
+					runnerProf.Currency.Trophies = prevRunnerT + challengerPay
+					ownerProf.Currency.Trophies = prevOwnerT + creatorPay
+					ownerProf.BountyTrophies = prevBountyLedger + creatorPay
+					ownerProf.BountyClaimedBy[runnerKey] = true
+					runnerProf.LastBountyClaimAt[ownerKey] = os.time()
+
+					-- Persist owner claim FIRST so anti-farm sticks even if challenger save fails
+					local ownerOk = DataManager.SaveProfileNow(currentOwner)
+					if not ownerOk then
+						runnerProf.Currency.Trophies = prevRunnerT
+						ownerProf.Currency.Trophies = prevOwnerT
+						ownerProf.BountyTrophies = prevBountyLedger
+						ownerProf.BountyClaimedBy = prevClaimed
+						runnerProf.LastBountyClaimAt = prevLastClaims
+						DataManager.SetProfileBusy(runner, false)
+						DataManager.SetProfileBusy(currentOwner, false)
+						DataManager.SyncAttributes(runner)
+						DataManager.SyncAttributes(currentOwner)
+						return
+					end
+
+					local runnerOk = DataManager.SaveProfileNow(runner)
+					if not runnerOk then
+						-- Claim is durable on owner — keep BountyClaimedBy to block re-farm.
+						-- Drop both trophy grants; challenger must not keep unpaid credit.
+						runnerProf.Currency.Trophies = prevRunnerT
+						runnerProf.LastBountyClaimAt = prevLastClaims
+						ownerProf.Currency.Trophies = prevOwnerT
+						ownerProf.BountyTrophies = prevBountyLedger
+						-- ownerProf.BountyClaimedBy[runnerKey] stays true
+						DataManager.SaveProfileNow(currentOwner)
+						DataManager.SaveProfileNow(runner)
+						DataManager.SetProfileBusy(runner, false)
+						DataManager.SetProfileBusy(currentOwner, false)
+						DataManager.SyncAttributes(runner)
+						DataManager.SyncAttributes(currentOwner)
+						return
+					end
+
+					DataManager.SetProfileBusy(runner, false)
+					DataManager.SetProfileBusy(currentOwner, false)
+					DataManager.SyncAttributes(runner)
+					DataManager.SyncAttributes(currentOwner)
+					refreshLaneHologram(currentOwner)
+					feedbackEvent:FireClient(
+						runner,
+						"BountyBeat",
+						challengerPay,
+						currentOwner.Name,
+						verifiedPb,
+						roundedTime
+					)
+					feedbackEvent:FireClient(
+						currentOwner,
+						"BountyPaid",
+						creatorPay,
+						runner.Name,
+						verifiedPb,
+						roundedTime
+					)
+					return
 				end
 				task.wait(0.25)
 			end
@@ -795,13 +957,14 @@ local function rebuildPlayerObby(ownerPlayer: Player, clearActiveRuns: boolean?)
 	end
 
 	if isFeaturedFallback then
-		FeaturedLanes.EnsureHologram(startPad, laneTitle .. " — Showcase", 0, 0)
+		FeaturedLanes.EnsureHologram(startPad, laneTitle .. " — Showcase", 0, 0, nil)
 	else
 		FeaturedLanes.EnsureHologram(
 			startPad,
 			laneTitle,
 			math.max(0, math.floor(tonumber(profile.LaneFails) or 0)),
-			math.max(0, math.floor(tonumber(profile.LaneClears) or 0))
+			math.max(0, math.floor(tonumber(profile.LaneClears) or 0)),
+			tonumber(profile.VerifiedBestTime)
 		)
 	end
 
@@ -927,7 +1090,8 @@ local function bindPlayer(player: Player)
 						startPad,
 						ownerPlr.Name .. "'s Lane",
 						tonumber(ownerProf.LaneFails) or 0,
-						tonumber(ownerProf.LaneClears) or 0
+						tonumber(ownerProf.LaneClears) or 0,
+						tonumber(ownerProf.VerifiedBestTime)
 					)
 				end
 			end
@@ -1094,8 +1258,11 @@ placeFunc.OnServerInvoke = function(player: Player, pieceType: any): (boolean, s
 	local mutation = GameConfig.RollMutation(isSolarFlare)
 	local prevSegmentCount = #profile.ObbySegments
 	local prevVerified = profile.CourseVerified == true
+	local prevVerifiedBest = profile.VerifiedBestTime
+	local prevBountyClaimed = if type(profile.BountyClaimedBy) == "table" then table.clone(profile.BountyClaimedBy) else {}
 	table.insert(profile.ObbySegments, { Type = pieceType, Mutation = mutation })
 	profile.CourseVerified = false
+	resetVerifiedBestTime(profile)
 
 	local saved = DataManager.SaveProfileNow(player)
 	if not saved then
@@ -1108,6 +1275,8 @@ placeFunc.OnServerInvoke = function(player: Player, pieceType: any): (boolean, s
 			table.remove(profile.ObbySegments)
 		end
 		profile.CourseVerified = prevVerified
+		profile.VerifiedBestTime = prevVerifiedBest
+		profile.BountyClaimedBy = prevBountyClaimed
 		DataManager.SetProfileBusy(player, false)
 		DataManager.SyncAttributes(player)
 		return false, "Place failed to save. Please try again."
@@ -1168,6 +1337,7 @@ placeFunc.OnServerInvoke = function(player: Player, pieceType: any): (boolean, s
 
 	local mutationSuffix = if mutation ~= "Standard" then (" [%s]"):format(mutation) else ""
 	local sourceSuffix = if usedBlueprint then " (Blueprint)" else ""
+	feedbackEvent:FireClient(player, "PiecePlaced", pieceType, mutation)
 	return true, ("Placed %s%s%s (%d/%d)!"):format(pieceType, mutationSuffix, sourceSuffix, #profile.ObbySegments, maxPieces)
 end
 
@@ -1190,16 +1360,21 @@ clearFunc.OnServerInvoke = function(player: Player): (boolean, string)
 	local prevBestTime = profile.BestTime
 	local prevBestRunner = profile.BestRunner
 	local prevVerified = profile.CourseVerified == true
+	local prevVerifiedBest = profile.VerifiedBestTime
+	local prevBountyClaimed = if type(profile.BountyClaimedBy) == "table" then table.clone(profile.BountyClaimedBy) else {}
 	table.clear(profile.ObbySegments)
 	profile.BestTime = 0
 	profile.BestRunner = ""
 	profile.CourseVerified = false
+	resetVerifiedBestTime(profile)
 	local saved = DataManager.SaveProfileNow(player)
 	if not saved then
 		profile.ObbySegments = prevSegments
 		profile.BestTime = prevBestTime
 		profile.BestRunner = prevBestRunner
 		profile.CourseVerified = prevVerified
+		profile.VerifiedBestTime = prevVerifiedBest
+		profile.BountyClaimedBy = prevBountyClaimed
 		DataManager.SetProfileBusy(player, false)
 		DataManager.SyncAttributes(player)
 		return false, "Clear failed to save. Please try again."

@@ -6,6 +6,11 @@ GameConfig.Mining = {
 	MaxReach = 14,
 	BaseDamage = 10,
 	UpperDamageScale = 0.4,
+	-- Phase 10C weak-spot rhythm combos
+	WeakSpotWindow = 1.4,
+	MaxCombo = 5,
+	ComboMutationBonusPerStack = 0.03, -- +3% lucky mutation chance per streak (max +15%)
+	ComboPitchPerStack = 0.04,
 	Nodes = {
 		IronRock = {
 			Ore = "Iron",
@@ -295,6 +300,8 @@ GameConfig.ForgeRecipes = {
 		DurationSeconds = 1800,
 		Inputs = { Titanium = 6, AetherShard = 1 },
 		Unbuyable = false,
+		-- Icon filled from GameConfig.Assets.ForgeRecipeIcons after paste
+		Icon = "rbxassetid://0",
 	},
 	GravityInverterBlueprint = {
 		Label = "Gravity Inverter Blueprint",
@@ -302,6 +309,7 @@ GameConfig.ForgeRecipes = {
 		DurationSeconds = 7200,
 		Inputs = { AetherShard = 2, MagmaCore = 2 },
 		Unbuyable = false,
+		Icon = "rbxassetid://0",
 	},
 	ChronoBootsRelic = {
 		Label = "Chrono Boots Relic",
@@ -309,6 +317,7 @@ GameConfig.ForgeRecipes = {
 		DurationSeconds = 14400,
 		Unbuyable = true,
 		Inputs = { AetherShard = 3, FrostCrystal = 3, Obsidian = 8 },
+		Icon = "rbxassetid://0",
 	},
 }
 
@@ -377,6 +386,21 @@ GameConfig.CourseVerification = {
 	TrophyBonus = 3,
 }
 
+-- Phase 10C: guest beats builder VerifiedBestTime
+GameConfig.VerifiedBounty = {
+	ChallengerTrophies = 5,
+	CreatorTrophies = 3,
+	ClaimCooldownSeconds = 300, -- anti-farm per runner→owner pair
+}
+
+-- Lane build layout (client ghost preview + server placement must match)
+GameConfig.ObbyLayout = {
+	PieceSpacingZ = 16,
+	QuarryCenter = Vector3.new(-110, 0, -40),
+	GymCenter = Vector3.new(110, 0, -40),
+	ZoneHalfExtent = 30, -- studs from zone center (floor 56 + curb)
+}
+
 -- Live Creator Hub catalog IDs. Add only products that are published and purchasable.
 GameConfig.StoreCatalog = {
 	Gamepasses = {
@@ -440,16 +464,128 @@ GameConfig.BlockThemes = {
 	Standard = {
 		Material = Enum.Material.SmoothPlastic,
 		TrimColor = Color3.fromRGB(72, 198, 255),
-		-- TODO: rbxassetid://... Paste the uploaded standard block print texture ID.
+		-- Wired: Map Material/StandardBlockGrid.png
 		PrintTexture = "rbxassetid://113421050140780",
 	},
 	VIPArchitect = {
 		Material = Enum.Material.Marble,
 		TrimColor = Color3.fromRGB(255, 208, 68),
-		-- TODO: rbxassetid://... Paste the uploaded VIP block print texture ID.
+		-- Wired: Map Material/VIPGoldMarble.png
 		PrintTexture = "rbxassetid://78531415039663",
 	},
 }
+
+-- Non-VFX uploaded assets (sky / SFX / music / icons / map prints). Local: ~/Desktop/rblxai-images/
+GameConfig.Assets = {
+	Sky = {
+		VibrantDay = {
+			SkyboxBk = "rbxassetid://74897052013329",
+			SkyboxDn = "rbxassetid://100903854156939",
+			SkyboxFt = "rbxassetid://81211383674704",
+			SkyboxLf = "rbxassetid://122367084204423",
+			SkyboxRt = "rbxassetid://73721425163057",
+			SkyboxUp = "rbxassetid://96448069865823",
+		},
+		MeteorChaos = {
+			SkyboxBk = "rbxassetid://85741871108301",
+			SkyboxDn = "rbxassetid://124377137789527",
+			SkyboxFt = "rbxassetid://73046030568651",
+			SkyboxLf = "rbxassetid://101854206438215",
+			SkyboxRt = "rbxassetid://103183569854192",
+			SkyboxUp = "rbxassetid://132989507812008",
+		},
+	},
+	SFX = {
+		MineHit = "rbxassetid://124854421472802",
+		MutationChime = "rbxassetid://109989262857431",
+		CourseClear = "rbxassetid://133709450138621",
+		ObbyPlacement = "rbxassetid://137318736970498",
+		EasterEgg = "rbxassetid://90608163689068",
+		Fail = "rbxassetid://138498271882776",
+		AnvilHammer = "rbxassetid://127411504543171",
+		BounceSpring = "rbxassetid://113816025440542",
+	},
+	Music = {
+		HubLoop = "rbxassetid://100061391613430",
+		ImpossibleTower = "rbxassetid://120480573337990",
+	},
+	ForgeRecipeIcons = {
+		WindUpdraftBlueprint = "rbxassetid://130802753674931",
+		GravityInverterBlueprint = "rbxassetid://126753233879980",
+		ChronoBootsRelic = "rbxassetid://111914742586706",
+	},
+	MapTextures = {
+		HazardCaution = "rbxassetid://137113713840399",
+		HubSandstoneTile = "rbxassetid://130623744938724",
+		MeadowStylizedGrass = "rbxassetid://111730978316777",
+		QuarryEmberRock = "rbxassetid://82620979101045",
+	},
+	QuarryIcons = {
+		Iron = "rbxassetid://134062500376093",
+		Titanium = "rbxassetid://100413500168475",
+		Obsidian = "rbxassetid://106429973131522",
+		MagmaCore = "rbxassetid://135626255620257",
+		FrostCrystal = "rbxassetid://133698003290321",
+		AetherShard = "rbxassetid://124757855799185",
+	},
+	Hud = {
+		TrophyBadge = "rbxassetid://92907396079522",
+		VerifiedArchitectBadge = "rbxassetid://92099412528331",
+	},
+	-- Studio folders under ReplicatedStorage.VFX (drop rblxai PlayVFX packs here)
+	VFX = {
+		MoltenOreBurst = "MoltenOreBurst", -- ore break / crit burst (player)
+		CourseClearFountain = "CourseClearFountain", -- own/guest clear (player)
+		SkyfallMeteor = "SkyfallMeteor", -- LowGravityMeteor / MeteorChaos arena (world+player)
+		WindUpdraftVortex = "WindUpdraftVortex", -- WindUpdraft piece / updraft touch (player)
+		TrailSummitPortal = "TrailSummitPortal", -- trail equip / summit egg (player)
+	},
+	-- Pasted Creator Hub Image / Mesh IDs for rblxai PlayVFX StringValue slots (numeric only)
+	VFXAssetIds = {
+		WindUpdraftVortex = {
+			["mesh-ring"] = "88511728067253",
+			["mesh-spiral"] = "130081613421113",
+			["star4"] = "84284761986869",
+			["streak-soft"] = "93440922973361",
+			-- Zip was incomplete for custom wind plates; map uploaded Default images here
+			["custom-wind-band"] = "135702138064724",
+			["custom-wind-wisp"] = "79215962467146",
+			["custom-gust-curl"] = "93440922973361", -- reuse streak-soft until a dedicated upload exists
+		},
+		TrailSummitPortal = {
+			["shockwave"] = "78065925770421",
+			["mesh-swirl"] = "103724309649729",
+			["glow-core"] = "71193273724245",
+			["spark"] = "131159039659909",
+			["beam-core"] = "110074547098302",
+			["dot"] = "125157569011818",
+			-- Incomplete custom plates: Default + sensible reuse
+			["custom-portal-void"] = "88323171715191",
+			["custom-vortex-arms"] = "110074547098302", -- beam-core
+			["custom-energy-ribbon"] = "110074547098302", -- beam-core
+			["custom-rune-ring"] = "71193273724245", -- glow-core
+			["custom-rune-glyphs"] = "131159039659909", -- spark
+		},
+	},
+}
+
+function GameConfig.IsLiveAssetId(assetId: string?): boolean
+	if type(assetId) ~= "string" or assetId == "" or assetId == "rbxassetid://0" then
+		return false
+	end
+	local numeric = string.match(assetId, "^rbxassetid://(%d+)$")
+	return numeric ~= nil and tonumber(numeric) ~= nil and tonumber(numeric) :: number > 0
+end
+
+-- Keep recipe Icon fields mirrored to Assets so Shop UI can read either path
+do
+	local icons = GameConfig.Assets.ForgeRecipeIcons
+	for recipeId, recipe in pairs(GameConfig.ForgeRecipes) do
+		if type(recipe) == "table" and type(icons[recipeId]) == "string" then
+			recipe.Icon = icons[recipeId]
+		end
+	end
+end
 
 local function buildIdMap(entries: { any }): { [string]: number }
 	local map: { [string]: number } = {}

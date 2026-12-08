@@ -10,17 +10,73 @@ local Workspace = game:GetService("Workspace")
 local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 local DataManager = require(script.Parent:WaitForChild("DataManager"))
+local SkyController = require(script.Parent:WaitForChild("SkyController"))
 
 local feedbackEvent = Remotes.GetEvent("ObbyFeedback")
 
--- 1. Lighting & Atmosphere (Bright, warm, high-contrast daylight)
+local function applyStudTexture(
+	part: BasePart,
+	textureId: string?,
+	studsPerTile: number?,
+	transparency: number?,
+	tint: Color3?
+)
+	if not GameConfig.IsLiveAssetId(textureId) then
+		return
+	end
+	local tile = studsPerTile or 12
+	local alpha = if transparency ~= nil then transparency else 0.42
+	local color = tint or Color3.fromRGB(255, 255, 255)
+	for _, face in ipairs({
+		Enum.NormalId.Top,
+		Enum.NormalId.Bottom,
+		Enum.NormalId.Front,
+		Enum.NormalId.Back,
+		Enum.NormalId.Left,
+		Enum.NormalId.Right,
+	}) do
+		local tex = Instance.new("Texture")
+		tex.Name = "MapPrint_" .. face.Name
+		tex.Texture = textureId :: string
+		tex.Face = face
+		tex.StudsPerTileU = tile
+		tex.StudsPerTileV = tile
+		tex.Transparency = alpha
+		tex.Color3 = color
+		tex.Parent = part
+	end
+end
+
+local function applySingleFaceTexture(
+	part: BasePart,
+	face: Enum.NormalId,
+	textureId: string?,
+	studsPerTile: number?,
+	transparency: number?,
+	tint: Color3?
+)
+	if not GameConfig.IsLiveAssetId(textureId) then
+		return
+	end
+	local tex = Instance.new("Texture")
+	tex.Name = "MapPrint_" .. face.Name
+	tex.Texture = textureId :: string
+	tex.Face = face
+	tex.StudsPerTileU = studsPerTile or 14
+	tex.StudsPerTileV = studsPerTile or 14
+	tex.Transparency = if transparency ~= nil then transparency else 0.38
+	tex.Color3 = tint or Color3.fromRGB(255, 255, 255)
+	tex.Parent = part
+end
+
+-- 1. Lighting & Atmosphere — warm daylight that softens zone contrast
 local function setupLighting()
 	-- Lighting.Technology is RobloxScript-only; leave Studio/place default (ShadowMap/Future).
-	Lighting.Ambient = Color3.fromRGB(95, 92, 118)
-	Lighting.OutdoorAmbient = Color3.fromRGB(145, 152, 175)
-	Lighting.Brightness = 2.4
-	Lighting.ClockTime = 14.2
-	Lighting.GeographicLatitude = 32.8
+	Lighting.Ambient = Color3.fromRGB(118, 112, 108)
+	Lighting.OutdoorAmbient = Color3.fromRGB(168, 162, 148)
+	Lighting.Brightness = 1.85
+	Lighting.ClockTime = 15.1
+	Lighting.GeographicLatitude = 28
 	Lighting.GlobalShadows = true
 
 	for _, child in ipairs(Lighting:GetChildren()) do
@@ -29,33 +85,31 @@ local function setupLighting()
 		end
 	end
 
-	-- Default Sky (no custom Skybox* asset IDs — invalid rbxassetids fail to load in Studio)
-	local sky = Instance.new("Sky")
-	sky.Name = "VibrantDaySky"
-	sky.Parent = Lighting
+	SkyController.ApplyVibrantDay()
 
 	local atmosphere = Instance.new("Atmosphere")
 	atmosphere.Name = "WorldAtmosphere"
-	atmosphere.Density = 0.22
-	atmosphere.Offset = 0.25
-	atmosphere.Color = Color3.fromRGB(235, 242, 255)
-	atmosphere.Decay = Color3.fromRGB(165, 190, 225)
-	atmosphere.Glare = 0.15
-	atmosphere.Haze = 0.6
+	atmosphere.Density = 0.28
+	atmosphere.Offset = 0.18
+	atmosphere.Color = Color3.fromRGB(232, 228, 218)
+	atmosphere.Decay = Color3.fromRGB(178, 168, 152)
+	atmosphere.Glare = 0.08
+	atmosphere.Haze = 1.05
 	atmosphere.Parent = Lighting
 
 	local bloom = Instance.new("BloomEffect")
 	bloom.Name = "WorldBloom"
-	bloom.Intensity = 0.28
-	bloom.Size = 18
-	bloom.Threshold = 1.15
+	bloom.Intensity = 0.16
+	bloom.Size = 14
+	bloom.Threshold = 1.35
 	bloom.Parent = Lighting
 
 	local colorCorrection = Instance.new("ColorCorrectionEffect")
 	colorCorrection.Name = "WorldColorGrade"
-	colorCorrection.Saturation = 0.18
-	colorCorrection.Contrast = 0.12
-	colorCorrection.TintColor = Color3.fromRGB(255, 250, 242)
+	colorCorrection.Saturation = 0.04
+	colorCorrection.Contrast = 0.04
+	colorCorrection.Brightness = 0.02
+	colorCorrection.TintColor = Color3.fromRGB(255, 248, 236)
 	colorCorrection.Parent = Lighting
 end
 
@@ -85,15 +139,62 @@ local function makePart(
 	return part
 end
 
+local function makeZoneCurbRing(
+	parent: Instance,
+	namePrefix: string,
+	center: CFrame,
+	floorSize: Vector3,
+	curbHeight: number,
+	curbThickness: number,
+	color: Color3
+)
+	local halfX = floorSize.X * 0.5
+	local halfZ = floorSize.Z * 0.5
+	local y = curbHeight * 0.5
+	local north = makePart(
+		parent,
+		namePrefix .. "_CurbN",
+		Vector3.new(floorSize.X + curbThickness * 2, curbHeight, curbThickness),
+		center * CFrame.new(0, y, -halfZ - curbThickness * 0.5),
+		color,
+		Enum.Material.Slate
+	)
+	local south = makePart(
+		parent,
+		namePrefix .. "_CurbS",
+		Vector3.new(floorSize.X + curbThickness * 2, curbHeight, curbThickness),
+		center * CFrame.new(0, y, halfZ + curbThickness * 0.5),
+		color,
+		Enum.Material.Slate
+	)
+	local east = makePart(
+		parent,
+		namePrefix .. "_CurbE",
+		Vector3.new(curbThickness, curbHeight, floorSize.Z),
+		center * CFrame.new(halfX + curbThickness * 0.5, y, 0),
+		color,
+		Enum.Material.Slate
+	)
+	local west = makePart(
+		parent,
+		namePrefix .. "_CurbW",
+		Vector3.new(curbThickness, curbHeight, floorSize.Z),
+		center * CFrame.new(-halfX - curbThickness * 0.5, y, 0),
+		color,
+		Enum.Material.Slate
+	)
+	return { north, south, east, west }
+end
+
 local function makeSign(parent: Instance, name: string, position: Vector3, title: string, subtitle: string, accent: Color3)
 	local anchor = makePart(parent, name .. "_SignAnchor", Vector3.new(1, 1, 1), CFrame.new(position), accent, Enum.Material.Neon, true, false, 1)
 
 	local billboard = Instance.new("BillboardGui")
 	billboard.Name = name .. "_Label"
-	billboard.Size = UDim2.fromOffset(240, 68)
-	billboard.StudsOffset = Vector3.new(0, 4, 0)
+	billboard.Size = UDim2.fromOffset(210, 58)
+	billboard.StudsOffset = Vector3.new(0, 3.4, 0)
 	billboard.AlwaysOnTop = false
-	billboard.MaxDistance = 140
+	billboard.MaxDistance = 55
 	billboard.Parent = anchor
 
 	local frame = Instance.new("Frame")
@@ -172,10 +273,10 @@ local function addZoneSignOnPart(parent: BasePart, title: string, subtitle: stri
 
 	local gui = Instance.new("BillboardGui")
 	gui.Name = "ZoneBanner"
-	gui.Size = UDim2.fromOffset(230, 58)
-	gui.StudsOffset = Vector3.new(0, 5, 0)
+	gui.Size = UDim2.fromOffset(200, 50)
+	gui.StudsOffset = Vector3.new(0, 3.8, 0)
 	gui.AlwaysOnTop = false
-	gui.MaxDistance = maxDist or 45
+	gui.MaxDistance = maxDist or 28
 	gui.Parent = parent
 
 	local bg = Instance.new("Frame")
@@ -237,7 +338,8 @@ local function attachLaneHeader(obbyFolder: Instance)
 				child,
 				ownerName:upper() .. "'S LANE",
 				subtitle,
-				if count > 0 then Color3.fromRGB(105, 240, 145) else Color3.fromRGB(185, 195, 210)
+				if count > 0 then Color3.fromRGB(105, 240, 145) else Color3.fromRGB(185, 195, 210),
+				55
 			)
 		end
 	end
@@ -273,17 +375,24 @@ local function buildWorldZones()
 	meadow.Name = "MeadowBase"
 	meadow.Parent = root
 
-	makePart(
+	local mapTex = if type(GameConfig.Assets) == "table" then GameConfig.Assets.MapTextures else nil
+	local meadowTex = if type(mapTex) == "table" then mapTex.MeadowStylizedGrass else nil
+	local hubTex = if type(mapTex) == "table" then mapTex.HubSandstoneTile else nil
+	local quarryTex = if type(mapTex) == "table" then mapTex.QuarryEmberRock else nil
+	local hazardTex = if type(mapTex) == "table" then mapTex.HazardCaution else nil
+
+	local turf = makePart(
 		meadow,
 		"SunlitTurf",
 		Vector3.new(420, 4, 420),
 		CFrame.new(0, -2.5, 0),
-		Color3.fromRGB(92, 186, 98),
+		Color3.fromRGB(118, 168, 112),
 		Enum.Material.Grass
 	)
+	applySingleFaceTexture(turf, Enum.NormalId.Top, meadowTex, 28, 0.48, Color3.fromRGB(210, 230, 190))
 
 	-- Path connecting Hub (0,0,0) -> Quarry (-110,0,-40)
-	makePart(
+	local quarryPath = makePart(
 		meadow,
 		"QuarryPath",
 		Vector3.new(115, 0.6, 14),
@@ -291,9 +400,10 @@ local function buildWorldZones()
 		Color3.fromRGB(224, 193, 134),
 		Enum.Material.Sandstone
 	)
+	applySingleFaceTexture(quarryPath, Enum.NormalId.Top, hubTex, 14, 0.4, Color3.fromRGB(245, 228, 190))
 
 	-- Path connecting Hub (0,0,0) -> Gym (110,0,-40)
-	makePart(
+	local gymPath = makePart(
 		meadow,
 		"GymPath",
 		Vector3.new(115, 0.6, 14),
@@ -301,9 +411,10 @@ local function buildWorldZones()
 		Color3.fromRGB(224, 193, 134),
 		Enum.Material.Sandstone
 	)
+	applySingleFaceTexture(gymPath, Enum.NormalId.Top, hubTex, 14, 0.4, Color3.fromRGB(245, 228, 190))
 
 	-- Path toward Obby lanes (+X)
-	makePart(
+	local arenaPath = makePart(
 		meadow,
 		"ArenaPath",
 		Vector3.new(90, 0.6, 14),
@@ -311,17 +422,22 @@ local function buildWorldZones()
 		Color3.fromRGB(224, 193, 134),
 		Enum.Material.Sandstone
 	)
+	applySingleFaceTexture(arenaPath, Enum.NormalId.Top, hubTex, 14, 0.4, Color3.fromRGB(245, 228, 190))
 
 	-- 2. HUB PLAZA (Warm Sandstone + Gold Trim)
 	local hub = Instance.new("Folder")
 	hub.Name = "HubPlaza"
 	hub.Parent = root
 
-	makePart(hub, "PlazaFloor", Vector3.new(68, 1.2, 68), CFrame.new(0, -0.4, 0), Color3.fromRGB(236, 206, 148), Enum.Material.Sandstone)
-	makePart(hub, "GoldTrimNorth", Vector3.new(70, 0.8, 2), CFrame.new(0, 0.1, -34), Color3.fromRGB(255, 196, 54), Enum.Material.Neon)
-	makePart(hub, "GoldTrimSouth", Vector3.new(70, 0.8, 2), CFrame.new(0, 0.1, 34), Color3.fromRGB(255, 196, 54), Enum.Material.Neon)
-	makePart(hub, "GoldTrimEast", Vector3.new(2, 0.8, 70), CFrame.new(34, 0.1, 0), Color3.fromRGB(255, 196, 54), Enum.Material.Neon)
-	makePart(hub, "GoldTrimWest", Vector3.new(2, 0.8, 70), CFrame.new(-34, 0.1, 0), Color3.fromRGB(255, 196, 54), Enum.Material.Neon)
+	local plazaFloor = makePart(hub, "PlazaFloor", Vector3.new(68, 1.2, 68), CFrame.new(0, -0.4, 0), Color3.fromRGB(214, 188, 142), Enum.Material.Sandstone)
+	applySingleFaceTexture(plazaFloor, Enum.NormalId.Top, hubTex, 12, 0.35, Color3.fromRGB(255, 236, 200))
+	local trimN = makePart(hub, "GoldTrimNorth", Vector3.new(70, 0.8, 2), CFrame.new(0, 0.1, -34), Color3.fromRGB(214, 168, 72), Enum.Material.Metal)
+	local trimS = makePart(hub, "GoldTrimSouth", Vector3.new(70, 0.8, 2), CFrame.new(0, 0.1, 34), Color3.fromRGB(214, 168, 72), Enum.Material.Metal)
+	local trimE = makePart(hub, "GoldTrimEast", Vector3.new(2, 0.8, 70), CFrame.new(34, 0.1, 0), Color3.fromRGB(214, 168, 72), Enum.Material.Metal)
+	local trimW = makePart(hub, "GoldTrimWest", Vector3.new(2, 0.8, 70), CFrame.new(-34, 0.1, 0), Color3.fromRGB(214, 168, 72), Enum.Material.Metal)
+	for _, trim in ipairs({ trimN, trimS, trimE, trimW }) do
+		applyStudTexture(trim, hazardTex, 6, 0.55, Color3.fromRGB(255, 220, 140))
+	end
 
 	makePart(hub, "FountainRim", Vector3.new(14, 1.6, 14), CFrame.new(0, 0.5, -14), Color3.fromRGB(245, 240, 228), Enum.Material.Marble)
 	makePart(hub, "FountainWater", Vector3.new(11, 1.2, 11), CFrame.new(0, 0.6, -14), Color3.fromRGB(58, 184, 245), Enum.Material.Glass, true, false, 0.25)
@@ -380,10 +496,15 @@ local function buildWorldZones()
 	quarry.Parent = root
 
 	local quarryCenter = CFrame.new(-110, 0, -40)
-	makePart(quarry, "QuarryFloor", Vector3.new(56, 1.4, 56), quarryCenter * CFrame.new(0, -0.3, 0), Color3.fromRGB(68, 74, 92), Enum.Material.Slate)
-	makePart(quarry, "QuarryBackWall", Vector3.new(56, 26, 5), quarryCenter * CFrame.new(0, 12.5, -26), Color3.fromRGB(52, 56, 72), Enum.Material.Rock)
-	makePart(quarry, "QuarryLavaTrim", Vector3.new(54, 0.7, 1.2), quarryCenter * CFrame.new(0, 0.2, -23.2), Color3.fromRGB(255, 118, 36), Enum.Material.Neon)
-	makeSign(quarry, "QuarrySign", quarryCenter.Position + Vector3.new(0, 6, 16), "EMBER QUARRY", "Iron • Titanium • Obsidian • Hidden Cave", Color3.fromRGB(255, 118, 36))
+	local quarryFloorSize = Vector3.new(56, 1.4, 56)
+	local quarryFloor = makePart(quarry, "QuarryFloor", quarryFloorSize, quarryCenter * CFrame.new(0, -0.3, 0), Color3.fromRGB(96, 92, 88), Enum.Material.Slate)
+	applySingleFaceTexture(quarryFloor, Enum.NormalId.Top, quarryTex, 16, 0.5, Color3.fromRGB(200, 170, 145))
+	makeZoneCurbRing(quarry, "Quarry", quarryCenter * CFrame.new(0, -0.3, 0), quarryFloorSize, 1.1, 1.6, Color3.fromRGB(122, 112, 98))
+	local quarryWall = makePart(quarry, "QuarryBackWall", Vector3.new(56, 26, 5), quarryCenter * CFrame.new(0, 12.5, -26), Color3.fromRGB(88, 84, 80), Enum.Material.Rock)
+	applyStudTexture(quarryWall, quarryTex, 14, 0.52, Color3.fromRGB(190, 160, 140))
+	local quarryLavaTrim = makePart(quarry, "QuarryLavaTrim", Vector3.new(54, 0.7, 1.2), quarryCenter * CFrame.new(0, 0.2, -23.2), Color3.fromRGB(210, 118, 64), Enum.Material.Metal)
+	applyStudTexture(quarryLavaTrim, hazardTex, 5, 0.45, Color3.fromRGB(255, 190, 120))
+	makeSign(quarry, "QuarrySign", quarryCenter.Position + Vector3.new(0, 6, 16), "EMBER QUARRY", "Iron • Titanium • Obsidian • Hidden Cave", Color3.fromRGB(210, 128, 64))
 
 	makePart(
 		quarry,
@@ -427,21 +548,36 @@ local function buildWorldZones()
 			Pos = (quarryCenter * CFrame.new(8, 2.5, 6)).Position,
 		},
 	}
+	local quarryIcons = if type(GameConfig.Assets) == "table" then GameConfig.Assets.QuarryIcons else nil
+	local rockOreType: { [string]: string } = {
+		IronRock = "Iron",
+		TitaniumRock = "Titanium",
+		ObsidianRock = "Obsidian",
+	}
 	for rockName, meta in pairs(oreMeta) do
 		local rock = Workspace:FindFirstChild(rockName)
+		local targetPart: BasePart? = nil
 		if rock and rock:IsA("BasePart") then
 			rock.Position = meta.Pos
-			addZoneSignOnPart(rock, meta.Label, meta.Sub, meta.Color, 48)
+			targetPart = rock
+			addZoneSignOnPart(rock, meta.Label, meta.Sub, meta.Color, 26)
 		elseif rock and rock:IsA("Model") then
 			rock:PivotTo(CFrame.new(meta.Pos))
 			local primary = rock.PrimaryPart or rock:FindFirstChildWhichIsA("BasePart")
 			if primary then
-				addZoneSignOnPart(primary, meta.Label, meta.Sub, meta.Color, 48)
+				targetPart = primary
+				addZoneSignOnPart(primary, meta.Label, meta.Sub, meta.Color, 26)
 			end
+		end
+		local oreKey = rockOreType[rockName]
+		local iconId = if oreKey and type(quarryIcons) == "table" then quarryIcons[oreKey] else nil
+		if targetPart and GameConfig.IsLiveAssetId(iconId) then
+			applyStudTexture(targetPart, iconId, 5, 0.35, Color3.fromRGB(245, 240, 230))
 		end
 	end
 
 	-- Scavenged / elemental MineNodes (Hardwood, ScrapGears, MagmaCore, FrostCrystal)
+
 	local function placeMaterialNode(
 		folder: Instance,
 		name: string,
@@ -456,7 +592,11 @@ local function buildWorldZones()
 		local node = makePart(folder, name, size, cf, color, material)
 		node:SetAttribute("OreType", oreType)
 		CollectionService:AddTag(node, "MineNode")
-		addZoneSignOnPart(node, label, sub, color, 48)
+		addZoneSignOnPart(node, label, sub, color, 26)
+		local iconId = if type(quarryIcons) == "table" then quarryIcons[oreType] else nil
+		if GameConfig.IsLiveAssetId(iconId) then
+			applyStudTexture(node, iconId, 5, 0.35, Color3.fromRGB(245, 240, 230))
+		end
 	end
 
 	placeMaterialNode(
@@ -510,14 +650,16 @@ local function buildWorldZones()
 	gym.Parent = root
 
 	local gymCenter = CFrame.new(110, 0, -40)
-	makePart(gym, "GymFloor", Vector3.new(56, 1.4, 56), gymCenter * CFrame.new(0, -0.3, 0), Color3.fromRGB(46, 50, 64), Enum.Material.Cobblestone)
-	makePart(gym, "GymCrimsonBorder", Vector3.new(56, 0.8, 2), gymCenter * CFrame.new(0, 0.2, -26), Color3.fromRGB(235, 64, 88), Enum.Material.Neon)
-	makeSign(gym, "GymSign", gymCenter.Position + Vector3.new(0, 6, 16), "IRON FORGE GYM", "Upper • Lower • Cardio • Sky Climb", Color3.fromRGB(235, 64, 88))
+	local gymFloorSize = Vector3.new(56, 1.4, 56)
+	makePart(gym, "GymFloor", gymFloorSize, gymCenter * CFrame.new(0, -0.3, 0), Color3.fromRGB(72, 74, 82), Enum.Material.Cobblestone)
+	makeZoneCurbRing(gym, "Gym", gymCenter * CFrame.new(0, -0.3, 0), gymFloorSize, 1.1, 1.6, Color3.fromRGB(118, 96, 92))
+	makePart(gym, "GymCrimsonBorder", Vector3.new(56, 0.7, 1.4), gymCenter * CFrame.new(0, 0.2, -26), Color3.fromRGB(178, 78, 88), Enum.Material.Metal)
+	makeSign(gym, "GymSign", gymCenter.Position + Vector3.new(0, 6, 16), "IRON FORGE GYM", "Upper • Lower • Cardio • Sky Climb", Color3.fromRGB(210, 96, 108))
 
 	local stations = {
-		{ X = -12, Title = "DUMBBELL RACK", Sub = "[1] Craft  |  [2] Train Upper", Color = Color3.fromRGB(255, 130, 75) },
-		{ X = 0, Title = "SQUAT RACK", Sub = "[3] Craft  |  [4] Train Lower", Color = Color3.fromRGB(255, 185, 65) },
-		{ X = 12, Title = "CARDIO TRACK", Sub = "[5] Craft  |  [6] Train Cardio", Color = Color3.fromRGB(95, 230, 150) },
+		{ X = -12, Title = "DUMBBELL RACK", Sub = "[1] Craft  |  [2] Train Upper", Color = Color3.fromRGB(230, 140, 95) },
+		{ X = 0, Title = "SQUAT RACK", Sub = "[3] Craft  |  [4] Train Lower", Color = Color3.fromRGB(230, 180, 95) },
+		{ X = 12, Title = "CARDIO TRACK", Sub = "[5] Craft  |  [6] Train Cardio", Color = Color3.fromRGB(110, 200, 150) },
 	}
 	for _, st in ipairs(stations) do
 		makePart(
@@ -536,7 +678,7 @@ local function buildWorldZones()
 			st.Color,
 			Enum.Material.Metal
 		)
-		addZoneSignOnPart(prop, st.Title, st.Sub, st.Color)
+		addZoneSignOnPart(prop, st.Title, st.Sub, st.Color, 28)
 	end
 
 	for stepIdx = 1, 6 do

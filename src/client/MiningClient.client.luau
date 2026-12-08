@@ -8,14 +8,46 @@ local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 
 local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
 local camera = workspace.CurrentCamera
 local mineEvent = Remotes.GetEvent("MineNode")
 local feedbackEvent = Remotes.GetEvent("MiningFeedback")
 
+local SWING_COOLDOWN = tonumber(GameConfig.Mining.SwingCooldown) or 0.35
+local WEAK_SPOT_WINDOW = tonumber(GameConfig.Mining.WeakSpotWindow) or 1.4
 local lastSwing = 0
+local activeWeakSpot: {
+	NodeId: string,
+	Ring: BasePart,
+	ExpiresAt: number,
+	Token: number,
+}? = nil
+local weakSpotToken = 0
+
+local toastBus = playerGui:FindFirstChild("ForgeToastBus") :: BindableEvent?
+if not toastBus then
+	toastBus = Instance.new("BindableEvent")
+	toastBus.Name = "ForgeToastBus"
+	toastBus.Parent = playerGui
+end
+
+local juiceBus = playerGui:FindFirstChild("ForgeJuiceBus") :: BindableEvent?
+if not juiceBus then
+	juiceBus = Instance.new("BindableEvent")
+	juiceBus.Name = "ForgeJuiceBus"
+	juiceBus.Parent = playerGui
+end
+
+local function notify(message: string, color: Color3?)
+	if toastBus then
+		toastBus:Fire(message, color or Color3.fromRGB(255, 185, 95))
+	end
+end
 
 local function playHitShake()
-	if not camera then return end
+	if not camera then
+		return
+	end
 	local original = camera.CFrame
 	camera.CFrame = original * CFrame.new(math.random(-10, 10) * 0.015, math.random(-10, 10) * 0.015, 0)
 end
@@ -42,12 +74,144 @@ local function findNodeById(nodeId: string): BasePart?
 	return nil
 end
 
+local function clearWeakSpot()
+	if activeWeakSpot and activeWeakSpot.Ring.Parent then
+		activeWeakSpot.Ring:Destroy()
+	end
+	activeWeakSpot = nil
+end
+
+local function spawnWeakSpotRing(part: BasePart, nodeId: string)
+	clearWeakSpot()
+	weakSpotToken += 1
+	local token = weakSpotToken
+
+	local ring = Instance.new("Part")
+	ring.Name = "OreWeakSpotRing"
+	ring.Shape = Enum.PartType.Cylinder
+	ring.Material = Enum.Material.Neon
+	ring.Color = Color3.fromRGB(255, 220, 70)
+	ring.Transparency = 0.25
+	ring.Anchored = true
+	ring.CanCollide = false
+	ring.CanQuery = false
+	ring.CanTouch = false
+	ring.CastShadow = false
+	local faceSize = math.max(part.Size.X, part.Size.Z)
+	ring.Size = Vector3.new(0.35, faceSize * 0.72, faceSize * 0.72)
+	ring.CFrame = CFrame.new(part.Position + Vector3.new(0, part.Size.Y * 0.55, 0)) * CFrame.Angles(0, 0, math.rad(90))
+	ring.Parent = workspace
+
+	local gui = Instance.new("BillboardGui")
+	gui.Name = "WeakSpotPulse"
+	gui.Size = UDim2.fromOffset(54, 54)
+	gui.AlwaysOnTop = true
+	gui.MaxDistance = 40
+	gui.Parent = ring
+
+	local disc = Instance.new("Frame")
+	disc.Size = UDim2.fromScale(1, 1)
+	disc.BackgroundColor3 = Color3.fromRGB(255, 230, 90)
+	disc.BackgroundTransparency = 0.35
+	disc.BorderSizePixel = 0
+	disc.Parent = gui
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(1, 0)
+	corner.Parent = disc
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.fromRGB(255, 255, 180)
+	stroke.Thickness = 2
+	stroke.Parent = disc
+
+	activeWeakSpot = {
+		NodeId = nodeId,
+		Ring = ring,
+		ExpiresAt = os.clock() + WEAK_SPOT_WINDOW,
+		Token = token,
+	}
+
+	TweenService:Create(ring, TweenInfo.new(WEAK_SPOT_WINDOW, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+		Transparency = 0.85,
+		Size = Vector3.new(0.2, faceSize * 0.45, faceSize * 0.45),
+	}):Play()
+	TweenService:Create(disc, TweenInfo.new(WEAK_SPOT_WINDOW, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+		BackgroundTransparency = 1,
+		Size = UDim2.fromScale(1.35, 1.35),
+	}):Play()
+
+	task.delay(WEAK_SPOT_WINDOW + 0.05, function()
+		if activeWeakSpot and activeWeakSpot.Token == token then
+			clearWeakSpot()
+		elseif ring.Parent then
+			ring:Destroy()
+		end
+	end)
+end
+
+local function spawnWorldPrompt(worldPos: Vector3, text: string, color: Color3)
+	local anchor = Instance.new("Part")
+	anchor.Name = "MineWorldPrompt"
+	anchor.Anchored = true
+	anchor.CanCollide = false
+	anchor.CanQuery = false
+	anchor.CanTouch = false
+	anchor.Transparency = 1
+	anchor.Size = Vector3.new(0.2, 0.2, 0.2)
+	anchor.Position = worldPos + Vector3.new(0, 2.4, 0)
+	anchor.Parent = workspace
+
+	local gui = Instance.new("BillboardGui")
+	gui.Name = "PromptGui"
+	gui.Size = UDim2.fromOffset(180, 36)
+	gui.StudsOffset = Vector3.new(0, 0, 0)
+	gui.AlwaysOnTop = true
+	gui.MaxDistance = 40
+	gui.Parent = anchor
+
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.fromScale(1, 1)
+	label.BackgroundColor3 = Color3.fromRGB(18, 22, 30)
+	label.BackgroundTransparency = 0.25
+	label.BorderSizePixel = 0
+	label.Font = Enum.Font.GothamBlack
+	label.TextSize = 16
+	label.TextColor3 = color
+	label.Text = text
+	label.Parent = gui
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 8)
+	corner.Parent = label
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = color
+	stroke.Thickness = 1.4
+	stroke.Parent = label
+
+	local rise = TweenService:Create(anchor, TweenInfo.new(0.85, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Position = anchor.Position + Vector3.new(0, 2.2, 0),
+	})
+	local fade = TweenService:Create(label, TweenInfo.new(0.85, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+		TextTransparency = 1,
+		BackgroundTransparency = 1,
+	})
+	rise:Play()
+	fade:Play()
+	task.delay(0.9, function()
+		if anchor.Parent then
+			anchor:Destroy()
+		end
+	end)
+end
+
 local function trySwingAtScreenPosition(screenPos: Vector2)
 	local now = os.clock()
-	if (now - lastSwing) < GameConfig.Mining.SwingCooldown then
+	if (now - lastSwing) < SWING_COOLDOWN then
 		return
 	end
-	if not camera then return end
+	if not camera then
+		return
+	end
 
 	local ray = camera:ScreenPointToRay(screenPos.X, screenPos.Y)
 	local params = RaycastParams.new()
@@ -63,11 +227,25 @@ local function trySwingAtScreenPosition(screenPos: Vector2)
 
 	local hitPart = result.Instance
 	local nodeId = hitPart:GetAttribute("NodeId")
+
+	-- Match server cadence: consume local cooldown on any material strike attempt
+	lastSwing = now
+	playHitShake()
+
 	if type(nodeId) == "string" and hitPart:GetAttribute("IsDepleted") ~= true then
-		lastSwing = now
-		playHitShake()
 		pulsePart(hitPart)
 		mineEvent:FireServer(nodeId)
+		return
+	end
+
+	-- Non-ore / depleted surface: muted stone tap
+	if juiceBus then
+		juiceBus:Fire("MineMiss")
+	end
+	if hitPart:GetAttribute("IsDepleted") == true then
+		notify("Vein regenerating…", Color3.fromRGB(180, 200, 220))
+	else
+		notify("No ore here — aim at glowing veins", Color3.fromRGB(255, 175, 105))
 	end
 end
 
@@ -80,15 +258,54 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 	end
 end)
 
-feedbackEvent.OnClientEvent:Connect(function(kind: string, nodeId: string, arg1: any, arg2: any, arg3: any)
+feedbackEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any, arg3: any, arg4: any, arg5: any)
 	if kind == "Hit" then
+		local nodeId = tostring(arg1)
+		local combo = math.max(1, math.floor(tonumber(arg4) or 1))
 		local part = findNodeById(nodeId)
 		if part then
 			pulsePart(part)
+			spawnWeakSpotRing(part, nodeId)
+			if combo >= 2 then
+				spawnWorldPrompt(part.Position, ("+CRIT x%d!"):format(combo), Color3.fromRGB(255, 230, 90))
+			end
+		end
+		if juiceBus then
+			juiceBus:Fire("Mine", combo)
 		end
 	elseif kind == "Broke" then
-		print(("[Forge Your Obby] Mined +%d %s (%s)"):format(tonumber(arg2) or 1, tostring(arg1), tostring(arg3)))
+		-- Broke, nodeId, oreType, finalYield, mutation, combo
+		local combo = math.max(1, math.floor(tonumber(arg5) or 1))
+		clearWeakSpot()
+		local part = findNodeById(tostring(arg1))
+		if part and combo >= 2 then
+			spawnWorldPrompt(part.Position, ("+CRIT x%d!"):format(combo), Color3.fromRGB(255, 210, 70))
+		end
+		notify(("Mined +%d %s"):format(tonumber(arg3) or 1, tostring(arg2)), Color3.fromRGB(125, 240, 165))
+		if juiceBus then
+			juiceBus:Fire("Mine", combo)
+		end
 	elseif kind == "TooWeak" then
-		warn(("[Forge Your Obby] Need Upper stat %d to mine this vein!"):format(tonumber(arg1) or 0))
+		local nodeId = tostring(arg1)
+		local req = math.max(0, math.floor(tonumber(arg2) or 0))
+		local part = findNodeById(nodeId)
+		local promptPos = if part then part.Position else nil
+		local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if not promptPos and root then
+			promptPos = root.Position
+		end
+		if promptPos then
+			spawnWorldPrompt(promptPos, ("Need Upper %d"):format(req), Color3.fromRGB(255, 140, 120))
+		end
+		notify(("Need Upper %d to mine this vein"):format(req), Color3.fromRGB(255, 140, 120))
+	elseif kind == "TooFar" then
+		notify("Move closer to strike", Color3.fromRGB(255, 185, 95))
+	elseif kind == "Miss" then
+		local reason = tostring(arg1)
+		if reason == "depleted" then
+			notify("Vein regenerating…", Color3.fromRGB(180, 200, 220))
+		elseif reason == "busy" then
+			notify("Wait for save…", Color3.fromRGB(200, 200, 210))
+		end
 	end
 end)

@@ -7,29 +7,40 @@ local SoundService = game:GetService("SoundService")
 local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
+local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 
 local LocalPlayer = Players.LocalPlayer
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 local miningFeedback = Remotes.GetEvent("MiningFeedback")
 local obbyFeedback = Remotes.GetEvent("ObbyFeedback")
 
+local juiceBus = PlayerGui:FindFirstChild("ForgeJuiceBus") :: BindableEvent?
+if not juiceBus then
+	juiceBus = Instance.new("BindableEvent")
+	juiceBus.Name = "ForgeJuiceBus"
+	juiceBus.Parent = PlayerGui
+end
+
+local assetSfx = if type(GameConfig.Assets) == "table" and type(GameConfig.Assets.SFX) == "table"
+	then GameConfig.Assets.SFX
+	else {}
+
 local SFX_IDS = {
-	-- TODO: rbxassetid://... Paste the uploaded mine-hit SFX ID.
-	MineHit = "rbxassetid://124854421472802",
-	-- TODO: rbxassetid://... Paste the uploaded mutation-chime SFX ID.
-	MutationChime = "rbxassetid://109989262857431",
-	-- TODO: rbxassetid://... Paste the uploaded course-clear SFX ID.
-	CourseClear = "rbxassetid://133709450138621",
-	-- TODO: rbxassetid://... Paste the uploaded easter-egg SFX ID.
-	EasterEgg = "rbxassetid://0",
-	-- TODO: rbxassetid://... Paste the uploaded fail SFX ID.
-	Fail = "rbxassetid://0",
+	MineHit = tostring(assetSfx.MineHit or "rbxassetid://0"),
+	MutationChime = tostring(assetSfx.MutationChime or "rbxassetid://0"),
+	CourseClear = tostring(assetSfx.CourseClear or "rbxassetid://0"),
+	EasterEgg = tostring(assetSfx.EasterEgg or "rbxassetid://0"),
+	Fail = tostring(assetSfx.Fail or "rbxassetid://0"),
+	ObbyPlacement = tostring(assetSfx.ObbyPlacement or "rbxassetid://0"),
+	BounceSpring = tostring(assetSfx.BounceSpring or "rbxassetid://0"),
+	AnvilHammer = tostring(assetSfx.AnvilHammer or "rbxassetid://0"),
 }
 
 local inActiveRun = false
 
 local function playOneShot(soundId: string, volume: number, pitchMin: number, pitchMax: number)
-	if soundId == "" or soundId == "rbxassetid://0" then
+	if not GameConfig.IsLiveAssetId(soundId) then
 		return
 	end
 	local lo = math.floor(pitchMin * 100)
@@ -50,15 +61,11 @@ local function playOneShot(soundId: string, volume: number, pitchMin: number, pi
 		end
 	end)
 	sound:Play()
-	task.delay(0.35, function()
-		if sound.Parent and not sound.IsPlaying and not sound.IsLoaded then
-			warn("[FeedbackJuice] SFX not loaded yet:", soundId)
-		end
-	end)
+	-- Non-live / rbxassetid://0 never reach here (IsLiveAssetId gate above).
+	-- Soft-fail silently if a live asset is slow to stream — no warn spam at runtime.
 	sound.Ended:Once(function()
 		sound:Destroy()
 	end)
-	-- Safety destroy if Ended never fires (stream fail)
 	task.delay(6, function()
 		if sound.Parent then
 			sound:Destroy()
@@ -87,10 +94,30 @@ local function pulseCameraFov(peakFov: number, duration: number)
 	end)
 end
 
-local function onJuice(category: string)
+local function playMineHit(combo: number?)
+	local streak = math.max(1, math.floor(tonumber(combo) or 1))
+	local pitchStep = tonumber(GameConfig.Mining.ComboPitchPerStack) or 0.04
+	local pitch = 1.0 + (streak - 1) * pitchStep
+	-- Narrow random window around the combo pitch so streaks read clearly
+	playOneShot(SFX_IDS.MineHit, 0.55 + math.min(0.2, (streak - 1) * 0.03), pitch - 0.02, pitch + 0.02)
+	pulseCameraFov(72 + math.min(4, streak), 0.14)
+end
+
+local function onJuice(category: string, combo: number?)
 	if category == "Mine" then
-		playOneShot(SFX_IDS.MineHit, 0.55, 0.92, 1.08)
-		pulseCameraFov(72, 0.14)
+		playMineHit(combo)
+	elseif category == "MineMiss" then
+		-- Soft muted/pitched-down clink for blocked / non-ore swings
+		playOneShot(SFX_IDS.MineHit, 0.28, 0.62, 0.72)
+		pulseCameraFov(69, 0.1)
+	elseif category == "MineWeak" then
+		-- Pitched-down metallic clink; Fail SFX if available as secondary weight
+		if GameConfig.IsLiveAssetId(SFX_IDS.Fail) then
+			playOneShot(SFX_IDS.Fail, 0.28, 0.68, 0.8)
+		else
+			playOneShot(SFX_IDS.MineHit, 0.3, 0.55, 0.68)
+		end
+		pulseCameraFov(68, 0.12)
 	elseif category == "Mutation" then
 		playOneShot(SFX_IDS.MutationChime, 0.75, 1.0, 1.05)
 		pulseCameraFov(74, 0.22)
@@ -103,6 +130,13 @@ local function onJuice(category: string)
 	elseif category == "Fail" then
 		playOneShot(SFX_IDS.Fail, 0.4, 0.75, 0.85)
 		pulseCameraFov(68, 0.18)
+	elseif category == "ObbyPlacement" then
+		playOneShot(SFX_IDS.ObbyPlacement, 0.6, 0.96, 1.05)
+		pulseCameraFov(71, 0.1)
+	elseif category == "Bounce" then
+		playOneShot(SFX_IDS.BounceSpring, 0.55, 0.95, 1.08)
+	elseif category == "Anvil" then
+		playOneShot(SFX_IDS.AnvilHammer, 0.55, 0.94, 1.04)
 	end
 end
 
@@ -114,17 +148,30 @@ local function failActiveRun()
 	onJuice("Fail")
 end
 
-miningFeedback.OnClientEvent:Connect(function(kind: any, _nodeId: any, _arg1: any, _arg2: any, mutation: any)
+miningFeedback.OnClientEvent:Connect(function(kind: any, _arg1: any, _arg2: any, _arg3: any, arg4: any, arg5: any)
 	if kind == "Hit" then
-		onJuice("Mine")
+		-- Hit payload: nodeId, hp, maxHp, combo — MiningClient also fires juiceBus; skip double SFX here
+		return
 	elseif kind == "Broke" then
-		onJuice("Mine")
-		local mutName = tostring(mutation or "")
+		-- Broke payload: nodeId, oreType, yield, mutation, combo — MiningClient fires Mine juice
+		local mutName = tostring(arg4 or "")
 		if mutName ~= "" and mutName ~= "Normal" and mutName ~= "Standard" then
 			onJuice("Mutation")
 		end
+	elseif kind == "TooWeak" then
+		onJuice("MineWeak")
+	elseif kind == "TooFar" or kind == "Miss" then
+		onJuice("MineMiss")
 	end
 end)
+
+if juiceBus then
+	juiceBus.Event:Connect(function(category: any, combo: any)
+		if type(category) == "string" and category ~= "" then
+			onJuice(category, if type(combo) == "number" then combo else nil)
+		end
+	end)
+end
 
 obbyFeedback.OnClientEvent:Connect(function(kind: any, ...: any)
 	local args = { ... }
@@ -135,15 +182,17 @@ obbyFeedback.OnClientEvent:Connect(function(kind: any, ...: any)
 		onJuice("CourseClear")
 	elseif kind == "EasterEgg" then
 		onJuice("EasterEgg")
+	elseif kind == "PiecePlaced" then
+		onJuice("ObbyPlacement")
+	elseif kind == "BouncePad" then
+		onJuice("Bounce")
 	elseif kind == "Clear rejected" or (kind == "Info" and type(args[2]) == "string" and string.find(args[2], "Clear rejected", 1, true)) then
 		failActiveRun()
 	elseif kind == "ResetGates" then
-		-- Fired at run start (before RunStarted) and on fail/reject mid-run
 		failActiveRun()
 	end
 end)
 
 LocalPlayer.CharacterAdded:Connect(function()
-	-- Death / respawn mid-run — server clears run state; play fail once here
 	failActiveRun()
 end)

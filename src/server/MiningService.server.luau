@@ -26,14 +26,27 @@ local nodesById: { [string]: NodeState } = {}
 local idByInstance: { [Instance]: string } = {}
 local lastSwingByUserId: { [number]: number } = {}
 
+type WeakSpotState = {
+	NodeId: string,
+	ExpiresAt: number,
+	Combo: number,
+}
+local weakSpotByUserId: { [number]: WeakSpotState } = {}
+
 local mineEvent = Remotes.GetEvent("MineNode")
 local feedbackEvent = Remotes.GetEvent("MiningFeedback")
 
-local function rollMutation(): string
+local SWING_COOLDOWN = tonumber(GameConfig.Mining.SwingCooldown) or 0.35
+local WEAK_SPOT_WINDOW = tonumber(GameConfig.Mining.WeakSpotWindow) or 1.4
+local MAX_COMBO = math.max(1, math.floor(tonumber(GameConfig.Mining.MaxCombo) or 5))
+local COMBO_MUT_BONUS = tonumber(GameConfig.Mining.ComboMutationBonusPerStack) or 0.03
+
+local function rollMutation(comboBonusChance: number?): string
 	local isSolarFlare = workspace:GetAttribute("ActiveArenaEvent") == "SolarFlare"
 	-- SolarFlare ≈ 3x quarry mutation chance
-	local superchargedChance = if isSolarFlare then 0.15 else 0.05
-	local goldChance = if isSolarFlare then 0.60 else 0.20
+	local bonus = math.clamp(tonumber(comboBonusChance) or 0, 0, COMBO_MUT_BONUS * MAX_COMBO)
+	local superchargedChance = (if isSolarFlare then 0.15 else 0.05) + bonus * 0.4
+	local goldChance = (if isSolarFlare then 0.60 else 0.20) + bonus
 	local roll = math.random()
 	if roll <= superchargedChance then
 		return "Supercharged"
@@ -41,6 +54,20 @@ local function rollMutation(): string
 		return "Gold"
 	end
 	return "Normal"
+end
+
+local function resolveCombo(playerId: number, nodeId: string, now: number): number
+	local spot = weakSpotByUserId[playerId]
+	local combo = 1
+	if spot and spot.NodeId == nodeId and now <= spot.ExpiresAt then
+		combo = math.min(MAX_COMBO, spot.Combo + 1)
+	end
+	weakSpotByUserId[playerId] = {
+		NodeId = nodeId,
+		ExpiresAt = now + WEAK_SPOT_WINDOW,
+		Combo = combo,
+	}
+	return combo
 end
 
 local function applyNodeVisualState(node: NodeState, active: boolean)
@@ -104,6 +131,7 @@ CollectionService:GetInstanceRemovedSignal(MINE_TAG):Connect(unregisterMineNode)
 
 Players.PlayerRemoving:Connect(function(player)
 	lastSwingByUserId[player.UserId] = nil
+	weakSpotByUserId[player.UserId] = nil
 end)
 
 mineEvent.OnServerEvent:Connect(function(player: Player, nodeId: any)
@@ -111,18 +139,23 @@ mineEvent.OnServerEvent:Connect(function(player: Player, nodeId: any)
 		return
 	end
 
+	local now = os.clock()
+	local lastSwing = lastSwingByUserId[player.UserId] or 0
+	if (now - lastSwing) < SWING_COOLDOWN then
+		return
+	end
+
+	-- Consume swing cadence before outcome so TooWeak / TooFar still feel tactile
+	lastSwingByUserId[player.UserId] = now
+
 	local node = nodesById[nodeId]
 	if not node or not node.Instance:IsDescendantOf(workspace) then
+		feedbackEvent:FireClient(player, "Miss", "rock")
 		return
 	end
 
-	local now = os.clock()
 	if not node.IsActive or node.HP <= 0 or now < node.RespawnAt then
-		return
-	end
-
-	local lastSwing = lastSwingByUserId[player.UserId] or 0
-	if (now - lastSwing) < GameConfig.Mining.SwingCooldown then
+		feedbackEvent:FireClient(player, "Miss", "depleted")
 		return
 	end
 
@@ -133,6 +166,7 @@ mineEvent.OnServerEvent:Connect(function(player: Player, nodeId: any)
 	end
 
 	if (root.Position - node.Instance.Position).Magnitude > GameConfig.Mining.MaxReach then
+		feedbackEvent:FireClient(player, "TooFar")
 		return
 	end
 
@@ -142,26 +176,38 @@ mineEvent.OnServerEvent:Connect(function(player: Player, nodeId: any)
 	end
 
 	if DataManager.IsProfileBusy(player) then
+		feedbackEvent:FireClient(player, "Miss", "busy")
 		return
 	end
 
 	local oreDef = GameConfig.Ores[node.OreType]
+	if not oreDef then
+		feedbackEvent:FireClient(player, "Miss", "rock")
+		return
+	end
+
 	if profile.Stats.Upper < oreDef.MinUpperStat then
 		feedbackEvent:FireClient(player, "TooWeak", node.Id, oreDef.MinUpperStat)
 		return
 	end
 
-	lastSwingByUserId[player.UserId] = now
-
 	local damage = math.floor(GameConfig.Mining.BaseDamage + profile.Stats.Upper * GameConfig.Mining.UpperDamageScale)
 	node.HP = math.max(0, node.HP - damage)
 	node.Instance:SetAttribute("HP", node.HP)
+
+	-- Server-validated weak-spot window: only timed hits on this node raise the streak
+	local combo = resolveCombo(player.UserId, node.Id, now)
 
 	if node.HP == 0 then
 		-- Immediately deactivate before granting rewards to eliminate any respawn race window
 		node.IsActive = false
 		node.RespawnAt = now + oreDef.RespawnSeconds
 		applyNodeVisualState(node, false)
+
+		-- Breaking hit re-rolls mutation with combo-boosted lucky chance (+3% per stack, max +15%)
+		local comboBonus = (combo - 1) * COMBO_MUT_BONUS
+		node.Mutation = rollMutation(comboBonus)
+		node.Instance:SetAttribute("Mutation", node.Mutation)
 
 		local mutDef = GameConfig.NodeMutations[node.Mutation] or GameConfig.NodeMutations.Normal
 		local yieldMult = mutDef.YieldMultiplier or 1
@@ -178,18 +224,19 @@ mineEvent.OnServerEvent:Connect(function(player: Player, nodeId: any)
 		DataManager.AddMaterial(profile, node.OreType, finalYield)
 		DataManager.SyncAttributes(player)
 		AnalyticsTracker.LogStep(player, 4, "Mined_First_Ore")
+		weakSpotByUserId[player.UserId] = nil
 
-		feedbackEvent:FireClient(player, "Broke", node.Id, node.OreType, finalYield, node.Mutation)
+		feedbackEvent:FireClient(player, "Broke", node.Id, node.OreType, finalYield, node.Mutation, combo)
 
 		task.delay(oreDef.RespawnSeconds, function()
 			if nodesById[node.Id] == node then
-				node.Mutation = rollMutation()
+				node.Mutation = rollMutation(nil)
 				node.HP = node.MaxHP
 				node.RespawnAt = 0
 				applyNodeVisualState(node, true)
 			end
 		end)
 	else
-		feedbackEvent:FireClient(player, "Hit", node.Id, node.HP, node.MaxHP)
+		feedbackEvent:FireClient(player, "Hit", node.Id, node.HP, node.MaxHP, combo)
 	end
 end)

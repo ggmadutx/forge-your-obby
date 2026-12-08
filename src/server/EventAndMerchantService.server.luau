@@ -8,6 +8,7 @@ local ServerScriptService = game:GetService("ServerScriptService")
 local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 local DataManager = require(ServerScriptService.Server.DataManager)
+local SkyController = require(ServerScriptService.Server.SkyController)
 
 local NPC_COLLISION_GROUP = "NpcVisitor"
 local PLAYER_COLLISION_GROUP = "Players"
@@ -617,6 +618,8 @@ rebirthFunc.OnServerInvoke = function(player: Player): (boolean, string)
 	local prevBestTime = profile.BestTime
 	local prevBestRunner = profile.BestRunner
 	local prevCourseVerified = profile.CourseVerified == true
+	local prevVerifiedBest = profile.VerifiedBestTime
+	local prevBountyClaimed = if type(profile.BountyClaimedBy) == "table" then table.clone(profile.BountyClaimedBy) else {}
 
 	profile.Rebirths += 1
 	profile.Stats.Upper = 5
@@ -638,6 +641,8 @@ rebirthFunc.OnServerInvoke = function(player: Player): (boolean, string)
 	profile.BestRunner = ""
 	-- Empty lane after rebirth must not stay advertised as skill-verified
 	profile.CourseVerified = false
+	profile.VerifiedBestTime = nil
+	profile.BountyClaimedBy = {}
 
 	local saved = DataManager.SaveProfileNow(player)
 	if not saved then
@@ -653,6 +658,8 @@ rebirthFunc.OnServerInvoke = function(player: Player): (boolean, string)
 		profile.BestTime = prevBestTime
 		profile.BestRunner = prevBestRunner
 		profile.CourseVerified = prevCourseVerified
+		profile.VerifiedBestTime = prevVerifiedBest
+		profile.BountyClaimedBy = prevBountyClaimed
 		DataManager.SetProfileBusy(player, false)
 		DataManager.SyncAttributes(player)
 		return false, "Failed to save Rebirth. Please try again."
@@ -887,6 +894,7 @@ local function activateChaosEvent(eventName: string, durationSeconds: number, tr
 
 	if eventName == "LowGravityMeteor" then
 		startMeteorRainForWave(eventUntil)
+		SkyController.ApplyMeteorChaos()
 	end
 
 	for _, plr in ipairs(Players:GetPlayers()) do
@@ -904,6 +912,10 @@ local function activateChaosEvent(eventName: string, durationSeconds: number, tr
 			chaosEndsByName[eventName] = nil
 		end
 		pruneExpiredChaosEvents()
+		-- Restore daylight sky once LowGravityMeteor fully expires
+		if eventName == "LowGravityMeteor" and not isChaosLowGActive() then
+			SkyController.ApplyVibrantDay()
+		end
 	end)
 end
 

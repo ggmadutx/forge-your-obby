@@ -50,6 +50,11 @@ local function createDefaultProfile()
 		LikedOwnerIds = {},
 		BestTime = 0,
 		BestRunner = "",
+		-- Phase 10C: builder's own validated PB + bounty ledger
+		VerifiedBestTime = nil,
+		BountyTrophies = 0,
+		BountyClaimedBy = {}, -- [runnerUserIdStr] = true until VerifiedBestTime resets
+		LastBountyClaimAt = {}, -- [ownerUserIdStr] = unix on challenger (cooldown)
 		LastLogoutUnix = 0,
 		PendingOffline = { Trophies = 0, Iron = 0, Runs = 0 },
 		MerchantPurchases = { Rotation = -1, Counts = {} },
@@ -167,6 +172,13 @@ local function hydrateProfile(raw: any)
 	profile.LikedOwnerIds = if type(profile.LikedOwnerIds) == "table" then profile.LikedOwnerIds else {}
 	profile.BestTime = math.max(0, tonumber(profile.BestTime) or 0)
 	profile.BestRunner = if type(profile.BestRunner) == "string" then profile.BestRunner else ""
+	do
+		local vbt = tonumber(profile.VerifiedBestTime)
+		profile.VerifiedBestTime = if vbt and vbt > 0 then (math.floor(vbt * 100 + 0.5) / 100) else nil
+	end
+	profile.BountyTrophies = math.max(0, math.floor(tonumber(profile.BountyTrophies) or 0))
+	profile.BountyClaimedBy = if type(profile.BountyClaimedBy) == "table" then profile.BountyClaimedBy else {}
+	profile.LastBountyClaimAt = if type(profile.LastBountyClaimAt) == "table" then profile.LastBountyClaimAt else {}
 	profile.LastLogoutUnix = math.max(0, math.floor(tonumber(profile.LastLogoutUnix) or 0))
 
 	profile.PendingOffline = if type(profile.PendingOffline) == "table" then profile.PendingOffline else defaults.PendingOffline
@@ -256,6 +268,10 @@ local function hydrateProfile(raw: any)
 		or (type(profile.ObbySegments) == "table" and #profile.ObbySegments > 0)
 		or (tonumber(profile.Rebirths) or 0) > 0
 
+	-- Only the first hydrate of a brand-new save may seed starter Iron (prevents rejoin top-ups)
+	local rawFirstJoinAt = tonumber(raw.FirstJoinAt)
+	local isBrandNewJoin = rawFirstJoinAt == nil or rawFirstJoinAt <= 0
+
 	if type(profile.FirstJoinAt) == "number" and profile.FirstJoinAt > 0 then
 		profile.FirstJoinAt = math.floor(profile.FirstJoinAt)
 	else
@@ -278,8 +294,8 @@ local function hydrateProfile(raw: any)
 		profile.Materials = createEmptyMaterials()
 	end
 
-	-- Brand-new FTUE: seed Iron + StoneBlock blueprint so Step 1 needs no mining first
-	if profile.FtueStep == 0 and not hasLegacyProgress then
+	-- Brand-new FTUE only: seed Iron + StoneBlock blueprint once (never on later rejoins)
+	if profile.FtueStep == 0 and not hasLegacyProgress and isBrandNewJoin then
 		local ironQty = math.max(0, math.floor(tonumber(profile.Materials.Iron) or 0))
 		if ironQty < 4 then
 			profile.Materials.Iron = 4
@@ -989,6 +1005,8 @@ function DataManager.SyncAttributes(player: Player)
 	player:SetAttribute("ObbyLikes", profile.ObbyLikes)
 	player:SetAttribute("ObbyBestTime", profile.BestTime)
 	player:SetAttribute("ObbyBestRunner", profile.BestRunner)
+	player:SetAttribute("VerifiedBestTime", profile.VerifiedBestTime or 0)
+	player:SetAttribute("BountyTrophies", profile.BountyTrophies or 0)
 
 	local pending = profile.PendingOffline
 	player:SetAttribute("PendingOfflineTrophies", if pending then pending.Trophies else 0)
