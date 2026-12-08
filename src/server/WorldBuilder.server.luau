@@ -504,7 +504,7 @@ local function buildWorldZones()
 	applyStudTexture(quarryWall, quarryTex, 14, 0.52, Color3.fromRGB(190, 160, 140))
 	local quarryLavaTrim = makePart(quarry, "QuarryLavaTrim", Vector3.new(54, 0.7, 1.2), quarryCenter * CFrame.new(0, 0.2, -23.2), Color3.fromRGB(210, 118, 64), Enum.Material.Metal)
 	applyStudTexture(quarryLavaTrim, hazardTex, 5, 0.45, Color3.fromRGB(255, 190, 120))
-	makeSign(quarry, "QuarrySign", quarryCenter.Position + Vector3.new(0, 6, 16), "EMBER QUARRY", "Iron • Titanium • Obsidian • Hidden Cave", Color3.fromRGB(210, 128, 64))
+	makeSign(quarry, "QuarrySign", quarryCenter.Position + Vector3.new(0, 6, 16), "EMBER QUARRY", "Iron • Titanium • Obsidian • Waterfall Cave", Color3.fromRGB(210, 128, 64))
 
 	makePart(
 		quarry,
@@ -576,73 +576,106 @@ local function buildWorldZones()
 		end
 	end
 
-	-- Scavenged / elemental MineNodes (Hardwood, ScrapGears, MagmaCore, FrostCrystal)
+	-- Scavenged / elemental MineNodes as explore landmarks (procedural — meshes optional later)
+	local explore = Instance.new("Folder")
+	explore.Name = "ExploreLandmarks"
+	explore.Parent = root
 
-	local function placeMaterialNode(
-		folder: Instance,
-		name: string,
-		oreType: string,
-		size: Vector3,
-		cf: CFrame,
-		color: Color3,
-		material: Enum.Material,
-		label: string,
-		sub: string
-	)
-		local node = makePart(folder, name, size, cf, color, material)
+	local function tagMineNode(node: BasePart, oreType: string, label: string, sub: string, color: Color3)
 		node:SetAttribute("OreType", oreType)
 		CollectionService:AddTag(node, "MineNode")
-		addZoneSignOnPart(node, label, sub, color, 26)
+		addZoneSignOnPart(node, label, sub, color, 28)
 		local iconId = if type(quarryIcons) == "table" then quarryIcons[oreType] else nil
 		if GameConfig.IsLiveAssetId(iconId) then
 			applyStudTexture(node, iconId, 5, 0.35, Color3.fromRGB(245, 240, 230))
 		end
 	end
 
-	placeMaterialNode(
-		quarry,
+	-- HARDWOOD GROVE (west meadow) — Tier 1 explore mat
+	local groveOrigin = CFrame.new(-88, 0, 22)
+	makePart(explore, "GroveFloor", Vector3.new(28, 1, 22), groveOrigin * CFrame.new(0, -0.4, 0), Color3.fromRGB(78, 118, 72), Enum.Material.Grass)
+	makeSign(explore, "GroveSign", groveOrigin.Position + Vector3.new(0, 7, 8), "HARDWOOD GROVE", "Explore west • Chop stumps for lumber", Color3.fromRGB(150, 210, 120))
+	for i, offset in ipairs({
+		Vector3.new(-6, 0, -2),
+		Vector3.new(2, 0, 3),
+		Vector3.new(7, 0, -4),
+	}) do
+		local stumpCf = groveOrigin * CFrame.new(offset.X, 1.6, offset.Z)
+		makePart(explore, "GroveTrunk_" .. i, Vector3.new(2.4, 5.5, 2.4), stumpCf * CFrame.new(0, 1.2, 0), Color3.fromRGB(92, 58, 28), Enum.Material.Wood)
+		makePart(explore, "GroveCanopy_" .. i, Vector3.new(7, 2.2, 7), stumpCf * CFrame.new(0, 5.2, 0), Color3.fromRGB(54, 140, 72), Enum.Material.LeafyGrass)
+	end
+	local hardwoodNode = makePart(
+		explore,
 		"HardwoodStump",
-		"Hardwood",
-		Vector3.new(5, 4, 5),
-		quarryCenter * CFrame.new(-22, 2.2, 14),
+		Vector3.new(5.2, 3.6, 5.2),
+		groveOrigin * CFrame.new(-1, 1.9, 1),
 		Color3.fromRGB(120, 78, 42),
-		Enum.Material.Wood,
-		"HARDWOOD STUMP",
-		"Perimeter lumber  |  Tier 1"
+		Enum.Material.Wood
 	)
-	placeMaterialNode(
-		quarry,
+	tagMineNode(hardwoodNode, "Hardwood", "HARDWOOD STUMP", "Mine for lumber  |  Tier 1", Color3.fromRGB(160, 110, 70))
+
+	-- SCRAP YARD (between plaza & gym path) — Tier 2 explore mat
+	local scrapOrigin = CFrame.new(52, 0, 18)
+	makePart(explore, "ScrapPad", Vector3.new(24, 1, 18), scrapOrigin * CFrame.new(0, -0.4, 0), Color3.fromRGB(92, 96, 102), Enum.Material.Asphalt)
+	makeSign(explore, "ScrapSign", scrapOrigin.Position + Vector3.new(0, 7, 7), "SCRAP YARD", "Explore east • Salvage gears from crates", Color3.fromRGB(180, 190, 205))
+	makePart(explore, "ScrapPileA", Vector3.new(4, 2.2, 3), scrapOrigin * CFrame.new(-6, 1.1, -3), Color3.fromRGB(130, 136, 145), Enum.Material.CorrodedMetal)
+	makePart(explore, "ScrapPileB", Vector3.new(3.2, 1.6, 4.5), scrapOrigin * CFrame.new(5, 0.9, 2), Color3.fromRGB(150, 120, 90), Enum.Material.Metal)
+	local scrapNode = makePart(
+		explore,
 		"ScrapCrate",
-		"ScrapGears",
-		Vector3.new(4.5, 3.2, 4.5),
-		quarryCenter * CFrame.new(20, 1.8, 12),
+		Vector3.new(4.8, 3.4, 4.8),
+		scrapOrigin * CFrame.new(0, 1.8, 0),
 		Color3.fromRGB(160, 168, 178),
-		Enum.Material.Metal,
-		"SCRAP CRATE",
-		"Map salvage  |  Tier 2"
+		Enum.Material.Metal
 	)
-	placeMaterialNode(
-		quarry,
+	tagMineNode(scrapNode, "ScrapGears", "SCRAP CRATE", "Mine for gears  |  Tier 2", Color3.fromRGB(190, 200, 210))
+	local scrapEgg = makePart(
+		explore,
+		"ScrapyardHiddenCache",
+		Vector3.new(3.2, 1.2, 3.2),
+		scrapOrigin * CFrame.new(7.5, 0.7, -5.5),
+		Color3.fromRGB(255, 190, 70),
+		Enum.Material.Neon
+	)
+	makeSign(explore, "ScrapEggSign", scrapOrigin.Position + Vector3.new(7.5, 3.5, -5.5), "FORGOTTEN CACHE", "Peek behind the piles…", Color3.fromRGB(255, 200, 90))
+	attachEasterEggPrompt(scrapEgg, "ScrapyardHiddenCache", "+20 Trophies", 20, "Found the Scrapyard Forgotten Cache!", nil)
+
+	-- MAGMA VENT RIDGE (south-west of quarry) — Tier 3
+	local ventOrigin = CFrame.new(-125, 0, -72)
+	makePart(explore, "VentRockFloor", Vector3.new(22, 1.4, 18), ventOrigin * CFrame.new(0, -0.2, 0), Color3.fromRGB(70, 52, 48), Enum.Material.Rock)
+	makePart(explore, "VentGlowRing", Vector3.new(10, 0.6, 10), ventOrigin * CFrame.new(0, 0.4, 0), Color3.fromRGB(255, 110, 40), Enum.Material.Neon, true, false, 0.15)
+	makeSign(explore, "VentSign", ventOrigin.Position + Vector3.new(0, 8, 7), "MAGMA VENT RIDGE", "Explore SW of quarry • Heat-forged cores", Color3.fromRGB(255, 130, 70))
+	makePart(explore, "VentSpireA", Vector3.new(2.5, 7, 2.5), ventOrigin * CFrame.new(-5, 3.5, -3), Color3.fromRGB(90, 55, 45), Enum.Material.Rock)
+	makePart(explore, "VentSpireB", Vector3.new(2.2, 5.5, 2.2), ventOrigin * CFrame.new(5, 2.8, 2), Color3.fromRGB(100, 60, 48), Enum.Material.Rock)
+	local magmaNode = makePart(
+		explore,
 		"LavaVentCore",
-		"MagmaCore",
-		Vector3.new(5.5, 3.5, 5.5),
-		quarryCenter * CFrame.new(14, 2, -14),
+		Vector3.new(5.8, 3.8, 5.8),
+		ventOrigin * CFrame.new(0, 2.1, 0),
 		Color3.fromRGB(255, 96, 36),
-		Enum.Material.CrackedLava,
-		"LAVA VENT",
-		"Magma Core  |  Tier 3"
+		Enum.Material.CrackedLava
 	)
-	placeMaterialNode(
-		quarry,
+	tagMineNode(magmaNode, "MagmaCore", "LAVA VENT", "Mine Magma Cores  |  Tier 3", Color3.fromRGB(255, 140, 70))
+
+	-- GLACIER OUTCROP (far west) — Tier 3
+	local glacierOrigin = CFrame.new(-135, 0, 8)
+	makePart(explore, "GlacierShelf", Vector3.new(24, 1.2, 20), glacierOrigin * CFrame.new(0, -0.2, 0), Color3.fromRGB(190, 230, 245), Enum.Material.Ice)
+	makePart(explore, "GlacierWall", Vector3.new(20, 10, 4), glacierOrigin * CFrame.new(0, 5, -8), Color3.fromRGB(160, 220, 245), Enum.Material.Glacier)
+	makeSign(explore, "GlacierSign", glacierOrigin.Position + Vector3.new(0, 9, 8), "GLACIER OUTCROP", "Explore far west • Frost crystals", Color3.fromRGB(150, 230, 255))
+	makePart(explore, "IceSpikeA", Vector3.new(2, 6, 2), glacierOrigin * CFrame.new(-6, 3.2, 0), Color3.fromRGB(200, 245, 255), Enum.Material.Ice)
+	makePart(explore, "IceSpikeB", Vector3.new(1.6, 4.5, 1.6), glacierOrigin * CFrame.new(5, 2.4, 2), Color3.fromRGB(180, 235, 255), Enum.Material.Ice)
+	local frostNode = makePart(
+		explore,
 		"GlacierCrystal",
-		"FrostCrystal",
-		Vector3.new(5, 5, 5),
-		quarryCenter * CFrame.new(-12, 2.6, -12),
+		Vector3.new(5.2, 5.4, 5.2),
+		glacierOrigin * CFrame.new(0, 2.9, 1),
 		Color3.fromRGB(145, 232, 255),
-		Enum.Material.Ice,
-		"GLACIER PEAK",
-		"Frost Crystal  |  Tier 3"
+		Enum.Material.Ice
 	)
+	tagMineNode(frostNode, "FrostCrystal", "FROST CRYSTAL", "Mine for frost  |  Tier 3", Color3.fromRGB(160, 235, 255))
+
+	-- Hub explore hint (Aether still event-only)
+	makeSign(hub, "ExploreHintSign", Vector3.new(0, 5, 18), "EXPLORE THE MAP", "Grove • Scrap Yard • Magma Vent • Glacier  |  Aether = Meteor events", Color3.fromRGB(120, 210, 255))
 
 	-- 5. IRON GYM PAVILION + SKY-ISLAND EASTER EGG
 	local gym = Instance.new("Folder")
@@ -654,36 +687,57 @@ local function buildWorldZones()
 	makePart(gym, "GymFloor", gymFloorSize, gymCenter * CFrame.new(0, -0.3, 0), Color3.fromRGB(72, 74, 82), Enum.Material.Cobblestone)
 	makeZoneCurbRing(gym, "Gym", gymCenter * CFrame.new(0, -0.3, 0), gymFloorSize, 1.1, 1.6, Color3.fromRGB(118, 96, 92))
 	makePart(gym, "GymCrimsonBorder", Vector3.new(56, 0.7, 1.4), gymCenter * CFrame.new(0, 0.2, -26), Color3.fromRGB(178, 78, 88), Enum.Material.Metal)
-	makeSign(gym, "GymSign", gymCenter.Position + Vector3.new(0, 6, 16), "IRON FORGE GYM", "Upper • Lower • Cardio • Sky Climb", Color3.fromRGB(210, 96, 108))
+	makeSign(gym, "GymSign", gymCenter.Position + Vector3.new(0, 6, 16), "IRON FORGE GYM", "Craft gear • Train stats • Climb to Sky Anvil", Color3.fromRGB(210, 96, 108))
 
-	local stations = {
-		{ X = -12, Title = "DUMBBELL RACK", Sub = "[1] Craft  |  [2] Train Upper", Color = Color3.fromRGB(230, 140, 95), EquipId = "AnvilDumbbells" },
-		{ X = 0, Title = "SQUAT RACK", Sub = "[3] Craft  |  [4] Train Lower", Color = Color3.fromRGB(230, 180, 95), EquipId = "PistonSquatRack" },
-		{ X = 12, Title = "CARDIO TRACK", Sub = "[5] Craft  |  [6] Train Cardio", Color = Color3.fromRGB(110, 200, 150), EquipId = "TurbineTreadmill" },
-	}
-	for _, st in ipairs(stations) do
-		local pad = makePart(
-			gym,
-			"StationPad_" .. st.Title,
-			Vector3.new(8, 0.4, 8),
-			gymCenter * CFrame.new(st.X, 0.6, 4),
-			Color3.fromRGB(58, 64, 76),
-			Enum.Material.DiamondPlate
-		)
-		pad:SetAttribute("EquipId", st.EquipId)
-		CollectionService:AddTag(pad, "GymStation")
-		local prop = makePart(
-			gym,
-			"StationProp_" .. st.Title,
-			Vector3.new(4.5, 2.2, 2.5),
-			gymCenter * CFrame.new(st.X, 1.9, 5.5),
-			st.Color,
-			Enum.Material.Metal
-		)
-		prop:SetAttribute("EquipId", st.EquipId)
-		CollectionService:AddTag(prop, "GymStation")
-		addZoneSignOnPart(prop, st.Title, st.Sub, st.Color, 28)
+	local function tagGym(part: BasePart, equipId: string)
+		part:SetAttribute("EquipId", equipId)
+		CollectionService:AddTag(part, "GymStation")
 	end
+
+	local function buildDumbbellStation(anchor: CFrame)
+		local pad = makePart(gym, "StationPad_Dumbbells", Vector3.new(9, 0.4, 9), anchor * CFrame.new(0, 0.6, 0), Color3.fromRGB(58, 64, 76), Enum.Material.DiamondPlate)
+		tagGym(pad, "AnvilDumbbells")
+		-- Anvil base
+		makePart(gym, "AnvilBase", Vector3.new(3.2, 1.4, 2.2), anchor * CFrame.new(0, 1.4, -1.2), Color3.fromRGB(70, 74, 82), Enum.Material.Metal)
+		makePart(gym, "AnvilHorn", Vector3.new(4.2, 1.1, 1.4), anchor * CFrame.new(0, 2.2, -1.2), Color3.fromRGB(95, 100, 110), Enum.Material.Metal)
+		-- Dumbbell bar + plates
+		local bar = makePart(gym, "DumbbellBar", Vector3.new(5.5, 0.35, 0.35), anchor * CFrame.new(0, 2.6, 1.4), Color3.fromRGB(200, 205, 215), Enum.Material.Metal)
+		tagGym(bar, "AnvilDumbbells")
+		makePart(gym, "DumbbellPlateL1", Vector3.new(0.5, 1.6, 1.6), anchor * CFrame.new(-2.3, 2.6, 1.4), Color3.fromRGB(230, 140, 95), Enum.Material.Metal)
+		makePart(gym, "DumbbellPlateL2", Vector3.new(0.4, 1.2, 1.2), anchor * CFrame.new(-2.7, 2.6, 1.4), Color3.fromRGB(210, 120, 80), Enum.Material.Metal)
+		makePart(gym, "DumbbellPlateR1", Vector3.new(0.5, 1.6, 1.6), anchor * CFrame.new(2.3, 2.6, 1.4), Color3.fromRGB(230, 140, 95), Enum.Material.Metal)
+		makePart(gym, "DumbbellPlateR2", Vector3.new(0.4, 1.2, 1.2), anchor * CFrame.new(2.7, 2.6, 1.4), Color3.fromRGB(210, 120, 80), Enum.Material.Metal)
+		addZoneSignOnPart(bar, "ANVIL DUMBBELLS", "[1] Craft  |  [2] Train Upper", Color3.fromRGB(230, 140, 95), 30)
+	end
+
+	local function buildSquatStation(anchor: CFrame)
+		local pad = makePart(gym, "StationPad_Squat", Vector3.new(9, 0.4, 9), anchor * CFrame.new(0, 0.6, 0), Color3.fromRGB(58, 64, 76), Enum.Material.DiamondPlate)
+		tagGym(pad, "PistonSquatRack")
+		makePart(gym, "SquatUprightL", Vector3.new(0.55, 7, 0.55), anchor * CFrame.new(-2.2, 3.8, 0), Color3.fromRGB(90, 94, 105), Enum.Material.Metal)
+		makePart(gym, "SquatUprightR", Vector3.new(0.55, 7, 0.55), anchor * CFrame.new(2.2, 3.8, 0), Color3.fromRGB(90, 94, 105), Enum.Material.Metal)
+		local cross = makePart(gym, "SquatCrossbar", Vector3.new(5.2, 0.4, 0.4), anchor * CFrame.new(0, 5.6, 0), Color3.fromRGB(230, 180, 95), Enum.Material.Metal)
+		tagGym(cross, "PistonSquatRack")
+		makePart(gym, "SquatSafetyL", Vector3.new(1.4, 0.3, 0.6), anchor * CFrame.new(-2.2, 3.2, 0.6), Color3.fromRGB(200, 160, 80), Enum.Material.Metal)
+		makePart(gym, "SquatSafetyR", Vector3.new(1.4, 0.3, 0.6), anchor * CFrame.new(2.2, 3.2, 0.6), Color3.fromRGB(200, 160, 80), Enum.Material.Metal)
+		makePart(gym, "SquatPiston", Vector3.new(0.7, 2.4, 0.7), anchor * CFrame.new(0, 2.0, -1.6), Color3.fromRGB(120, 160, 200), Enum.Material.Metal)
+		addZoneSignOnPart(cross, "PISTON SQUAT RACK", "[3] Craft  |  [4] Train Lower", Color3.fromRGB(230, 180, 95), 30)
+	end
+
+	local function buildTreadmillStation(anchor: CFrame)
+		local pad = makePart(gym, "StationPad_Treadmill", Vector3.new(9, 0.4, 9), anchor * CFrame.new(0, 0.6, 0), Color3.fromRGB(58, 64, 76), Enum.Material.DiamondPlate)
+		tagGym(pad, "TurbineTreadmill")
+		local belt = makePart(gym, "TreadBelt", Vector3.new(3.2, 0.5, 7.5), anchor * CFrame.new(0, 1.0, 0.4), Color3.fromRGB(40, 44, 52), Enum.Material.Fabric)
+		tagGym(belt, "TurbineTreadmill")
+		makePart(gym, "TreadRailL", Vector3.new(0.25, 1.2, 6.5), anchor * CFrame.new(-1.7, 1.8, 0.2), Color3.fromRGB(110, 200, 150), Enum.Material.Metal)
+		makePart(gym, "TreadRailR", Vector3.new(0.25, 1.2, 6.5), anchor * CFrame.new(1.7, 1.8, 0.2), Color3.fromRGB(110, 200, 150), Enum.Material.Metal)
+		makePart(gym, "TreadConsole", Vector3.new(2.4, 1.6, 0.6), anchor * CFrame.new(0, 2.4, -3.2), Color3.fromRGB(70, 78, 90), Enum.Material.SmoothPlastic)
+		makePart(gym, "TreadTurbine", Vector3.new(1.8, 1.8, 0.8), anchor * CFrame.new(0, 2.0, 3.6), Color3.fromRGB(90, 220, 180), Enum.Material.Neon, true, false, 0.2)
+		addZoneSignOnPart(belt, "TURBINE TREADMILL", "[5] Craft  |  [6] Train Cardio", Color3.fromRGB(110, 200, 150), 30)
+	end
+
+	buildDumbbellStation(gymCenter * CFrame.new(-12, 0, 4))
+	buildSquatStation(gymCenter * CFrame.new(0, 0, 4))
+	buildTreadmillStation(gymCenter * CFrame.new(12, 0, 4))
 
 	for stepIdx = 1, 6 do
 		local stepCf = gymCenter * CFrame.new(14 + stepIdx * 2.2, stepIdx * 5.5, -10 - stepIdx * 1.5)
@@ -705,6 +759,9 @@ local function buildWorldZones()
 		Color3.fromRGB(255, 214, 92),
 		Enum.Material.Neon
 	)
+	-- Mini anvil silhouette on the sky island (readable egg landmark)
+	makePart(gym, "SkyAnvilBase", Vector3.new(3.5, 1.5, 2.4), gymCenter * CFrame.new(28, 38, -21), Color3.fromRGB(70, 74, 82), Enum.Material.Metal)
+	makePart(gym, "SkyAnvilTop", Vector3.new(4.5, 1.2, 1.6), gymCenter * CFrame.new(28, 39, -21), Color3.fromRGB(255, 200, 80), Enum.Material.Neon)
 	attachEasterEggPrompt(skyIsland, "SkyIslandAnvil", "+40 Trophies", 40, "Reached the Sky-Island Anvil", "HeadhitterArch")
 end
 

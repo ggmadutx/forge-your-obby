@@ -25,6 +25,7 @@ GameConfig.ArchitectLore = {
 	ArchitectsTrialSummit = "Summit note: 'A true course teaches the body that forged it.'",
 	WaterfallCrystalShrine = "Crystal inscription: 'Patience mines what haste cannot.'",
 	SkyIslandAnvil = "Anvil etching: 'Headroom is a design choice — and a dare.'",
+	ScrapyardHiddenCache = "Stamped crate lid: 'Salvage is a forge — leave nothing that still turns.'",
 }
 
 -- Expanded Material Registry (Mined, Scavenged, Elemental, Event-Dropped)
@@ -33,10 +34,10 @@ GameConfig.Materials = {
 	Iron = { Label = "Iron", Tier = 1, Source = "Quarry" },
 	Titanium = { Label = "Titanium", Tier = 2, Source = "Quarry" },
 	Obsidian = { Label = "Obsidian", Tier = 3, Source = "Quarry" },
-	Hardwood = { Label = "Hardwood", Tier = 1, Source = "PerimeterTrees" },
-	ScrapGears = { Label = "Scrap Gears", Tier = 2, Source = "MapCrates" },
-	MagmaCore = { Label = "Magma Core", Tier = 3, Source = "LavaVent" },
-	FrostCrystal = { Label = "Frost Crystal", Tier = 3, Source = "GlacierPeak" },
+	Hardwood = { Label = "Hardwood", Tier = 1, Source = "HardwoodGrove" },
+	ScrapGears = { Label = "Scrap Gears", Tier = 2, Source = "ScrapYard" },
+	MagmaCore = { Label = "Magma Core", Tier = 3, Source = "MagmaVentRidge" },
+	FrostCrystal = { Label = "Frost Crystal", Tier = 3, Source = "GlacierOutcrop" },
 	AetherShard = { Label = "Aether Shard", Tier = 4, Source = "MeteorEvent" },
 }
 

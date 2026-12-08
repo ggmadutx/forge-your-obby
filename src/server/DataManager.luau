@@ -1268,6 +1268,7 @@ function DataManager.SyncAttributes(player: Player)
 		"ArchitectsTrialSummit",
 		"WaterfallCrystalShrine",
 		"SkyIslandAnvil",
+		"ScrapyardHiddenCache",
 	}
 	for _, eggId in ipairs(knownEggs) do
 		player:SetAttribute("EggFound_" .. eggId, foundEggs[eggId] == true)
