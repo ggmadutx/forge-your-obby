@@ -49,6 +49,7 @@ end
 local PIECE_SPACING_Z = if type(GameConfig.ObbyLayout) == "table"
 	then (tonumber(GameConfig.ObbyLayout.PieceSpacingZ) or 16)
 	else 16
+local LANE_RUN_SIGN = GameConfig.GetLaneRunSign()
 local PLOT_WIDTH = 16
 local PUSH_REACH = 10
 local FINISH_PAD_RADIUS = 8.5
@@ -188,7 +189,11 @@ if not obbyRoot then
 end
 
 local function getLaneOrigin(laneIndex: number): Vector3
-	return Vector3.new(40 + (laneIndex * 24), 1, -20)
+	return GameConfig.GetLaneOrigin(laneIndex)
+end
+
+local function lanePieceOffset(segmentIndex: number): Vector3
+	return Vector3.new(0, 0, LANE_RUN_SIGN * segmentIndex * PIECE_SPACING_Z)
 end
 
 local function getToucherPlayer(hit: BasePart): Player?
@@ -932,7 +937,7 @@ local function rebuildPlayerObby(ownerPlayer: Player, clearActiveRuns: boolean?)
 		local segmentPart = Instance.new("Part")
 		segmentPart.Name = ("Piece_%d_%s"):format(i, pieceType)
 		segmentPart.Size = spec.Size
-		segmentPart.Position = origin + Vector3.new(0, spec.YOffset, -(i * PIECE_SPACING_Z))
+		segmentPart.Position = origin + Vector3.new(0, spec.YOffset, 0) + lanePieceOffset(i)
 		segmentPart.Anchored = true
 		segmentPart:SetAttribute("PieceType", pieceType)
 		segmentPart:SetAttribute("SegmentIndex", i)
@@ -988,11 +993,10 @@ local function rebuildPlayerObby(ownerPlayer: Player, clearActiveRuns: boolean?)
 
 	-- Finish Trophy platform (skip for featured showcase fallbacks)
 	if not isFeaturedFallback then
-		local finishZ = -((count + 1) * PIECE_SPACING_Z)
 		local finishPad = Instance.new("Part")
 		finishPad.Name = "FinishTrophyPad"
 		finishPad.Size = Vector3.new(12, 1.5, 12)
-		finishPad.Position = origin + Vector3.new(0, 1.25, finishZ)
+		finishPad.Position = origin + Vector3.new(0, 1.25, 0) + lanePieceOffset(count + 1)
 		finishPad.Anchored = true
 		finishPad.Material = Enum.Material.Neon
 		finishPad.Color = Color3.fromRGB(255, 205, 50)
@@ -1156,8 +1160,8 @@ placeFunc.OnServerInvoke = function(player: Player, pieceType: any): (boolean, s
 	end
 	local nextIndex = #profile.ObbySegments + 1
 	local plotLength = (maxPieces + 1) * PIECE_SPACING_Z
-	local nextCenterZ = -(nextIndex * PIECE_SPACING_Z)
-	if math.abs(nextCenterZ) + pieceSpec.Size.Z * 0.5 > plotLength then
+	local nextCenterAlong = LANE_RUN_SIGN * nextIndex * PIECE_SPACING_Z
+	if math.abs(nextCenterAlong) + pieceSpec.Size.Z * 0.5 > plotLength then
 		return false, "Obstacle would be outside your plot."
 	end
 

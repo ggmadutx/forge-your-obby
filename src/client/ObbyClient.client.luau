@@ -636,6 +636,7 @@ local GHOST_SPECS = PieceSpecs
 
 local layoutCfg = if type(GameConfig.ObbyLayout) == "table" then GameConfig.ObbyLayout else nil
 local PIECE_SPACING_Z = if layoutCfg then (tonumber(layoutCfg.PieceSpacingZ) or 16) else 16
+local LANE_RUN_SIGN = GameConfig.GetLaneRunSign()
 local ZONE_HALF = if layoutCfg then (tonumber(layoutCfg.ZoneHalfExtent) or 30) else 30
 local QUARRY_CENTER = if layoutCfg and typeof(layoutCfg.QuarryCenter) == "Vector3" then layoutCfg.QuarryCenter else Vector3.new(-110, 0, -40)
 local GYM_CENTER = if layoutCfg and typeof(layoutCfg.GymCenter) == "Vector3" then layoutCfg.GymCenter else Vector3.new(110, 0, -40)
@@ -1043,7 +1044,7 @@ updateGhostPreview = function()
 		return
 	end
 	local nextIndex = (tonumber(player:GetAttribute("ObbyCount")) or 0) + 1
-	local pos = pad.Position + Vector3.new(0, spec.YOffset, -(nextIndex * PIECE_SPACING_Z))
+	local pos = pad.Position + Vector3.new(0, spec.YOffset, LANE_RUN_SIGN * nextIndex * PIECE_SPACING_Z)
 	local ok, missing = canPreviewPlace(pieceType)
 	local color = if ok then GHOST_OK else GHOST_BAD
 

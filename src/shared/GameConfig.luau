@@ -435,12 +435,54 @@ GameConfig.VerifiedBounty = {
 }
 
 -- Lane build layout (client ghost preview + server placement must match)
+-- Lanes sit north of HubPlaza and run +Z so they never enter Gym/Quarry AABBs.
 GameConfig.ObbyLayout = {
 	PieceSpacingZ = 16,
 	QuarryCenter = Vector3.new(-110, 0, -40),
 	GymCenter = Vector3.new(110, 0, -40),
 	ZoneHalfExtent = 30, -- studs from zone center (floor 56 + curb)
+	-- Parallel lane starts (north of 68-stud plaza). Keep X in (-48..72) to clear gym [80..140].
+	LaneOriginBase = Vector3.new(-48, 1, 50),
+	LaneSpacingX = 28,
+	LaneColumns = 5,
+	-- Extra row gap ≈ max plot length (40 pieces * 16) + buffer when columns wrap
+	LaneRowSpacingZ = 720,
+	-- +1 = pieces place toward +Z from start pad; -1 = legacy -Z
+	LaneRunSign = 1,
 }
+
+function GameConfig.GetLaneOrigin(laneIndex: number): Vector3
+	local layout = GameConfig.ObbyLayout
+	local idx = math.max(0, math.floor(tonumber(laneIndex) or 0))
+	local base = if typeof(layout.LaneOriginBase) == "Vector3" then layout.LaneOriginBase else Vector3.new(-48, 1, 50)
+	local spacingX = math.max(12, tonumber(layout.LaneSpacingX) or 28)
+	local cols = math.max(1, math.floor(tonumber(layout.LaneColumns) or 5))
+	local rowGap = math.max(64, tonumber(layout.LaneRowSpacingZ) or 720)
+	local col = idx % cols
+	local row = math.floor(idx / cols)
+	return Vector3.new(base.X + col * spacingX, base.Y, base.Z + row * rowGap)
+end
+
+function GameConfig.GetLaneRunSign(): number
+	local sign = tonumber(GameConfig.ObbyLayout.LaneRunSign) or 1
+	return if sign < 0 then -1 else 1
+end
+
+function GameConfig.LaneOriginOverlapsGym(origin: Vector3, plotLength: number?): boolean
+	local layout = GameConfig.ObbyLayout
+	local gym = if typeof(layout.GymCenter) == "Vector3" then layout.GymCenter else Vector3.new(110, 0, -40)
+	local half = (tonumber(layout.ZoneHalfExtent) or 30) + 8
+	local run = GameConfig.GetLaneRunSign()
+	local length = math.max(16, tonumber(plotLength) or ((tonumber(layout.PieceSpacingZ) or 16) * 24))
+	local endZ = origin.Z + run * length
+	local minZ = math.min(origin.Z, endZ)
+	local maxZ = math.max(origin.Z, endZ)
+	local gymMinX, gymMaxX = gym.X - half, gym.X + half
+	local gymMinZ, gymMaxZ = gym.Z - half, gym.Z + half
+	local overlapX = origin.X >= gymMinX and origin.X <= gymMaxX
+	local overlapZ = maxZ >= gymMinZ and minZ <= gymMaxZ
+	return overlapX and overlapZ
+end
 
 -- Live Creator Hub catalog IDs. Add only products that are published and purchasable.
 GameConfig.StoreCatalog = {
