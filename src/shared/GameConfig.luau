@@ -498,8 +498,7 @@ GameConfig.StoreCatalog = {
 			Accent = Color3.fromRGB(82, 235, 168),
 		},
 		{
-			-- Publish in Creator Hub, then paste live Product Id (>1000) here
-			Id = 0,
+			Id = 3741439869,
 			Key = "TrophyFrenzyWindow",
 			Title = "Trophy Frenzy (5 min)",
 			Subtitle = "Start a server-wide 2x trophy chaos window",
@@ -508,7 +507,7 @@ GameConfig.StoreCatalog = {
 			Accent = Color3.fromRGB(255, 196, 64),
 		},
 		{
-			Id = 0,
+			Id = 3741439173,
 			Key = "LowGravityMeteorWindow",
 			Title = "Low-G Meteor (90s)",
 			Subtitle = "Trigger chaos low-g + Aether meteor rain",
