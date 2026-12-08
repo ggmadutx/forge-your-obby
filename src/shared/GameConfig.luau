@@ -503,7 +503,7 @@ GameConfig.StoreCatalog = {
 			Title = "Trophy Frenzy (5 min)",
 			Subtitle = "Start a server-wide 2x trophy chaos window",
 			PriceLabel = "99 R$",
-			Icon = "rbxassetid://0",
+			Icon = "rbxassetid://131885403959056",
 			Accent = Color3.fromRGB(255, 196, 64),
 		},
 		{
@@ -512,7 +512,7 @@ GameConfig.StoreCatalog = {
 			Title = "Low-G Meteor (90s)",
 			Subtitle = "Trigger chaos low-g + Aether meteor rain",
 			PriceLabel = "79 R$",
-			Icon = "rbxassetid://0",
+			Icon = "rbxassetid://100949117847976",
 			Accent = Color3.fromRGB(150, 120, 255),
 		},
 	},
@@ -590,6 +590,16 @@ GameConfig.Assets = {
 	Hud = {
 		TrophyBadge = "rbxassetid://92907396079522",
 		VerifiedArchitectBadge = "rbxassetid://92099412528331",
+	},
+	-- Creator Hub experience listing (Asset Manager). Not used as shop product icons.
+	Branding = {
+		GameLogo = "rbxassetid://128001715643016",
+		AssetIcon = "rbxassetid://139224992147229",
+		Thumbnails = {
+			"rbxassetid://131885403959056",
+			"rbxassetid://100949117847976",
+			"rbxassetid://137272866175746",
+		},
 	},
 	-- Studio folders under ReplicatedStorage.VFX (drop rblxai PlayVFX packs here)
 	VFX = {

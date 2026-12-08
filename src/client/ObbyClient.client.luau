@@ -196,6 +196,33 @@ local statsPill = makeTopStat("StatsPill", 200, Color3.fromRGB(255, 165, 95))
 local coursePill = makeTopStat("CoursePill", 115, Color3.fromRGB(130, 235, 165))
 local trophiesPill = makeTopStat("TrophiesPill", 140, Color3.fromRGB(255, 215, 70))
 
+-- Mutated ore bag (server syncs Mutated_Molten / Prismatic / VoidTouched)
+local MUTATED_ORDER = { "Molten", "Prismatic", "VoidTouched" }
+local MUTATED_SHORT: { [string]: string } = {
+	Molten = "Mo",
+	Prismatic = "Pr",
+	VoidTouched = "Vd",
+}
+local mutatedPill = Instance.new("TextLabel")
+mutatedPill.Name = "MutatedOreBagPill"
+mutatedPill.Size = UDim2.fromOffset(if IS_TOUCH then 320 else 280, 22)
+mutatedPill.Position = UDim2.new(0.5, if IS_TOUCH then -490 else -520, 0, if IS_TOUCH then 66 else 56)
+mutatedPill.BackgroundColor3 = Color3.fromRGB(28, 22, 40)
+mutatedPill.BackgroundTransparency = 0.2
+mutatedPill.Font = Enum.Font.GothamBold
+mutatedPill.TextSize = 11
+mutatedPill.TextColor3 = Color3.fromRGB(210, 170, 255)
+mutatedPill.TextXAlignment = Enum.TextXAlignment.Left
+mutatedPill.Text = "MUT BAG: Mo 0 · Pr 0 · Vd 0"
+mutatedPill.Visible = true
+local mutatedCorner = Instance.new("UICorner")
+mutatedCorner.CornerRadius = UDim.new(0, 6)
+mutatedCorner.Parent = mutatedPill
+local mutatedPad = Instance.new("UIPadding")
+mutatedPad.PaddingLeft = UDim.new(0, 10)
+mutatedPad.Parent = mutatedPill
+mutatedPill.Parent = screenGui
+
 local hudAssets = if type(GameConfig.Assets) == "table" then GameConfig.Assets.Hud else nil
 local function makeHudBadge(name: string, assetId: string?): ImageLabel
 	local badge = Instance.new("ImageLabel")
@@ -1752,6 +1779,24 @@ local function refreshUnifiedHud()
 	end
 	oresPill.Text = table.concat(matParts, " · ")
 
+	local mutParts = {}
+	local mutTotal = 0
+	for _, mutId in ipairs(MUTATED_ORDER) do
+		local qty = math.max(0, math.floor(tonumber(player:GetAttribute("Mutated_" .. mutId)) or 0))
+		mutTotal += qty
+		local def = if type(GameConfig.OreMutations) == "table" then GameConfig.OreMutations[mutId] else nil
+		local short = MUTATED_SHORT[mutId] or mutId
+		local label = if type(def) == "table" and type(def.Label) == "string" then def.Label else short
+		table.insert(mutParts, ("%s %d"):format(if qty > 0 then label else short, qty))
+	end
+	mutatedPill.Text = ("MUT BAG: %s"):format(table.concat(mutParts, " · "))
+	mutatedPill.TextColor3 = if mutTotal > 0
+		then Color3.fromRGB(230, 190, 255)
+		else Color3.fromRGB(150, 130, 180)
+	mutatedPill.BackgroundColor3 = if mutTotal > 0
+		then Color3.fromRGB(42, 28, 62)
+		else Color3.fromRGB(28, 22, 40)
+
 	local upper = tonumber(player:GetAttribute("Stat_Upper")) or 5
 	local lower = tonumber(player:GetAttribute("Stat_Lower")) or 5
 	local cardio = tonumber(player:GetAttribute("Stat_Cardio")) or 5
@@ -1819,6 +1864,8 @@ end
 
 for _, attr in ipairs({
 	"Ore_Iron", "Ore_Titanium", "Ore_Obsidian",
+	"Ore_Hardwood", "Ore_ScrapGears", "Ore_MagmaCore", "Ore_FrostCrystal", "Ore_AetherShard",
+	"Mutated_Molten", "Mutated_Prismatic", "Mutated_VoidTouched",
 	"Stat_Upper", "Stat_Lower", "Stat_Cardio",
 	"Trophies", "ObbyCount", "MaxObbyPieces", "Rebirths",
 	"CourseVerified",

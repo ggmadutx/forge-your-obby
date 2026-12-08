@@ -308,15 +308,21 @@ feedbackEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any,
 			notify("Wait for save…", Color3.fromRGB(200, 200, 210))
 		end
 	elseif kind == "MutatedOre" then
-		local mutName = tostring(arg1 or "Mutated")
+		local mutKey = tostring(arg1 or "Mutated")
 		local oreName = tostring(arg2 or "Ore")
-		notify(("RARE %s drop from %s!"):format(mutName, oreName), Color3.fromRGB(195, 130, 255))
+		local mutDef = if type(GameConfig.OreMutations) == "table" then GameConfig.OreMutations[mutKey] else nil
+		local mutLabel = if type(mutDef) == "table" and type(mutDef.Label) == "string" then mutDef.Label else mutKey
 		if juiceBus then
-			if mutName == "VoidTouched" then
+			if mutKey == "VoidTouched" then
 				juiceBus:Fire("VoidMutation", 1)
 			else
 				juiceBus:Fire("Mutation", 1)
 			end
 		end
+		-- Defer so Mutated_* attributes from SyncAttributes usually arrive first
+		task.defer(function()
+			local bagQty = math.max(1, math.floor(tonumber(player:GetAttribute("Mutated_" .. mutKey)) or 1))
+			notify(("RARE %s → MUT BAG (%d) from %s!"):format(mutLabel, bagQty, oreName), Color3.fromRGB(195, 130, 255))
+		end)
 	end
 end)
