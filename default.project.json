@@ -2,6 +2,10 @@
   "name": "ForgeYourObby",
   "tree": {
     "$className": "DataModel",
+    "ReplicatedFirst": {
+      "$path": "src/replicatedFirst",
+      "$ignoreUnknownInstances": true
+    },
     "ReplicatedStorage": {
       "$ignoreUnknownInstances": true,
       "Shared": {

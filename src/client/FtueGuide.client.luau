@@ -12,12 +12,14 @@ local gui = Instance.new("ScreenGui")
 gui.Name = "FtueGuideGui"
 gui.ResetOnSpawn = false
 gui.IgnoreGuiInset = true
+gui.DisplayOrder = 25
 gui.Parent = PlayerGui
 
+-- Sit below ForgeUnifiedHud top stack (HUD_TOP 54 + ~78 + mut/toast gap)
 local banner = Instance.new("Frame")
 banner.Name = "FtueBanner"
 banner.Size = UDim2.fromOffset(if TOUCH_ONLY then 520 else 560, if TOUCH_ONLY then 58 else 52)
-banner.Position = UDim2.new(0.5, 0, 0, 74)
+banner.Position = UDim2.new(0.5, 0, 0, 168)
 banner.AnchorPoint = Vector2.new(0.5, 0)
 banner.BackgroundColor3 = Color3.fromRGB(20, 26, 40)
 banner.BackgroundTransparency = 0.1

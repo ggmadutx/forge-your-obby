@@ -641,7 +641,10 @@ GameConfig.Assets = {
 		TrophyBadge = "rbxassetid://92907396079522",
 		VerifiedArchitectBadge = "rbxassetid://92099412528331",
 	},
-	-- Creator Hub experience listing (Asset Manager). Not used as shop product icons.
+	-- Creator Hub listing + in-game brand:
+	-- GameLogo = ReplicatedFirst loading/splash (LoadingSplash.client.luau)
+	-- AssetIcon = Creator Hub / Studio experience icon (square tile)
+	-- Thumbnails = experience page gallery (+ chaos shop product icons where wired)
 	Branding = {
 		GameLogo = "rbxassetid://128001715643016",
 		AssetIcon = "rbxassetid://139224992147229",

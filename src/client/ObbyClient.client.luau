@@ -121,7 +121,14 @@ end
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "ForgeUnifiedHud"
 screenGui.ResetOnSpawn = false
+screenGui.IgnoreGuiInset = true
+screenGui.DisplayOrder = 20
 screenGui.Parent = playerGui
+
+-- Stacked top chrome (IgnoreGuiInset): sit below Roblox core buttons
+local HUD_TOP = 54
+local TOP_STACK_H = 78
+local HUD_BELOW_TOP = HUD_TOP + TOP_STACK_H + 8 -- ~140
 
 local function styleCard(frame: GuiObject, strokeColor: Color3, radius: number?)
 	frame.BackgroundColor3 = Color3.fromRGB(16, 20, 28)
@@ -166,39 +173,66 @@ local function makeActionBtn(parent: Instance, size: UDim2, pos: UDim2, text: st
 	return btn
 end
 
--- 1. Top Resource & Stat Pill Bar
+-- 1. Top Resource & Stat stack (2 rows — no single-line crush)
 local topBar = Instance.new("Frame")
 topBar.Name = "TopResourceBar"
-topBar.Size = UDim2.fromOffset(if IS_TOUCH then 980 else 1040, if IS_TOUCH then 52 else 42)
-topBar.Position = UDim2.new(0.5, if IS_TOUCH then -490 else -520, 0, 10)
+topBar.Size = UDim2.new(0.94, 0, 0, TOP_STACK_H)
+topBar.Position = UDim2.new(0.5, 0, 0, HUD_TOP)
+topBar.AnchorPoint = Vector2.new(0.5, 0)
+topBar.ClipsDescendants = true
 styleCard(topBar, Color3.fromRGB(68, 82, 108), 10)
 topBar.Parent = screenGui
 
-local topLayout = Instance.new("UIListLayout")
-topLayout.FillDirection = Enum.FillDirection.Horizontal
-topLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-topLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-topLayout.Padding = UDim.new(0, 10)
-topLayout.Parent = topBar
+local topPad = Instance.new("UIPadding")
+topPad.PaddingLeft = UDim.new(0, 10)
+topPad.PaddingRight = UDim.new(0, 10)
+topPad.PaddingTop = UDim.new(0, 6)
+topPad.PaddingBottom = UDim.new(0, 6)
+topPad.Parent = topBar
 
-local function makeTopStat(name: string, width: number, color: Color3): TextLabel
+local topCol = Instance.new("UIListLayout")
+topCol.FillDirection = Enum.FillDirection.Vertical
+topCol.HorizontalAlignment = Enum.HorizontalAlignment.Center
+topCol.VerticalAlignment = Enum.VerticalAlignment.Center
+topCol.Padding = UDim.new(0, 4)
+topCol.Parent = topBar
+
+local function makeTopRow(name: string): Frame
+	local row = Instance.new("Frame")
+	row.Name = name
+	row.Size = UDim2.new(1, 0, 0, 30)
+	row.BackgroundTransparency = 1
+	row.Parent = topBar
+	local lay = Instance.new("UIListLayout")
+	lay.FillDirection = Enum.FillDirection.Horizontal
+	lay.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	lay.VerticalAlignment = Enum.VerticalAlignment.Center
+	lay.Padding = UDim.new(0, 12)
+	lay.Parent = row
+	return row
+end
+
+local topRowPrimary = makeTopRow("TopRowPrimary")
+local topRowSecondary = makeTopRow("TopRowSecondary")
+
+local function makeTopStat(parent: Instance, name: string, width: number, color: Color3): TextLabel
 	local lbl = Instance.new("TextLabel")
 	lbl.Name = name
-	lbl.Size = UDim2.fromOffset(width, 28)
+	lbl.Size = UDim2.fromOffset(width, 26)
 	lbl.BackgroundTransparency = 1
 	lbl.Font = Enum.Font.GothamBold
-	lbl.TextSize = 12
+	lbl.TextSize = if IS_TOUCH then 12 else 13
 	lbl.TextColor3 = color
-	lbl.Parent = topBar
+	lbl.TextTruncate = Enum.TextTruncate.AtEnd
+	lbl.Parent = parent
 	return lbl
 end
 
-local oresPill = makeTopStat("OresPill", if IS_TOUCH then 360 else 420, Color3.fromRGB(175, 225, 255))
-oresPill.TextWrapped = true
-oresPill.TextSize = if IS_TOUCH then 11 else 11
-local statsPill = makeTopStat("StatsPill", 200, Color3.fromRGB(255, 165, 95))
-local coursePill = makeTopStat("CoursePill", 115, Color3.fromRGB(130, 235, 165))
-local trophiesPill = makeTopStat("TrophiesPill", 140, Color3.fromRGB(255, 215, 70))
+local coursePill = makeTopStat(topRowPrimary, "CoursePill", 110, Color3.fromRGB(130, 235, 165))
+local trophiesPill = makeTopStat(topRowPrimary, "TrophiesPill", 150, Color3.fromRGB(255, 215, 70))
+local statsPill = makeTopStat(topRowPrimary, "StatsPill", 210, Color3.fromRGB(255, 165, 95))
+local oresPill = makeTopStat(topRowSecondary, "OresPill", if IS_TOUCH then 520 else 620, Color3.fromRGB(175, 225, 255))
+oresPill.TextXAlignment = Enum.TextXAlignment.Center
 
 -- Mutated ore bag (server syncs Mutated_Molten / Prismatic / VoidTouched)
 local MUTATED_ORDER = { "Molten", "Prismatic", "VoidTouched" }
@@ -209,14 +243,15 @@ local MUTATED_SHORT: { [string]: string } = {
 }
 local mutatedPill = Instance.new("TextLabel")
 mutatedPill.Name = "MutatedOreBagPill"
-mutatedPill.Size = UDim2.fromOffset(if IS_TOUCH then 320 else 280, 22)
-mutatedPill.Position = UDim2.new(0.5, if IS_TOUCH then -490 else -520, 0, if IS_TOUCH then 66 else 56)
+mutatedPill.Size = UDim2.fromOffset(if IS_TOUCH then 340 else 300, 24)
+mutatedPill.Position = UDim2.new(0.5, 0, 0, HUD_BELOW_TOP)
+mutatedPill.AnchorPoint = Vector2.new(0.5, 0)
 mutatedPill.BackgroundColor3 = Color3.fromRGB(28, 22, 40)
 mutatedPill.BackgroundTransparency = 0.2
 mutatedPill.Font = Enum.Font.GothamBold
-mutatedPill.TextSize = 11
+mutatedPill.TextSize = 12
 mutatedPill.TextColor3 = Color3.fromRGB(210, 170, 255)
-mutatedPill.TextXAlignment = Enum.TextXAlignment.Left
+mutatedPill.TextXAlignment = Enum.TextXAlignment.Center
 mutatedPill.Text = "MUT BAG: Mo 0 · Pr 0 · Vd 0"
 mutatedPill.Visible = true
 local mutatedCorner = Instance.new("UICorner")
@@ -224,6 +259,7 @@ mutatedCorner.CornerRadius = UDim.new(0, 6)
 mutatedCorner.Parent = mutatedPill
 local mutatedPad = Instance.new("UIPadding")
 mutatedPad.PaddingLeft = UDim.new(0, 10)
+mutatedPad.PaddingRight = UDim.new(0, 10)
 mutatedPad.Parent = mutatedPill
 mutatedPill.Parent = screenGui
 
@@ -238,22 +274,30 @@ local function makeHudBadge(name: string, assetId: string?): ImageLabel
 	if GameConfig.IsLiveAssetId(assetId) then
 		badge.Image = assetId :: string
 	end
-	badge.Parent = topBar
+	badge.Parent = topRowPrimary
 	return badge
 end
 local trophyBadge = makeHudBadge("TrophyBadge", if type(hudAssets) == "table" then hudAssets.TrophyBadge else nil)
 local verifiedBadge = makeHudBadge("VerifiedArchitectBadge", if type(hudAssets) == "table" then hudAssets.VerifiedArchitectBadge else nil)
 
-local shopToggleBtn = makeActionBtn(topBar, UDim2.fromOffset(if IS_TOUCH then 128 else 115, if IS_TOUCH then 44 else 26), UDim2.new(), keyLabel("B", "SHOP & STOCK"), Color3.fromRGB(235, 165, 45), Color3.fromRGB(20, 24, 32))
+local shopToggleBtn = makeActionBtn(
+	topRowPrimary,
+	UDim2.fromOffset(if IS_TOUCH then 128 else 120, if IS_TOUCH then 32 else 28),
+	UDim2.new(),
+	keyLabel("B", "SHOP"),
+	Color3.fromRGB(235, 165, 45),
+	Color3.fromRGB(20, 24, 32)
+)
 
 -- 2. Live Speedrun Stopwatch & Arena Event Pill
 local subStatusPill = Instance.new("TextLabel")
-subStatusPill.Size = UDim2.fromOffset(280, 22)
-subStatusPill.Position = UDim2.new(0.5, -140, 0, 52)
+subStatusPill.Size = UDim2.fromOffset(300, 24)
+subStatusPill.Position = UDim2.new(0.5, 0, 0, HUD_BELOW_TOP + 28)
+subStatusPill.AnchorPoint = Vector2.new(0.5, 0)
 subStatusPill.BackgroundColor3 = Color3.fromRGB(20, 26, 38)
 subStatusPill.BackgroundTransparency = 0.28
 subStatusPill.Font = Enum.Font.GothamBold
-subStatusPill.TextSize = 11
+subStatusPill.TextSize = 12
 subStatusPill.TextColor3 = Color3.fromRGB(255, 220, 95)
 subStatusPill.Visible = false
 local subCorner = Instance.new("UICorner")
@@ -265,11 +309,12 @@ subStatusPill.Parent = screenGui
 type ToastSlot = { Frame: Frame, Label: TextLabel, Token: number }
 local toastPool: { ToastSlot } = {}
 local toastCursor = 0
+local TOAST_BASE_Y = HUD_BELOW_TOP + 56
 for i = 1, 3 do
 	local frame = Instance.new("Frame")
 	frame.Name = "Toast_" .. i
 	frame.Size = UDim2.fromOffset(520, 34)
-	frame.Position = UDim2.new(0.5, -260, 0, 72 + (i - 1) * 38)
+	frame.Position = UDim2.new(0.5, -260, 0, TOAST_BASE_Y + (i - 1) * 38)
 	frame.BackgroundColor3 = Color3.fromRGB(16, 20, 28)
 	frame.BackgroundTransparency = 1
 	frame.Visible = false
@@ -322,7 +367,7 @@ end)
 local offlineBanner = Instance.new("Frame")
 offlineBanner.Name = "OfflineRewardBanner"
 offlineBanner.Size = UDim2.fromOffset(500, 72)
-offlineBanner.Position = UDim2.new(0.5, -250, 0, 118)
+offlineBanner.Position = UDim2.new(0.5, -250, 0, HUD_BELOW_TOP + 90)
 styleCard(offlineBanner, Color3.fromRGB(255, 215, 70), 10)
 offlineBanner.Visible = false
 offlineBanner.Parent = screenGui
@@ -365,7 +410,7 @@ end)
 local rustBanner = Instance.new("Frame")
 rustBanner.Name = "RustWarmupBanner"
 rustBanner.Size = UDim2.fromOffset(500, 56)
-rustBanner.Position = UDim2.new(0.5, -250, 0, 208)
+rustBanner.Position = UDim2.new(0.5, -250, 0, HUD_BELOW_TOP + 186)
 styleCard(rustBanner, Color3.fromRGB(160, 140, 100), 10)
 rustBanner.Visible = false
 rustBanner.Parent = screenGui
@@ -391,7 +436,7 @@ local function refreshRustBanner()
 	end
 	-- Sit under offline banner when both show
 	local offlineUp = offlineBanner.Visible
-	rustBanner.Position = UDim2.new(0.5, -250, 0, if offlineUp then 208 else 118)
+	rustBanner.Position = UDim2.new(0.5, -250, 0, if offlineUp then HUD_BELOW_TOP + 186 else HUD_BELOW_TOP + 90)
 	rustText.Text = ("You're rusty (x%d) — mining hits softer until you warm up.\nTrain %d gym rep%s or clear your own lane to shake it off."):format(
 		stacks,
 		math.max(1, repsLeft),
@@ -410,7 +455,7 @@ end)
 local publishBanner = Instance.new("Frame")
 publishBanner.Name = "SoftLaunchPublishBanner"
 publishBanner.Size = UDim2.fromOffset(520, 36)
-publishBanner.Position = UDim2.new(0.5, -260, 0, 88)
+publishBanner.Position = UDim2.new(0.5, -260, 0, HUD_BELOW_TOP + 58)
 styleCard(publishBanner, Color3.fromRGB(255, 140, 70), 8)
 publishBanner.Visible = false
 publishBanner.Parent = screenGui
@@ -753,10 +798,10 @@ local function dockBottomOffset(height: number): number
 	return height + dockBottomPad
 end
 
-dock.Size = if IS_TOUCH then UDim2.new(1, -24, 0, dockActiveH) else UDim2.fromOffset(720, dockActiveH)
+dock.Size = if IS_TOUCH then UDim2.new(1, -24, 0, dockActiveH) else UDim2.fromOffset(860, dockActiveH)
 dock.Position = if IS_TOUCH
 	then UDim2.new(0.5, 0, 1, -dockBottomOffset(dockActiveH))
-	else UDim2.new(0.5, -360, 1, -dockBottomOffset(dockActiveH))
+	else UDim2.new(0.5, -430, 1, -dockBottomOffset(dockActiveH))
 dock.AnchorPoint = if IS_TOUCH then Vector2.new(0.5, 0) else Vector2.new(0, 0)
 dock.BackgroundTransparency = 1
 dock.Parent = screenGui
@@ -841,11 +886,13 @@ local padInset = Instance.new("UIPadding")
 padInset.PaddingLeft = UDim.new(0, 2)
 padInset.Parent = content
 
-local btnH = if IS_TOUCH then 44 else 36
-local btnW = if IS_TOUCH then 108 else 100
+local btnH = if IS_TOUCH then 44 else 38
+local btnW = if IS_TOUCH then 118 else 112
 
 local function makeDockBtn(text: string, bg: Color3, textColor: Color3?): TextButton
 	local btn = makeActionBtn(content, UDim2.fromOffset(btnW, btnH), UDim2.new(), text, bg, textColor)
+	btn.TextTruncate = Enum.TextTruncate.AtEnd
+	btn.TextSize = if IS_TOUCH then 11 else 11
 	btn.LayoutOrder = #content:GetChildren()
 	return btn
 end
@@ -2056,7 +2103,7 @@ local function refreshUnifiedHud()
 	if pendingT > 0 then
 		if pendingM > 0 then
 			offlineBanner.Size = UDim2.fromOffset(520, 92)
-			offlineBanner.Position = UDim2.new(0.5, -260, 0, 110)
+			offlineBanner.Position = UDim2.new(0.5, -260, 0, HUD_BELOW_TOP + 90)
 			local stroke = offlineBanner:FindFirstChildOfClass("UIStroke")
 			if stroke then
 				stroke.Color = Color3.fromRGB(195, 120, 255)
@@ -2073,7 +2120,7 @@ local function refreshUnifiedHud()
 			claimOfflineBtn.Text = "CLAIM & SEE"
 		else
 			offlineBanner.Size = UDim2.fromOffset(500, 76)
-			offlineBanner.Position = UDim2.new(0.5, -250, 0, 116)
+			offlineBanner.Position = UDim2.new(0.5, -250, 0, HUD_BELOW_TOP + 90)
 			local stroke = offlineBanner:FindFirstChildOfClass("UIStroke")
 			if stroke then
 				stroke.Color = Color3.fromRGB(255, 215, 70)

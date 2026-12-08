@@ -1,24 +1,14 @@
 --!strict
--- Provides fallback showcase lanes for empty slots and live Fail/Clear holograms.
+-- Featured / daily showcase presets + lane hologram billboards (title, stats, PB, like).
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
 
 local FeaturedLanes = {}
 
-local function verifiedBadgeImage(): string
-	local assets = GameConfig.Assets
-	local hud = if type(assets) == "table" then assets.Hud else nil
-	local id = if type(hud) == "table" then hud.VerifiedArchitectBadge else nil
-	if GameConfig.IsLiveAssetId(id) then
-		return id :: string
-	end
-	return ""
-end
-
 FeaturedLanes.Presets = {
 	{
-		Name = "Bronze Starter Run",
+		Name = "Bronze Starter",
 		Difficulty = "Easy",
 		Segments = {
 			{ Type = "Stone" },
@@ -52,14 +42,23 @@ FeaturedLanes.Presets = {
 	},
 }
 
+local function verifiedBadgeImage(): string
+	local hud = if type(GameConfig.Assets) == "table" then GameConfig.Assets.Hud else nil
+	local id = if type(hud) == "table" then hud.VerifiedArchitectBadge else nil
+	if type(GameConfig.IsLiveAssetId) == "function" and GameConfig.IsLiveAssetId(id) then
+		return id :: string
+	end
+	return ""
+end
+
 local function ensureVerifiedBadge(bg: Instance, visible: boolean)
 	local badge = bg:FindFirstChild("VerifiedBadge") :: ImageLabel?
 	if visible then
 		if not badge then
 			badge = Instance.new("ImageLabel")
 			badge.Name = "VerifiedBadge"
-			badge.Size = UDim2.fromOffset(22, 22)
-			badge.Position = UDim2.new(1, -26, 0, 4)
+			badge.Size = UDim2.fromOffset(24, 24)
+			badge.Position = UDim2.new(1, -30, 0, 8)
 			badge.BackgroundTransparency = 1
 			badge.ScaleType = Enum.ScaleType.Fit
 			badge.Image = verifiedBadgeImage()
@@ -75,16 +74,15 @@ local function ensureVerifiedBadge(bg: Instance, visible: boolean)
 	end
 end
 
-local function ensureLikeButton(bg: Instance, ownerUserId: number?)
+local function ensureLikeButton(bg: Instance, ownerUserId: number?, layoutOrder: number)
 	local btn = bg:FindFirstChild("HoloLikeBtn") :: TextButton?
 	if not btn then
 		btn = Instance.new("TextButton")
 		btn.Name = "HoloLikeBtn"
-		btn.Size = UDim2.fromOffset(56, 22)
-		btn.Position = UDim2.new(0, 5, 1, -26)
+		btn.Size = UDim2.new(1, 0, 0, 28)
 		btn.BackgroundColor3 = Color3.fromRGB(68, 135, 95)
 		btn.Font = Enum.Font.GothamBold
-		btn.TextSize = 11
+		btn.TextSize = 13
 		btn.TextColor3 = Color3.fromRGB(255, 255, 255)
 		btn.Text = "♥ LIKE"
 		btn.AutoButtonColor = true
@@ -93,6 +91,7 @@ local function ensureLikeButton(bg: Instance, ownerUserId: number?)
 		c.CornerRadius = UDim.new(0, 6)
 		c.Parent = btn
 	end
+	btn.LayoutOrder = layoutOrder
 	if ownerUserId then
 		btn:SetAttribute("OwnerUserId", ownerUserId)
 	end
@@ -116,7 +115,7 @@ function FeaturedLanes.EnsureHologram(
 	local safeClears = math.max(0, math.floor(tonumber(clears) or 0))
 	local rate = if (safeFails + safeClears) > 0 then math.floor((safeClears / (safeFails + safeClears)) * 100) else 0
 	local likes = if opts then math.max(0, math.floor(tonumber(opts.Likes) or 0)) else 0
-	local statsText = ("%d Fails  |  %d Clears (%d%%)  |  %d♥"):format(safeFails, safeClears, rate, likes)
+	local statsText = ("%d Fails  ·  %d Clears (%d%%)\n%d♥ likes"):format(safeFails, safeClears, rate, likes)
 	local vbt = tonumber(verifiedBestTime)
 	local pbText = if vbt and vbt > 0 then ("Verified PB: %.2fs"):format(vbt) else ""
 	local hasPb = pbText ~= ""
@@ -125,27 +124,25 @@ function FeaturedLanes.EnsureHologram(
 	local displayTitle = if difficulty then ("[%s] %s"):format(difficulty, titleText) else titleText
 	local ownerUserId = if opts then tonumber(opts.OwnerUserId) else nil
 	local showLike = ownerUserId ~= nil and ownerUserId > 0
-	local guiHeight = 48
+
+	local guiHeight = 96
 	if hasPb then
-		guiHeight += 18
+		guiHeight += 22
 	end
 	if showLike then
-		guiHeight += 26
+		guiHeight += 36
 	end
 
 	local existingGui = anchorPart:FindFirstChild("LaneStatsHolo") :: BillboardGui?
 	if existingGui then
-		existingGui.Size = UDim2.fromOffset(240, guiHeight)
+		existingGui.Size = UDim2.fromOffset(280, guiHeight)
 		local titleLbl = existingGui:FindFirstChild("TitleLabel", true) :: TextLabel?
 		if titleLbl then
 			titleLbl.Text = displayTitle
-			titleLbl.Size = UDim2.new(1, -34, 0, 16)
 		end
 		local lbl = existingGui:FindFirstChild("StatsLabel", true) :: TextLabel?
 		if lbl then
 			lbl.Text = statsText
-			lbl.Position = UDim2.fromOffset(5, 22)
-			lbl.Size = UDim2.new(1, -10, 0, 16)
 		end
 		local pbLbl = existingGui:FindFirstChild("VerifiedPbLabel", true) :: TextLabel?
 		local bgFrame = existingGui:FindFirstChild("Frame") or existingGui
@@ -155,19 +152,20 @@ function FeaturedLanes.EnsureHologram(
 				pbLbl.Name = "VerifiedPbLabel"
 				pbLbl.BackgroundTransparency = 1
 				pbLbl.Font = Enum.Font.GothamBold
-				pbLbl.TextScaled = true
+				pbLbl.TextSize = 13
 				pbLbl.TextColor3 = Color3.fromRGB(130, 235, 165)
+				pbLbl.TextXAlignment = Enum.TextXAlignment.Left
+				pbLbl.Size = UDim2.new(1, 0, 0, 18)
 				pbLbl.Parent = bgFrame
 			end
-			pbLbl.Size = UDim2.new(1, -10, 0, 16)
-			pbLbl.Position = UDim2.fromOffset(5, 40)
 			pbLbl.Text = pbText
 			pbLbl.Visible = true
+			pbLbl.LayoutOrder = 3
 		elseif pbLbl then
 			pbLbl.Visible = false
 		end
 		ensureVerifiedBadge(bgFrame, courseVerified)
-		ensureLikeButton(bgFrame, if showLike then ownerUserId else nil)
+		ensureLikeButton(bgFrame, if showLike then ownerUserId else nil, 4)
 		if lbl then
 			return lbl
 		end
@@ -175,10 +173,10 @@ function FeaturedLanes.EnsureHologram(
 
 	local gui = Instance.new("BillboardGui")
 	gui.Name = "LaneStatsHolo"
-	gui.Size = UDim2.fromOffset(240, guiHeight)
-	gui.StudsOffset = Vector3.new(0, 4.2, 0)
+	gui.Size = UDim2.fromOffset(280, guiHeight)
+	gui.StudsOffset = Vector3.new(0, 5.2, 0)
 	gui.AlwaysOnTop = false
-	gui.MaxDistance = 55
+	gui.MaxDistance = 70
 	gui.Active = true
 	gui.Parent = anchorPart
 
@@ -186,7 +184,7 @@ function FeaturedLanes.EnsureHologram(
 	bg.Name = "Frame"
 	bg.Size = UDim2.fromScale(1, 1)
 	bg.BackgroundColor3 = Color3.fromRGB(16, 20, 30)
-	bg.BackgroundTransparency = 0.15
+	bg.BackgroundTransparency = 0.12
 	bg.BorderSizePixel = 0
 	bg.Parent = gui
 
@@ -199,42 +197,63 @@ function FeaturedLanes.EnsureHologram(
 	stroke.Thickness = if courseVerified then 2 else 1.5
 	stroke.Parent = bg
 
+	local pad = Instance.new("UIPadding")
+	pad.PaddingTop = UDim.new(0, 8)
+	pad.PaddingBottom = UDim.new(0, 8)
+	pad.PaddingLeft = UDim.new(0, 10)
+	pad.PaddingRight = UDim.new(0, 10)
+	pad.Parent = bg
+
+	local list = Instance.new("UIListLayout")
+	list.FillDirection = Enum.FillDirection.Vertical
+	list.HorizontalAlignment = Enum.HorizontalAlignment.Left
+	list.VerticalAlignment = Enum.VerticalAlignment.Top
+	list.Padding = UDim.new(0, 6)
+	list.SortOrder = Enum.SortOrder.LayoutOrder
+	list.Parent = bg
+
 	local title = Instance.new("TextLabel")
 	title.Name = "TitleLabel"
-	title.Size = UDim2.new(1, -34, 0, 16)
-	title.Position = UDim2.fromOffset(5, 3)
+	title.Size = UDim2.new(1, -28, 0, 20)
 	title.BackgroundTransparency = 1
-	title.Font = Enum.Font.GothamBold
-	title.TextScaled = true
+	title.Font = Enum.Font.GothamBlack
+	title.TextSize = 15
+	title.TextTruncate = Enum.TextTruncate.AtEnd
+	title.TextXAlignment = Enum.TextXAlignment.Left
 	title.TextColor3 = Color3.fromRGB(255, 255, 255)
 	title.Text = displayTitle
+	title.LayoutOrder = 1
 	title.Parent = bg
 
 	local stats = Instance.new("TextLabel")
 	stats.Name = "StatsLabel"
-	stats.Size = UDim2.new(1, -10, 0, 16)
-	stats.Position = UDim2.fromOffset(5, 22)
+	stats.Size = UDim2.new(1, 0, 0, 36)
 	stats.BackgroundTransparency = 1
 	stats.Font = Enum.Font.GothamMedium
-	stats.TextScaled = true
-	stats.TextColor3 = Color3.fromRGB(255, 138, 120)
+	stats.TextSize = 13
+	stats.TextWrapped = true
+	stats.TextXAlignment = Enum.TextXAlignment.Left
+	stats.TextYAlignment = Enum.TextYAlignment.Top
+	stats.TextColor3 = Color3.fromRGB(255, 160, 140)
 	stats.Text = statsText
+	stats.LayoutOrder = 2
 	stats.Parent = bg
 
 	local pb = Instance.new("TextLabel")
 	pb.Name = "VerifiedPbLabel"
-	pb.Size = UDim2.new(1, -10, 0, 16)
-	pb.Position = UDim2.fromOffset(5, 40)
+	pb.Size = UDim2.new(1, 0, 0, 18)
 	pb.BackgroundTransparency = 1
 	pb.Font = Enum.Font.GothamBold
-	pb.TextScaled = true
+	pb.TextSize = 13
+	pb.TextXAlignment = Enum.TextXAlignment.Left
 	pb.TextColor3 = Color3.fromRGB(130, 235, 165)
 	pb.Text = pbText
 	pb.Visible = hasPb
+	pb.LayoutOrder = 3
 	pb.Parent = bg
 
 	ensureVerifiedBadge(bg, courseVerified)
-	ensureLikeButton(bg, if showLike then ownerUserId else nil)
+	ensureLikeButton(bg, if showLike then ownerUserId else nil, 4)
 
 	return stats
 end
