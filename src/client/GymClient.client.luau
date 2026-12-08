@@ -47,6 +47,11 @@ trainingFeedbackEvent.OnClientEvent:Connect(function(kindOrMessage: any, extra1:
 		return
 	end
 
+	if kindOrMessage == "TooFar" then
+		notify(tostring(extra1 or "Train inside the Iron Forge Gym"), Color3.fromRGB(255, 185, 95))
+		return
+	end
+
 	if kindOrMessage == "RepComplete" then
 		local statName = tostring(extra1 or "Muscle")
 		local newValue = tonumber(extra2) or 0

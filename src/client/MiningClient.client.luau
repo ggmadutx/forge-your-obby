@@ -307,5 +307,16 @@ feedbackEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any,
 		elseif reason == "busy" then
 			notify("Wait for save…", Color3.fromRGB(200, 200, 210))
 		end
+	elseif kind == "MutatedOre" then
+		local mutName = tostring(arg1 or "Mutated")
+		local oreName = tostring(arg2 or "Ore")
+		notify(("RARE %s drop from %s!"):format(mutName, oreName), Color3.fromRGB(195, 130, 255))
+		if juiceBus then
+			if mutName == "VoidTouched" then
+				juiceBus:Fire("VoidMutation", 1)
+			else
+				juiceBus:Fire("Mutation", 1)
+			end
+		end
 	end
 end)

@@ -11,32 +11,20 @@ GameConfig.Mining = {
 	MaxCombo = 5,
 	ComboMutationBonusPerStack = 0.03, -- +3% lucky mutation chance per streak (max +15%)
 	ComboPitchPerStack = 0.04,
+	-- Studio rock names → OreType (stats live in GameConfig.Ores only)
 	Nodes = {
-		IronRock = {
-			Ore = "Iron",
-			MaxHP = 30,
-			BaseYield = 2,
-			RespawnSeconds = 4,
-			MinUpperStat = 0,
-		},
-		TitaniumRock = {
-			Ore = "Titanium",
-			MaxHP = 60,
-			BaseYield = 2,
-			RespawnSeconds = 6,
-			MinUpperStat = 15,
-		},
-		ObsidianRock = {
-			Ore = "Obsidian",
-			MaxHP = 100,
-			BaseYield = 2,
-			RespawnSeconds = 8,
-			MinUpperStat = 30,
-		},
+		IronRock = "Iron",
+		TitaniumRock = "Titanium",
+		ObsidianRock = "Obsidian",
 	},
-	IronRock = { Ore = "Iron", MaxHP = 30, BaseYield = 2, RespawnSeconds = 4, MinUpperStat = 0 },
-	TitaniumRock = { Ore = "Titanium", MaxHP = 60, BaseYield = 2, RespawnSeconds = 6, MinUpperStat = 15 },
-	ObsidianRock = { Ore = "Obsidian", MaxHP = 100, BaseYield = 2, RespawnSeconds = 8, MinUpperStat = 30 },
+}
+
+-- Light Architect lore shown once when each egg/relic is claimed (no cutscenes)
+GameConfig.ArchitectLore = {
+	UnderBridgeTroll = "The Architect left scrap under the bridge — 'build low before you leap high.'",
+	ArchitectsTrialSummit = "Summit note: 'A true course teaches the body that forged it.'",
+	WaterfallCrystalShrine = "Crystal inscription: 'Patience mines what haste cannot.'",
+	SkyIslandAnvil = "Anvil etching: 'Headroom is a design choice — and a dare.'",
 }
 
 -- Expanded Material Registry (Mined, Scavenged, Elemental, Event-Dropped)
@@ -84,39 +72,40 @@ GameConfig.OreMutations = {
 	VoidTouched = { Label = "Void-Touched", Chance = 0.01, RoyaltyMultiplier = 3.0 },
 }
 
+-- Phase 12: GainPerRep=1 + Required≈75 ≈ 8–10 min continuous train at Gym T1
 GameConfig.GymEquipment = {
 	AnvilDumbbells = {
 		DisplayName = "Anvil Dumbbells",
 		Stat = "Upper",
-		GainPerRep = 5,
-		XPPerRep = 5,
+		GainPerRep = 1,
+		XPPerRep = 1,
 		Cost = { Iron = 8 },
-		AbilityUnlock = { Ability = "HeavyPush", RequiredStat = 25 },
+		AbilityUnlock = { Ability = "HeavyPush", RequiredStat = 75 },
 	},
 	PistonSquatRack = {
 		DisplayName = "Piston Squat Rack",
 		Stat = "Lower",
-		GainPerRep = 5,
-		XPPerRep = 5,
+		GainPerRep = 1,
+		XPPerRep = 1,
 		Cost = { Iron = 12, Titanium = 2 },
-		AbilityUnlock = { Ability = "HighJump", RequiredStat = 25 },
+		AbilityUnlock = { Ability = "HighJump", RequiredStat = 75 },
 	},
 	TurbineTreadmill = {
 		DisplayName = "Turbine Treadmill",
 		Stat = "Cardio",
-		GainPerRep = 5,
-		XPPerRep = 5,
+		GainPerRep = 1,
+		XPPerRep = 1,
 		Cost = { Iron = 10, Titanium = 4 },
-		AbilityUnlock = { Ability = "AirDash", RequiredStat = 25 },
+		AbilityUnlock = { Ability = "AirDash", RequiredStat = 75 },
 	},
 }
 
 GameConfig.Equipment = GameConfig.GymEquipment
 
 GameConfig.AbilityThresholds = {
-	HeavyPush = { Stat = "Upper", Required = 25 },
-	HighJump = { Stat = "Lower", Required = 25 },
-	AirDash = { Stat = "Cardio", Required = 25 },
+	HeavyPush = { Stat = "Upper", Required = 75 },
+	HighJump = { Stat = "Lower", Required = 75 },
+	AirDash = { Stat = "Cardio", Required = 75 },
 }
 
 -- Placement keys used by ObbyService / client hotkeys (stable IDs)
@@ -346,8 +335,60 @@ GameConfig.Merchant = {
 		{ Id = "SpeedStrip", Label = "Speed Strip Blueprint", TrophyCost = 6, BaseStock = 2 },
 		{ Id = "GoldenTrophyRing", Label = "Golden Trophy Ring (2x Payout)", TrophyCost = 12, BaseStock = 1 },
 		{ Id = "VoidCrystalPack", Label = "Void Ore Cache (+5 Obs, +10 Ti)", TrophyCost = 10, BaseStock = 2 },
+		{ Id = "AetherShardPack", Label = "Aether Sliver (+1 Aether)", TrophyCost = 8, BaseStock = 2 },
 	},
+	-- Soft launch: weekly FeaturedPiece injects into slot 1 when not already in Items
+	WeeklyFeaturedTrophyCost = 8,
+	WeeklyFeaturedStock = 2,
 }
+
+-- Deterministic 3-slot merchant stock (server + client must match). Weekly featured locked to slot 1.
+function GameConfig.GetActiveMerchantCatalog(rotationIdx: number, weeklyFeaturedPiece: string?): { any }
+	local rot = math.max(0, math.floor(tonumber(rotationIdx) or 0))
+	local rng = Random.new(rot * 7919 + 101)
+	local pool = table.clone(GameConfig.Merchant.Items)
+	for i = #pool, 2, -1 do
+		local j = rng:NextInteger(1, i)
+		pool[i], pool[j] = pool[j], pool[i]
+	end
+
+	local soft = if type(GameConfig.SoftLaunch) == "table" then GameConfig.SoftLaunch else nil
+	local featured = if type(weeklyFeaturedPiece) == "string" then weeklyFeaturedPiece else ""
+	local showWeekly = soft == nil or soft.ShowWeeklyMerchantStar ~= false
+	if showWeekly and featured ~= "" then
+		local weeklyEntry: any = nil
+		local filtered: { any } = {}
+		for _, item in ipairs(pool) do
+			if type(item) == "table" and tostring(item.Id) == featured then
+				weeklyEntry = item
+			else
+				table.insert(filtered, item)
+			end
+		end
+		if not weeklyEntry then
+			local pieceDef = GameConfig.ObbyPieces[featured]
+			local label = if type(pieceDef) == "table" and type(pieceDef.Label) == "string"
+				then (pieceDef.Label .. " Blueprint")
+				else (featured .. " Blueprint")
+			weeklyEntry = {
+				Id = featured,
+				Label = label,
+				TrophyCost = math.max(1, math.floor(tonumber(GameConfig.Merchant.WeeklyFeaturedTrophyCost) or 8)),
+				BaseStock = math.max(1, math.floor(tonumber(GameConfig.Merchant.WeeklyFeaturedStock) or 2)),
+			}
+		end
+		local slots: { any } = { weeklyEntry }
+		for _, item in ipairs(filtered) do
+			if #slots >= 3 then
+				break
+			end
+			table.insert(slots, item)
+		end
+		return slots
+	end
+
+	return { pool[1], pool[2], pool[3] }
+end
 
 GameConfig.ArenaEvents = {
 	IntervalSeconds = 480,
@@ -455,6 +496,25 @@ GameConfig.StoreCatalog = {
 			-- TODO: rbxassetid://... Paste the uploaded Instant Forge icon ID.
 			Icon = "rbxassetid://137177023883663",
 			Accent = Color3.fromRGB(82, 235, 168),
+		},
+		{
+			-- Publish in Creator Hub, then paste live Product Id (>1000) here
+			Id = 0,
+			Key = "TrophyFrenzyWindow",
+			Title = "Trophy Frenzy (5 min)",
+			Subtitle = "Start a server-wide 2x trophy chaos window",
+			PriceLabel = "99 R$",
+			Icon = "rbxassetid://0",
+			Accent = Color3.fromRGB(255, 196, 64),
+		},
+		{
+			Id = 0,
+			Key = "LowGravityMeteorWindow",
+			Title = "Low-G Meteor (90s)",
+			Subtitle = "Trigger chaos low-g + Aether meteor rain",
+			PriceLabel = "79 R$",
+			Icon = "rbxassetid://0",
+			Accent = Color3.fromRGB(150, 120, 255),
 		},
 	},
 }
@@ -625,6 +685,9 @@ GameConfig.Offline = {
 	MaxHours = 12,
 	SecondsPerSimulatedRun = 90,
 	BaseTrophiesPerRun = 1,
+	-- Chance each Standard piece mutates while owner is away (per login accrual)
+	IdleMutationChancePerPiece = 0.1,
+	MaxIdleMutationsPerLogin = 3,
 }
 
 GameConfig.Upgrades = {
@@ -659,7 +722,116 @@ GameConfig.Trails = {
 GameConfig.Rebirth = {
 	RequiredTotalStats = 150,
 	TrophyBonusPerRebirth = 0.5,
+	-- Soft-cap: full bonus through SoftCapRebirths, then SoftCapBonusPerRebirth after
+	SoftCapRebirths = 8,
+	SoftCapBonusPerRebirth = 0.15,
+	-- Keep the first N lane pieces after soft rebirth (identity continuity)
+	KeepFirstPieces = 5,
 }
+
+GameConfig.DailyChallenge = {
+	-- Rotates FeaturedLanes.Presets index by UTC day
+	NamePrefix = "Daily Challenge",
+}
+
+-- Soft launch: feature flags + publish readiness (SoftLaunchGuard.server.luau)
+GameConfig.SoftLaunch = {
+	Enabled = true,
+	-- When true, SoftLaunchReady stays false until all StoreCatalog Ids are live (>1000)
+	RequireLiveProducts = false,
+	-- Hide Id<=1000 Robux rows from Shop UI (still warn via SoftLaunchGuard)
+	HideUnpublishedProducts = true,
+	ShowWeeklyMerchantStar = true,
+	RebuildLaneAfterOfflineMutations = true,
+}
+
+-- Phase 12 Saturday Update Gift: once per UTC week (rotating small drip)
+GameConfig.WeeklyUpdateGift = {
+	-- Lua os.date("*t").wday: Sunday=1 … Saturday=7. Soft prefer Saturday; claimable all week.
+	PreferWeekday = 7,
+	Rewards = {
+		{ Kind = "Blueprint", Id = "SpeedStrip", Amount = 1, Label = "Speed Strip Blueprint" },
+		{ Kind = "Material", Id = "AetherShard", Amount = 1, Label = "+1 Aether Shard" },
+		{ Kind = "Trophies", Amount = 5, Label = "+5 Trophies" },
+		{ Kind = "Trail", Id = "Ember", Label = "Ember Trail unlock" },
+		{ Kind = "Blueprint", Id = "BouncePad", Amount = 1, Label = "Bounce Pad Blueprint" },
+		{ Kind = "Material", Id = "MagmaCore", Amount = 1, Label = "+1 Magma Core" },
+		{ Kind = "Trophies", Amount = 3, Label = "+3 Trophies" },
+	},
+}
+
+function GameConfig.GetUtcWeekIndex(unixNow: number?): number
+	local now = math.max(0, math.floor(tonumber(unixNow) or os.time()))
+	return math.floor(now / (86400 * 7))
+end
+
+function GameConfig.GetWeeklyUpdateGiftReward(weekIndex: number?): any
+	local cfg = GameConfig.WeeklyUpdateGift
+	local rewards = if type(cfg) == "table" then cfg.Rewards else nil
+	if type(rewards) ~= "table" or #rewards == 0 then
+		return nil
+	end
+	local week = math.max(0, math.floor(tonumber(weekIndex) or GameConfig.GetUtcWeekIndex()))
+	local idx = (week % #rewards) + 1
+	return rewards[idx]
+end
+
+GameConfig.FriendDailyQuest = {
+	TrophyReward = 5,
+	-- UTC day stamp stored on profile.LastFriendQuestDayUtc
+}
+
+-- Phase 13 live ops: weekly arena theme + featured piece of the week
+GameConfig.WeeklyOps = {
+	Themes = {
+		{ Id = "EmberWeek", ArenaPrefer = "SolarFlare", FeaturedPiece = "CollapsingMagma", Label = "Ember Week" },
+		{ Id = "FrostWeek", ArenaPrefer = "ZeroGravity", FeaturedPiece = "GlacierSlalom", Label = "Frost Week" },
+		{ Id = "VoidWeek", ArenaPrefer = "LowGravityMeteor", FeaturedPiece = "GravityInverter", Label = "Void Week" },
+		{ Id = "SpeedWeek", ArenaPrefer = "DoubleOreStorm", FeaturedPiece = "SpeedStrip", Label = "Speed Week" },
+	},
+}
+
+function GameConfig.GetWeeklyOpsTheme(): any
+	local themes = GameConfig.WeeklyOps.Themes
+	if type(themes) ~= "table" or #themes == 0 then
+		return nil
+	end
+	local weekIndex = math.floor(os.time() / (86400 * 7))
+	local idx = (weekIndex % #themes) + 1
+	return themes[idx]
+end
+
+function GameConfig.EstimateLaneDifficulty(segments: { any }): string
+	local count = if type(segments) == "table" then #segments else 0
+	if count <= 0 then
+		return "Empty"
+	end
+	local abilityGates = 0
+	local chaosOrMastery = 0
+	for _, seg in ipairs(segments) do
+		local pieceId = if type(seg) == "table" then tostring(seg.Type or "") else tostring(seg)
+		local resolved = GameConfig.ResolveObstacleId(pieceId) or pieceId
+		local def = GameConfig.ObbyPieces[resolved]
+		if def then
+			if type(def.RequiredAbility) == "string" then
+				abilityGates += 1
+			end
+			if def.Category == "Chaos" or def.Category == "Mastery" or def.Unbuyable == true then
+				chaosOrMastery += 1
+			end
+		end
+		local mut = if type(seg) == "table" and type(seg.Mutation) == "string" then seg.Mutation else "Standard"
+		if mut == "Void" or mut == "Crystal" then
+			chaosOrMastery += 1
+		end
+	end
+	if count >= 8 or chaosOrMastery >= 2 or abilityGates >= 3 then
+		return "Hard"
+	elseif count >= 4 or abilityGates >= 1 or chaosOrMastery >= 1 then
+		return "Medium"
+	end
+	return "Easy"
+end
 
 function GameConfig.GetMaterialIds(): { string }
 	local ids = {}
@@ -698,7 +870,20 @@ function GameConfig.GetPickaxeBonus(pickaxeTier: number): number
 end
 
 function GameConfig.GetRebirthTrophyMultiplier(rebirths: number): number
-	return 1 + math.max(0, rebirths) * GameConfig.Rebirth.TrophyBonusPerRebirth
+	local r = math.max(0, math.floor(tonumber(rebirths) or 0))
+	local fullBonus = tonumber(GameConfig.Rebirth.TrophyBonusPerRebirth) or 0.5
+	local softCap = math.max(0, math.floor(tonumber(GameConfig.Rebirth.SoftCapRebirths) or 8))
+	local softBonus = tonumber(GameConfig.Rebirth.SoftCapBonusPerRebirth) or 0.15
+	if r <= softCap then
+		return 1 + r * fullBonus
+	end
+	return 1 + softCap * fullBonus + (r - softCap) * softBonus
+end
+
+function GameConfig.GetDailyChallengePresetIndex(presetCount: number): number
+	local n = math.max(1, math.floor(tonumber(presetCount) or 1))
+	local dayIndex = math.floor(os.time() / 86400)
+	return (dayIndex % n) + 1
 end
 
 function GameConfig.ResolveObstacleId(catalogOrPieceId: string): string?

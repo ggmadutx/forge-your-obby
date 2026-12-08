@@ -1,15 +1,27 @@
 --!strict
 -- Handles Gamepasses, Dev Products, and strict unbuyable prestige protection.
+-- Phase 14 guardrail: NEVER sell ability unlocks / skill-gate clears via Robux.
+-- Sell cosmetics, forge skips, plot expansion, and timed chaos windows only.
 
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerScriptService = game:GetService("ServerScriptService")
 
 local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 local DataManager = require(script.Parent:WaitForChild("DataManager"))
 
 local feedbackEvent = Remotes.GetEvent("ObbyFeedback")
+
+local function fireChaos(eventName: string, triggeredBy: string)
+	local chaos = GameConfig.ChaosEvents[eventName]
+	local duration = if type(chaos) == "table" then (tonumber(chaos.DurationSeconds) or 90) else 90
+	local bindable = ServerScriptService:FindFirstChild("TriggerChaosBindable") :: BindableEvent?
+	if bindable then
+		bindable:Fire(eventName, duration, triggeredBy)
+	end
+end
 
 local GAMEPASSES = GameConfig.Monetization.Gamepasses
 local DEV_PRODUCTS = GameConfig.Monetization.DevProducts
@@ -152,13 +164,26 @@ MarketplaceService.ProcessReceipt = function(receiptInfo)
 	if matchesProduct("StarterOrePack") then
 		local pack = if type(mono.StarterOrePack) == "table" then mono.StarterOrePack else {}
 		local ores = if type(pack.Ores) == "table" then pack.Ores else {}
-		local ok = DataManager.ApplyDevProductGrant(player, purchaseId, function(profile)
+		local profile = DataManager.GetProfile(player)
+		if profile and profile.StarterPackClaimed == true then
+			-- Already claimed: grant receipt so Roblox does not retry, but do not double-fill ores
+			local okDup = DataManager.ApplyDevProductGrant(player, purchaseId, function(_profile)
+				return true
+			end)
+			if okDup then
+				feedbackEvent:FireClient(player, "Info", 0, "Starter Ore Pack already claimed.")
+				return Enum.ProductPurchaseDecision.PurchaseGranted
+			end
+			return Enum.ProductPurchaseDecision.NotProcessedYet
+		end
+		local ok = DataManager.ApplyDevProductGrant(player, purchaseId, function(prof)
 			for oreName, configuredAmount in pairs(ores) do
 				local amount = math.max(0, math.floor(tonumber(configuredAmount) or 0))
 				if amount > 0 then
-					DataManager.AddMaterial(profile, oreName, amount)
+					DataManager.AddMaterial(prof, oreName, amount)
 				end
 			end
+			prof.StarterPackClaimed = true
 			return true
 		end)
 		if ok then
@@ -205,6 +230,28 @@ MarketplaceService.ProcessReceipt = function(receiptInfo)
 			else
 				feedbackEvent:FireClient(player, "Info", 0, "Forge job finished instantly!")
 			end
+			return Enum.ProductPurchaseDecision.PurchaseGranted
+		end
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+
+	elseif matchesProduct("TrophyFrenzyWindow") then
+		local ok = DataManager.ApplyDevProductGrant(player, purchaseId, function(_profile)
+			return true
+		end)
+		if ok then
+			fireChaos("TrophyFrenzy", player.Name)
+			feedbackEvent:FireClient(player, "Info", 0, "Trophy Frenzy ignited for the server!")
+			return Enum.ProductPurchaseDecision.PurchaseGranted
+		end
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+
+	elseif matchesProduct("LowGravityMeteorWindow") then
+		local ok = DataManager.ApplyDevProductGrant(player, purchaseId, function(_profile)
+			return true
+		end)
+		if ok then
+			fireChaos("LowGravityMeteor", player.Name)
+			feedbackEvent:FireClient(player, "Info", 0, "Low-G Meteor chaos started!")
 			return Enum.ProductPurchaseDecision.PurchaseGranted
 		end
 		return Enum.ProductPurchaseDecision.NotProcessedYet

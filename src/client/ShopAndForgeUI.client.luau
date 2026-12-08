@@ -144,6 +144,17 @@ local function refreshTabStyles()
 	end
 end
 
+local function setStatus(text: string, ok: boolean?)
+	statusLbl.Text = text
+	if ok == true then
+		statusLbl.TextColor3 = Color3.fromRGB(120, 230, 170)
+	elseif ok == false then
+		statusLbl.TextColor3 = Color3.fromRGB(255, 140, 140)
+	else
+		statusLbl.TextColor3 = Color3.fromRGB(190, 202, 224)
+	end
+end
+
 local function makeTabBtn(label: string, targetTitle: string?, orderIndex: number)
 	local btn = Instance.new("TextButton")
 	btn.Size = UDim2.new(0, if IS_TOUCH then 148 else 136, 1, 0)
@@ -190,17 +201,6 @@ local nextLayoutOrder = 0
 local function nextOrder(): number
 	nextLayoutOrder += 1
 	return nextLayoutOrder
-end
-
-local function setStatus(text: string, ok: boolean?)
-	statusLbl.Text = text
-	if ok == true then
-		statusLbl.TextColor3 = Color3.fromRGB(120, 230, 170)
-	elseif ok == false then
-		statusLbl.TextColor3 = Color3.fromRGB(255, 140, 140)
-	else
-		statusLbl.TextColor3 = Color3.fromRGB(190, 202, 224)
-	end
 end
 
 local function addSectionHeader(title: string)
@@ -330,24 +330,32 @@ if type(catalog) == "table" then
 	end
 
 	local products = catalog.DevProducts
+	local soft = if type(GameConfig.SoftLaunch) == "table" then GameConfig.SoftLaunch else nil
+	local hideUnpublished = soft ~= nil and soft.HideUnpublishedProducts ~= false
 	if type(products) == "table" then
 		for _, prod in ipairs(products) do
 			if type(prod) == "table" then
 				local id = tonumber(prod.Id) or 0
-				addStoreRow(
-					tostring(prod.Title or "Product"),
-					tostring(prod.Subtitle or ""),
-					tostring(prod.PriceLabel or "BUY"),
-					tostring(prod.Icon or "rbxassetid://0"),
-					if typeof(prod.Accent) == "Color3" then prod.Accent else Color3.fromRGB(255, 188, 52),
-					function()
-						if id > 1000 then
-							MarketplaceService:PromptProductPurchase(LocalPlayer, id)
-						else
-							setStatus("Developer product is not configured.", false)
+				local live = GameConfig.IsLiveCatalogId(id)
+				if live or not hideUnpublished then
+					addStoreRow(
+						tostring(prod.Title or "Product"),
+						if live then tostring(prod.Subtitle or "") else "Coming soon — paste Creator Hub Id",
+						if live then tostring(prod.PriceLabel or "BUY") else "SOON",
+						tostring(prod.Icon or "rbxassetid://0"),
+						if typeof(prod.Accent) == "Color3" then prod.Accent else Color3.fromRGB(255, 188, 52),
+						function()
+							if live then
+								MarketplaceService:PromptProductPurchase(LocalPlayer, id)
+							else
+								setStatus(
+									("Paste live Creator Hub Id for %s before soft launch."):format(tostring(prod.Key or prod.Title or "product")),
+									false
+								)
+							end
 						end
-					end
-				)
+					)
+				end
 			end
 		end
 	end

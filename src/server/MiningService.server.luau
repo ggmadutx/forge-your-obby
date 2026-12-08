@@ -222,11 +222,44 @@ mineEvent.OnServerEvent:Connect(function(player: Player, nodeId: any)
 		local finalYield = math.max(1, math.floor((awardedYield + pickaxeBonus) * eventMult * passMult + 0.5))
 
 		DataManager.AddMaterial(profile, node.OreType, finalYield)
+
+		-- Phase 12: rare MutatedOres bag awards (catalog OreMutations)
+		local awardedMut: string? = nil
+		if type(profile.MutatedOres) ~= "table" then
+			profile.MutatedOres = { Molten = 0, Prismatic = 0, VoidTouched = 0 }
+		end
+		local oreMuts = GameConfig.OreMutations
+		if type(oreMuts) == "table" then
+			local isSuper = node.Mutation == "Overcharged" or node.Mutation == "Supercharged"
+			local voidChance = tonumber(oreMuts.VoidTouched and oreMuts.VoidTouched.Chance) or 0.01
+			local prisChance = tonumber(oreMuts.Prismatic and oreMuts.Prismatic.Chance) or 0.025
+			local moltenChance = tonumber(oreMuts.Molten and oreMuts.Molten.Chance) or 0.06
+			if isSuper then
+				voidChance *= 3
+			end
+			local roll = math.random()
+			if roll < voidChance then
+				awardedMut = "VoidTouched"
+			elseif roll < voidChance + prisChance then
+				awardedMut = "Prismatic"
+			elseif roll < voidChance + prisChance + moltenChance then
+				awardedMut = "Molten"
+			end
+			if awardedMut then
+				profile.MutatedOres[awardedMut] = math.max(0, math.floor(tonumber(profile.MutatedOres[awardedMut]) or 0)) + 1
+			end
+		end
+
 		DataManager.SyncAttributes(player)
 		AnalyticsTracker.LogStep(player, 4, "Mined_First_Ore")
+		-- Phase 11 FTUE: after first lane (step 2), mining advances toward craft
+		DataManager.AdvanceFtueStep(player, 3)
 		weakSpotByUserId[player.UserId] = nil
 
 		feedbackEvent:FireClient(player, "Broke", node.Id, node.OreType, finalYield, node.Mutation, combo)
+		if awardedMut then
+			feedbackEvent:FireClient(player, "MutatedOre", awardedMut, node.OreType)
+		end
 
 		task.delay(oreDef.RespawnSeconds, function()
 			if nodesById[node.Id] == node then

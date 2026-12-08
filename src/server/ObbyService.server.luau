@@ -10,6 +10,9 @@ local DataManager = require(ServerScriptService.Server.DataManager)
 local ObstacleRuntime = require(script.Parent:WaitForChild("ObstacleRuntime"))
 local FeaturedLanes = require(script.Parent:WaitForChild("FeaturedLanes"))
 local AnalyticsTracker = require(script.Parent:WaitForChild("AnalyticsTracker"))
+local PieceSpecs = require(ReplicatedStorage.Shared.PieceSpecs)
+local CollectionService = game:GetService("CollectionService")
+local PIECE_SPECS = PieceSpecs
 
 local FRIEND_COOP_TROPHY_MULT = 1.15
 local FTUE_STARTER_TROPHIES = 10
@@ -29,6 +32,13 @@ if not rebirthBindable then
 	rebirthBindable.Parent = ServerScriptService
 end
 
+local laneRebuildBindable = ServerScriptService:FindFirstChild("RequestLaneRebuild") :: BindableEvent?
+if not laneRebuildBindable then
+	laneRebuildBindable = Instance.new("BindableEvent")
+	laneRebuildBindable.Name = "RequestLaneRebuild"
+	laneRebuildBindable.Parent = ServerScriptService
+end
+
 local runEngagedBindable = ServerScriptService:FindFirstChild("ObbyRunEngaged") :: BindableEvent?
 if not runEngagedBindable then
 	runEngagedBindable = Instance.new("BindableEvent")
@@ -43,95 +53,6 @@ local PLOT_WIDTH = 16
 local PUSH_REACH = 10
 local FINISH_PAD_RADIUS = 8.5
 local ABILITY_COOLDOWN = 1.5
-
-local PIECE_SPECS: { [string]: { Size: Vector3, Color: Color3, YOffset: number } } = {
-	StoneBlock = {
-		Size = Vector3.new(10, 1, 10),
-		Color = Color3.fromRGB(130, 134, 142),
-		YOffset = 0.6,
-	},
-	HeavyPushGate = {
-		Size = Vector3.new(10, 10, 3),
-		Color = Color3.fromRGB(205, 92, 52),
-		YOffset = 6,
-	},
-	HighLedge = {
-		Size = Vector3.new(10, 2, 10),
-		Color = Color3.fromRGB(66, 175, 115),
-		YOffset = 10,
-	},
-	DashGap = {
-		Size = Vector3.new(10, 2, 8),
-		Color = Color3.fromRGB(56, 165, 235),
-		YOffset = 6,
-	},
-	BouncePad = {
-		Size = Vector3.new(10, 1.2, 10),
-		Color = Color3.fromRGB(255, 140, 220),
-		YOffset = 0.7,
-	},
-	SpeedStrip = {
-		Size = Vector3.new(10, 0.8, 14),
-		Color = Color3.fromRGB(255, 230, 80),
-		YOffset = 0.5,
-	},
-	GoldenTrophyRing = {
-		Size = Vector3.new(10, 4, 2),
-		Color = Color3.fromRGB(255, 205, 50),
-		YOffset = 3,
-	},
-	-- Phase 7 M2 placeholders (full behavior in M3)
-	SweeperBeam = {
-		Size = Vector3.new(12, 1.5, 3),
-		Color = Color3.fromRGB(255, 120, 70),
-		YOffset = 4,
-	},
-	ConveyorBridge = {
-		Size = Vector3.new(10, 1, 16),
-		Color = Color3.fromRGB(90, 110, 130),
-		YOffset = 0.6,
-	},
-	CollapsingMagma = {
-		Size = Vector3.new(10, 1.2, 10),
-		Color = Color3.fromRGB(255, 70, 35),
-		YOffset = 0.7,
-	},
-	WindUpdraft = {
-		Size = Vector3.new(8, 1, 8),
-		Color = Color3.fromRGB(140, 230, 255),
-		YOffset = 0.5,
-	},
-	BoulderPushGate = {
-		Size = Vector3.new(10, 12, 4),
-		Color = Color3.fromRGB(120, 95, 75),
-		YOffset = 7,
-	},
-	GlacierSlalom = {
-		Size = Vector3.new(10, 1, 14),
-		Color = Color3.fromRGB(170, 230, 255),
-		YOffset = 0.55,
-	},
-	GravityInverter = {
-		Size = Vector3.new(10, 1.4, 10),
-		Color = Color3.fromRGB(190, 100, 255),
-		YOffset = 0.8,
-	},
-	WraparoundWall = {
-		Size = Vector3.new(14, 8, 2),
-		Color = Color3.fromRGB(80, 90, 110),
-		YOffset = 5,
-	},
-	HeadhitterArch = {
-		Size = Vector3.new(10, 3, 8),
-		Color = Color3.fromRGB(210, 180, 120),
-		YOffset = 9,
-	},
-	IllusionSplitBridge = {
-		Size = Vector3.new(5, 1, 14),
-		Color = Color3.fromRGB(180, 160, 255),
-		YOffset = 0.6,
-	},
-}
 
 local function getSegmentMutation(segment: any): string
 	if type(segment) == "table" and type(segment.Mutation) == "string" then
@@ -254,8 +175,10 @@ end
 
 local placeFunc = Remotes.GetFunction("PlaceObbyPiece")
 local clearFunc = Remotes.GetFunction("ClearObby")
+local applyTemplateFunc = Remotes.GetFunction("ApplyLaneTemplate")
 local abilityEvent = Remotes.GetEvent("AbilityUsed")
 local feedbackEvent = Remotes.GetEvent("ObbyFeedback")
+local serverAnnounce = Remotes.GetEvent("ServerAnnounce")
 
 local obbyRoot = workspace:FindFirstChild("PlayerObbies") :: Folder?
 if not obbyRoot then
@@ -319,7 +242,24 @@ local function refreshLaneHologram(ownerPlayer: Player)
 	end
 	local segments = if type(ownerProf.ObbySegments) == "table" then ownerProf.ObbySegments else {}
 	if #segments == 0 then
-		FeaturedLanes.EnsureHologram(startPad, ownerPlayer.Name .. "'s Lane — Showcase", 0, 0, nil)
+		local presets = FeaturedLanes.Presets
+		local dailyIdx = GameConfig.GetDailyChallengePresetIndex(#presets)
+		local daily = presets[dailyIdx]
+		local dailyName = if daily and type(daily.Name) == "string" then daily.Name else "Daily Showcase"
+		local dailyDiff = if daily and type(daily.Difficulty) == "string" then daily.Difficulty else "Easy"
+		FeaturedLanes.EnsureHologram(
+			startPad,
+			("%s — %s"):format(GameConfig.DailyChallenge.NamePrefix or "Daily Challenge", dailyName),
+			0,
+			0,
+			nil,
+			{
+				CourseVerified = false,
+				OwnerUserId = ownerUserId,
+				Difficulty = dailyDiff,
+				Likes = math.max(0, math.floor(tonumber(ownerProf.ObbyLikes) or 0)),
+			}
+		)
 		return
 	end
 	FeaturedLanes.EnsureHologram(
@@ -327,7 +267,13 @@ local function refreshLaneHologram(ownerPlayer: Player)
 		ownerPlayer.Name .. "'s Lane",
 		math.max(0, math.floor(tonumber(ownerProf.LaneFails) or 0)),
 		math.max(0, math.floor(tonumber(ownerProf.LaneClears) or 0)),
-		tonumber(ownerProf.VerifiedBestTime)
+		tonumber(ownerProf.VerifiedBestTime),
+		{
+			CourseVerified = ownerProf.CourseVerified == true,
+			OwnerUserId = ownerUserId,
+			Difficulty = GameConfig.EstimateLaneDifficulty(segments),
+			Likes = math.max(0, math.floor(tonumber(ownerProf.ObbyLikes) or 0)),
+		}
 	)
 end
 
@@ -641,7 +587,7 @@ local function tryCompleteRun(runner: Player)
 				runner,
 				"Info",
 				0,
-				("FTUE complete! +%d Starter Trophies"):format(FTUE_STARTER_TROPHIES)
+				("+%d Starter Trophies! Next: mine ore at Ember Quarry"):format(FTUE_STARTER_TROPHIES)
 			)
 		else
 			runnerProfile.FtueStep = prevFtue
@@ -847,6 +793,19 @@ local function tryCompleteRun(runner: Player)
 						verifiedPb,
 						roundedTime
 					)
+					-- Phase 13: server-wide clip shout
+					serverAnnounce:FireAllClients(
+						"BountyShout",
+						("%s beat %s's Verified PB (%.2fs → %.2fs)!"):format(
+							runner.Name,
+							currentOwner.Name,
+							verifiedPb,
+							roundedTime
+						),
+						runner.UserId,
+						currentOwner.UserId
+					)
+					AnalyticsTracker.LogCustom(runner, "BountyBeat", roundedTime)
 					return
 				end
 				task.wait(0.25)
@@ -905,6 +864,10 @@ local function rebuildPlayerObby(ownerPlayer: Player, clearActiveRuns: boolean?)
 	startPad.Anchored = true
 	startPad.Material = Enum.Material.SmoothPlastic
 	startPad.Color = Color3.fromRGB(80, 200, 120)
+	startPad:SetAttribute("Order", 0)
+	startPad:SetAttribute("PlotId", tostring(ownerUserId))
+	startPad:SetAttribute("OwnerUserId", ownerUserId)
+	CollectionService:AddTag(startPad, "ObbyCheckpoint")
 	startPad.Parent = folder
 
 	startPad.Touched:Connect(function(hit: BasePart)
@@ -956,17 +919,7 @@ local function rebuildPlayerObby(ownerPlayer: Player, clearActiveRuns: boolean?)
 		laneTitle = ("%s [%s]"):format(preset.Name, preset.Difficulty)
 	end
 
-	if isFeaturedFallback then
-		FeaturedLanes.EnsureHologram(startPad, laneTitle .. " — Showcase", 0, 0, nil)
-	else
-		FeaturedLanes.EnsureHologram(
-			startPad,
-			laneTitle,
-			math.max(0, math.floor(tonumber(profile.LaneFails) or 0)),
-			math.max(0, math.floor(tonumber(profile.LaneClears) or 0)),
-			tonumber(profile.VerifiedBestTime)
-		)
-	end
+	refreshLaneHologram(ownerPlayer)
 
 	local count = #liveSegments
 	local laneOrigin = CFrame.new(origin)
@@ -986,6 +939,15 @@ local function rebuildPlayerObby(ownerPlayer: Player, clearActiveRuns: boolean?)
 		segmentPart:SetAttribute("OwnerUserId", ownerUserId)
 		segmentPart:SetAttribute("Mutation", mutationName)
 		segmentPart:SetAttribute("FeaturedFallback", isFeaturedFallback)
+		segmentPart:SetAttribute("ObstacleType", pieceType)
+		segmentPart:SetAttribute("PlotId", tostring(ownerUserId))
+		segmentPart:SetAttribute("Order", i)
+		CollectionService:AddTag(segmentPart, "ObbyObstacle")
+		CollectionService:AddTag(segmentPart, "ObbyCheckpoint")
+		local pieceDef = GameConfig.ObbyPieces[pieceType]
+		if pieceDef and type(pieceDef.RequiredAbility) == "string" then
+			segmentPart:SetAttribute("RequiredAbility", pieceDef.RequiredAbility)
+		end
 		segmentPart.Parent = folder
 		applyBlockTheme(segmentPart, ownerPlayer, spec.Color)
 		-- Showcase fallbacks are display-only (StartPad requires real ObbySegments)
@@ -1034,6 +996,10 @@ local function rebuildPlayerObby(ownerPlayer: Player, clearActiveRuns: boolean?)
 		finishPad.Anchored = true
 		finishPad.Material = Enum.Material.Neon
 		finishPad.Color = Color3.fromRGB(255, 205, 50)
+		finishPad:SetAttribute("Order", count + 1)
+		finishPad:SetAttribute("PlotId", tostring(ownerUserId))
+		finishPad:SetAttribute("OwnerUserId", ownerUserId)
+		CollectionService:AddTag(finishPad, "ObbyCheckpoint")
 		finishPad.Parent = folder
 		finishPadsByUserId[ownerUserId] = finishPad
 
@@ -1056,6 +1022,13 @@ end
 rebirthBindable.Event:Connect(function(player: any)
 	if typeof(player) == "Instance" and player:IsA("Player") then
 		rebuildPlayerObby(player, true)
+	end
+end)
+
+-- Soft launch: DataManager fires after overnight mutations so world pieces match profile
+laneRebuildBindable.Event:Connect(function(player: any)
+	if typeof(player) == "Instance" and player:IsA("Player") and DataManager.GetProfile(player) then
+		rebuildPlayerObby(player, false)
 	end
 end)
 
@@ -1082,18 +1055,7 @@ local function bindPlayer(player: Player)
 			feedbackEvent:FireClient(player, "ResetGates", existing.TargetOwnerId)
 			local ownerPlr = Players:GetPlayerByUserId(existing.TargetOwnerId)
 			if ownerPlr then
-				local folder = obbyFoldersByUserId[existing.TargetOwnerId]
-				local startPad = folder and folder:FindFirstChild("StartPad")
-				local ownerProf = DataManager.GetProfile(ownerPlr)
-				if startPad and startPad:IsA("BasePart") and ownerProf then
-					FeaturedLanes.EnsureHologram(
-						startPad,
-						ownerPlr.Name .. "'s Lane",
-						tonumber(ownerProf.LaneFails) or 0,
-						tonumber(ownerProf.LaneClears) or 0,
-						tonumber(ownerProf.VerifiedBestTime)
-					)
-				end
+				refreshLaneHologram(ownerPlr)
 			end
 		end
 	end)
@@ -1338,6 +1300,7 @@ placeFunc.OnServerInvoke = function(player: Player, pieceType: any): (boolean, s
 	local mutationSuffix = if mutation ~= "Standard" then (" [%s]"):format(mutation) else ""
 	local sourceSuffix = if usedBlueprint then " (Blueprint)" else ""
 	feedbackEvent:FireClient(player, "PiecePlaced", pieceType, mutation)
+	AnalyticsTracker.LogCustom(player, "PiecePlaced_" .. pieceType, #profile.ObbySegments, "place_" .. pieceType)
 	return true, ("Placed %s%s%s (%d/%d)!"):format(pieceType, mutationSuffix, sourceSuffix, #profile.ObbySegments, maxPieces)
 end
 
@@ -1385,6 +1348,62 @@ clearFunc.OnServerInvoke = function(player: Player): (boolean, string)
 	rebuildPlayerObby(player, true)
 
 	return true, "Cleared obby course."
+end
+
+-- Phase 13: apply FeaturedLanes preset template onto an empty lane (no material cost)
+applyTemplateFunc.OnServerInvoke = function(player: Player, presetIndex: any): (boolean, string)
+	local idx = math.floor(tonumber(presetIndex) or 0)
+	local presets = FeaturedLanes.Presets
+	if idx < 1 or idx > #presets then
+		return false, "Pick a valid lane template."
+	end
+	local profile = DataManager.GetProfile(player)
+	if not profile then
+		return false, "Profile still loading."
+	end
+	if DataManager.IsProfileBusy(player) then
+		return false, "Please wait for current save to finish."
+	end
+	if type(profile.ObbySegments) == "table" and #profile.ObbySegments > 0 then
+		return false, "Clear your lane first, then apply a template."
+	end
+
+	local preset = presets[idx]
+	local built = {}
+	for _, seg in ipairs(preset.Segments) do
+		local rawType = if type(seg) == "table" then tostring(seg.Type or "") else tostring(seg)
+		local resolved = GameConfig.ResolveObstacleId(rawType) or rawType
+		if GameConfig.ObbyPieces[resolved] then
+			table.insert(built, { Type = resolved, Mutation = "Standard" })
+		end
+	end
+	if #built == 0 then
+		return false, "Template has no placeable pieces."
+	end
+
+	local maxPieces = GameConfig.GetMaxObbyPieces(
+		if type(profile.Upgrades) == "table" then (tonumber(profile.Upgrades.ObbyCapTier) or 1) else 1,
+		player:GetAttribute("Gamepass_ExpandedPlot") == true
+	)
+	while #built > maxPieces do
+		table.remove(built)
+	end
+
+	DataManager.SetProfileBusy(player, true)
+	profile.ObbySegments = built
+	profile.CourseVerified = false
+	resetVerifiedBestTime(profile)
+	local saved = DataManager.SaveProfileNow(player)
+	if not saved then
+		profile.ObbySegments = {}
+		DataManager.SetProfileBusy(player, false)
+		DataManager.SyncAttributes(player)
+		return false, "Template failed to save."
+	end
+	DataManager.SetProfileBusy(player, false)
+	DataManager.SyncAttributes(player)
+	rebuildPlayerObby(player, true)
+	return true, ("Applied template: %s [%s]"):format(tostring(preset.Name), tostring(preset.Difficulty))
 end
 
 abilityEvent.OnServerEvent:Connect(function(player: Player, abilityName: any)

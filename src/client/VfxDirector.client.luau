@@ -206,7 +206,36 @@ local function stopLoop(loopKey: string)
 	end
 end
 
+local VFX_MAX_DISTANCE = 120
+
+local function isAnchorInRange(anchor: Instance?): boolean
+	if not anchor then
+		return true
+	end
+	local char = LocalPlayer.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not root then
+		return true
+	end
+	local pos: Vector3? = nil
+	if anchor:IsA("BasePart") then
+		pos = anchor.Position
+	elseif anchor:IsA("Model") then
+		local pp = anchor.PrimaryPart or anchor:FindFirstChildWhichIsA("BasePart")
+		pos = if pp then pp.Position else nil
+	elseif anchor:IsA("Attachment") then
+		pos = anchor.WorldPosition
+	end
+	if not pos then
+		return true
+	end
+	return (pos - root.Position).Magnitude <= VFX_MAX_DISTANCE
+end
+
 local function playPack(packKey: string, anchor: Instance?, opts: { [string]: any }?, loopKey: string?): boolean
+	if not isAnchorInRange(anchor) then
+		return false
+	end
 	local mod = resolvePlayModule(packKey)
 	if not mod then
 		return false
@@ -231,6 +260,11 @@ local function playPack(packKey: string, anchor: Instance?, opts: { [string]: an
 end
 
 local function playAtWorld(packKey: string, worldPos: Vector3, opts: { [string]: any }?)
+	local char = LocalPlayer.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if root and (worldPos - root.Position).Magnitude > VFX_MAX_DISTANCE then
+		return
+	end
 	local anchor = Instance.new("Part")
 	anchor.Name = "VfxAnchor_" .. packKey
 	anchor.Anchored = true

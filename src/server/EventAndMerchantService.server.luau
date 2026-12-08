@@ -8,6 +8,7 @@ local ServerScriptService = game:GetService("ServerScriptService")
 local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 local DataManager = require(ServerScriptService.Server.DataManager)
+local AnalyticsTracker = require(ServerScriptService.Server.AnalyticsTracker)
 local SkyController = require(ServerScriptService.Server.SkyController)
 
 local NPC_COLLISION_GROUP = "NpcVisitor"
@@ -91,6 +92,7 @@ Players.PlayerRemoving:Connect(function(player)
 end)
 
 local claimOfflineFunc = Remotes.GetFunction("ClaimOfflineRewards")
+local claimWeeklyGiftFunc = Remotes.GetFunction("ClaimWeeklyUpdateGift")
 local buyMerchantFunc = Remotes.GetFunction("BuyMerchantItem")
 local giftPieceFunc = Remotes.GetFunction("GiftObbyPiece")
 local likeFunc = Remotes.GetFunction("LikeObby")
@@ -109,14 +111,8 @@ local function getCurrentRotationIndex(): number
 end
 
 local function getActiveMerchantCatalog(rotationIdx: number)
-	-- Deterministic pseudo-random selection of 3 rotating items per 5-minute window
-	local rng = Random.new(rotationIdx * 7919 + 101)
-	local pool = table.clone(GameConfig.Merchant.Items)
-	for i = #pool, 2, -1 do
-		local j = rng:NextInteger(1, i)
-		pool[i], pool[j] = pool[j], pool[i]
-	end
-	return { pool[1], pool[2], pool[3] }
+	local weekly = tostring(ReplicatedStorage:GetAttribute("WeeklyFeaturedPiece") or "")
+	return GameConfig.GetActiveMerchantCatalog(rotationIdx, weekly)
 end
 
 -- 1. Offline Reward Claim
@@ -125,11 +121,19 @@ claimOfflineFunc.OnServerInvoke = function(player: Player): (boolean, string)
 	if not claimed then
 		return false, "No offline rewards waiting."
 	end
-	return true, ("Claimed +%d Trophies & +%d Iron from %d offline visitor runs!"):format(
+	local muts = math.max(0, math.floor(tonumber(claimed.Mutations) or 0))
+	local mutSuffix = if muts > 0 then (" · %d lane pieces mutated overnight!"):format(muts) else ""
+	return true, ("Claimed +%d Trophies & +%d Iron from %d offline visitor runs!%s"):format(
 		claimed.Trophies,
 		claimed.Iron,
-		claimed.Runs
+		claimed.Runs,
+		mutSuffix
 	)
+end
+
+-- 1c. Saturday Update Gift (once per UTC week)
+claimWeeklyGiftFunc.OnServerInvoke = function(player: Player): (boolean, string)
+	return DataManager.ClaimWeeklyUpdateGift(player)
 end
 
 -- 1b. Ancient Forge queue (time-gated recipes)
@@ -211,6 +215,7 @@ buyMerchantFunc.OnServerInvoke = function(player: Player, itemId: any): (boolean
 	local prevBought = bought
 	local prevObs = DataManager.GetMaterial(profile, "Obsidian")
 	local prevTi = DataManager.GetMaterial(profile, "Titanium")
+	local prevAether = DataManager.GetMaterial(profile, "AetherShard")
 	local prevBp = profile.BlueprintInventory[itemId] or 0
 
 	profile.Currency.Trophies -= selectedItem.TrophyCost
@@ -219,6 +224,8 @@ buyMerchantFunc.OnServerInvoke = function(player: Player, itemId: any): (boolean
 	if itemId == "VoidCrystalPack" then
 		DataManager.SetMaterial(profile, "Obsidian", prevObs + 5)
 		DataManager.SetMaterial(profile, "Titanium", prevTi + 10)
+	elseif itemId == "AetherShardPack" then
+		DataManager.SetMaterial(profile, "AetherShard", prevAether + 1)
 	else
 		profile.BlueprintInventory[itemId] = prevBp + 1
 	end
@@ -230,6 +237,8 @@ buyMerchantFunc.OnServerInvoke = function(player: Player, itemId: any): (boolean
 		if itemId == "VoidCrystalPack" then
 			DataManager.SetMaterial(profile, "Obsidian", prevObs)
 			DataManager.SetMaterial(profile, "Titanium", prevTi)
+		elseif itemId == "AetherShardPack" then
+			DataManager.SetMaterial(profile, "AetherShard", prevAether)
 		else
 			local curBp = profile.BlueprintInventory[itemId] or 0
 			profile.BlueprintInventory[itemId] = if curBp > 1 then curBp - 1 else nil
@@ -344,6 +353,8 @@ giftPieceFunc.OnServerInvoke = function(player: Player, targetUserId: any, piece
 	DataManager.SyncAttributes(player)
 	DataManager.SyncAttributes(recipient)
 	feedbackEvent:FireClient(recipient, "GiftReceived", player.Name, pieceType)
+	AnalyticsTracker.LogCustom(player, "BlueprintGiftSent")
+	AnalyticsTracker.LogCustom(recipient, "BlueprintGiftReceived")
 	return true, ("Gifted %s blueprint to %s!"):format(pieceType, recipient.Name)
 end
 
@@ -636,10 +647,21 @@ rebirthFunc.OnServerInvoke = function(player: Player): (boolean, string)
 	table.clear(profile.OwnedEquipment)
 	table.clear(profile.GymEquipment)
 	table.clear(profile.UnlockedAbilities)
-	table.clear(profile.ObbySegments)
+	-- Phase 12: keep first N pieces so lane identity survives soft rebirth
+	local keepN = math.max(0, math.floor(tonumber(GameConfig.Rebirth.KeepFirstPieces) or 5))
+	local keptSegments = {}
+	for i = 1, math.min(keepN, #prevSegments) do
+		local seg = prevSegments[i]
+		if type(seg) == "table" then
+			table.insert(keptSegments, table.clone(seg))
+		elseif type(seg) == "string" then
+			table.insert(keptSegments, seg)
+		end
+	end
+	profile.ObbySegments = keptSegments
 	profile.BestTime = 0
 	profile.BestRunner = ""
-	-- Empty lane after rebirth must not stay advertised as skill-verified
+	-- Lane length changed — drop verified / bounty state
 	profile.CourseVerified = false
 	profile.VerifiedBestTime = nil
 	profile.BountyClaimedBy = {}
@@ -668,7 +690,8 @@ rebirthFunc.OnServerInvoke = function(player: Player): (boolean, string)
 	DataManager.SetProfileBusy(player, false)
 	DataManager.SyncAttributes(player)
 	rebirthBindable:Fire(player)
-	return true, ("Rebirth complete! Now R%d — trophy payouts boosted."):format(profile.Rebirths)
+	local keptMsg = if #keptSegments > 0 then (" Kept first %d pieces."):format(#keptSegments) else ""
+	return true, ("Rebirth complete! Now R%d — trophy payouts boosted.%s"):format(profile.Rebirths, keptMsg)
 end
 
 -- Arena Surge Weather Events (Replicated via Workspace Attributes)
@@ -1038,11 +1061,39 @@ Players.PlayerRemoving:Connect(function(player)
 	clearChaosForce(player.UserId)
 end)
 
+-- Phase 13: publish weekly theme attributes for HUD / merchant highlight
+local function publishWeeklyOps()
+	local theme = GameConfig.GetWeeklyOpsTheme()
+	if theme then
+		ReplicatedStorage:SetAttribute("WeeklyThemeId", tostring(theme.Id or ""))
+		ReplicatedStorage:SetAttribute("WeeklyThemeLabel", tostring(theme.Label or ""))
+		ReplicatedStorage:SetAttribute("WeeklyFeaturedPiece", tostring(theme.FeaturedPiece or ""))
+		ReplicatedStorage:SetAttribute("WeeklyArenaPrefer", tostring(theme.ArenaPrefer or ""))
+	end
+end
+publishWeeklyOps()
+task.spawn(function()
+	while true do
+		task.wait(3600)
+		publishWeeklyOps()
+	end
+end)
+
 task.spawn(function()
 	while true do
 		task.wait(GameConfig.ArenaEvents.IntervalSeconds)
 		local pool = GameConfig.ArenaEvents.Pool
 		local chosen = pool[math.random(1, #pool)]
+		-- Prefer weekly themed arena ~50% of surges
+		local preferId = tostring(ReplicatedStorage:GetAttribute("WeeklyArenaPrefer") or "")
+		if preferId ~= "" and math.random() < 0.5 then
+			for _, entry in ipairs(pool) do
+				if entry.Id == preferId then
+					chosen = entry
+					break
+				end
+			end
+		end
 		local endsAt = workspace:GetServerTimeNow() + GameConfig.ArenaEvents.DurationSeconds
 
 		workspace:SetAttribute("ActiveArenaEvent", chosen.Id)
@@ -1239,6 +1290,20 @@ local function spawnNpcRunOnLane(ownerPlayer: Player)
 	local startPad = laneFolder and laneFolder:FindFirstChild("StartPad") :: BasePart?
 	local finishPad = laneFolder and laneFolder:FindFirstChild("FinishTrophyPad") :: BasePart?
 	if not laneFolder or not startPad or not finishPad then
+		return
+	end
+
+	-- Phase 14: skip NPC spawn if no real player is near the lane (cull far traffic)
+	local NPC_VIEW_DISTANCE = 180
+	local someoneNearby = false
+	for _, plr in ipairs(Players:GetPlayers()) do
+		local root = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if root and (root.Position - startPad.Position).Magnitude <= NPC_VIEW_DISTANCE then
+			someoneNearby = true
+			break
+		end
+	end
+	if not someoneNearby then
 		return
 	end
 

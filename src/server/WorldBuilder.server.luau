@@ -657,12 +657,12 @@ local function buildWorldZones()
 	makeSign(gym, "GymSign", gymCenter.Position + Vector3.new(0, 6, 16), "IRON FORGE GYM", "Upper • Lower • Cardio • Sky Climb", Color3.fromRGB(210, 96, 108))
 
 	local stations = {
-		{ X = -12, Title = "DUMBBELL RACK", Sub = "[1] Craft  |  [2] Train Upper", Color = Color3.fromRGB(230, 140, 95) },
-		{ X = 0, Title = "SQUAT RACK", Sub = "[3] Craft  |  [4] Train Lower", Color = Color3.fromRGB(230, 180, 95) },
-		{ X = 12, Title = "CARDIO TRACK", Sub = "[5] Craft  |  [6] Train Cardio", Color = Color3.fromRGB(110, 200, 150) },
+		{ X = -12, Title = "DUMBBELL RACK", Sub = "[1] Craft  |  [2] Train Upper", Color = Color3.fromRGB(230, 140, 95), EquipId = "AnvilDumbbells" },
+		{ X = 0, Title = "SQUAT RACK", Sub = "[3] Craft  |  [4] Train Lower", Color = Color3.fromRGB(230, 180, 95), EquipId = "PistonSquatRack" },
+		{ X = 12, Title = "CARDIO TRACK", Sub = "[5] Craft  |  [6] Train Cardio", Color = Color3.fromRGB(110, 200, 150), EquipId = "TurbineTreadmill" },
 	}
 	for _, st in ipairs(stations) do
-		makePart(
+		local pad = makePart(
 			gym,
 			"StationPad_" .. st.Title,
 			Vector3.new(8, 0.4, 8),
@@ -670,6 +670,8 @@ local function buildWorldZones()
 			Color3.fromRGB(58, 64, 76),
 			Enum.Material.DiamondPlate
 		)
+		pad:SetAttribute("EquipId", st.EquipId)
+		CollectionService:AddTag(pad, "GymStation")
 		local prop = makePart(
 			gym,
 			"StationProp_" .. st.Title,
@@ -678,6 +680,8 @@ local function buildWorldZones()
 			st.Color,
 			Enum.Material.Metal
 		)
+		prop:SetAttribute("EquipId", st.EquipId)
+		CollectionService:AddTag(prop, "GymStation")
 		addZoneSignOnPart(prop, st.Title, st.Sub, st.Color, 28)
 	end
 

@@ -13,6 +13,8 @@ local REMOTE_EVENTS = {
 	"AbilityUsed",
 	"ObbyFeedback",
 	"ClutchAlertEvent",
+	"ServerAnnounce", -- Phase 13: bounty / live-ops shouts
+	"ClientMetric", -- Phase 14: dock zone / UX telemetry
 }
 
 local REMOTE_FUNCTIONS = {
@@ -31,6 +33,9 @@ local REMOTE_FUNCTIONS = {
 	"StartForgeRecipe", -- alias
 	"ClaimCompletedForge", -- alias
 	"VerifyCourse",
+	"ApplyLaneTemplate", -- Phase 13 builder presets
+	"ClaimFriendDailyQuest",
+	"ClaimWeeklyUpdateGift", -- Soft launch: Saturday Update Gift pattern
 }
 
 function Remotes.GetFolder(): Folder

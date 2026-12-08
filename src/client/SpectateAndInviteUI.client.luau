@@ -12,6 +12,7 @@ local Remotes = require(ReplicatedStorage.Shared.Remotes)
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 local clutchEvent = Remotes.GetEvent("ClutchAlertEvent")
+local friendQuestFunc = Remotes.GetFunction("ClaimFriendDailyQuest")
 local IS_TOUCH = UserInputService.TouchEnabled
 local TOUCH_MIN_PX = 44
 
@@ -37,13 +38,46 @@ local inviteCorner = Instance.new("UICorner")
 inviteCorner.CornerRadius = UDim.new(0, 8)
 inviteCorner.Parent = inviteBtn
 
+local questBtn = Instance.new("TextButton")
+questBtn.Name = "FriendQuestBtn"
+questBtn.Size = UDim2.fromOffset(210, if IS_TOUCH then TOUCH_MIN_PX else 32)
+questBtn.Position = UDim2.new(1, -226, 0, if IS_TOUCH then 64 else 56)
+questBtn.BackgroundColor3 = Color3.fromRGB(255, 196, 64)
+questBtn.Font = Enum.Font.GothamBold
+questBtn.TextSize = 12
+questBtn.TextColor3 = Color3.fromRGB(20, 24, 32)
+questBtn.Text = "CLAIM FRIEND QUEST"
+questBtn.Visible = false
+questBtn.Parent = gui
+local questCorner = Instance.new("UICorner")
+questCorner.CornerRadius = UDim.new(0, 8)
+questCorner.Parent = questBtn
+
+local autoCam = true -- Phase 13: clutch auto-cam when idle
+local autoCamBtn = Instance.new("TextButton")
+autoCamBtn.Name = "AutoCamToggle"
+autoCamBtn.Size = UDim2.fromOffset(210, 28)
+autoCamBtn.Position = UDim2.new(1, -226, 0, if IS_TOUCH then 112 else 92)
+autoCamBtn.BackgroundColor3 = Color3.fromRGB(42, 52, 70)
+autoCamBtn.Font = Enum.Font.GothamBold
+autoCamBtn.TextSize = 11
+autoCamBtn.TextColor3 = Color3.fromRGB(200, 220, 240)
+autoCamBtn.Text = "AUTO SPECTATE: ON"
+autoCamBtn.Parent = gui
+local autoCorner = Instance.new("UICorner")
+autoCorner.CornerRadius = UDim.new(0, 8)
+autoCorner.Parent = autoCamBtn
+
 local function refreshInviteLabel()
 	local coop = LocalPlayer:GetAttribute("FriendCoOpActive") == true
 	inviteBtn.Text = if coop then "FRIEND CO-OP ON (+15%)" else "INVITE FRIEND (+15%)"
 	inviteBtn.BackgroundColor3 = if coop then Color3.fromRGB(82, 235, 168) else Color3.fromRGB(54, 178, 255)
+	local questAvail = LocalPlayer:GetAttribute("FriendQuestAvailable") == true
+	questBtn.Visible = coop and questAvail
 end
 
 LocalPlayer:GetAttributeChangedSignal("FriendCoOpActive"):Connect(refreshInviteLabel)
+LocalPlayer:GetAttributeChangedSignal("FriendQuestAvailable"):Connect(refreshInviteLabel)
 refreshInviteLabel()
 
 inviteBtn.MouseButton1Click:Connect(function()
@@ -55,6 +89,21 @@ inviteBtn.MouseButton1Click:Connect(function()
 			SocialService:PromptGameInvite(LocalPlayer)
 		end)
 	end
+end)
+
+questBtn.MouseButton1Click:Connect(function()
+	local ok, msg = friendQuestFunc:InvokeServer()
+	local toastBus = PlayerGui:FindFirstChild("ForgeToastBus") :: BindableEvent?
+	if toastBus then
+		toastBus:Fire(tostring(msg), if ok then Color3.fromRGB(125, 240, 165) else Color3.fromRGB(255, 140, 120))
+	end
+	refreshInviteLabel()
+end)
+
+autoCamBtn.MouseButton1Click:Connect(function()
+	autoCam = not autoCam
+	autoCamBtn.Text = if autoCam then "AUTO SPECTATE: ON" else "AUTO SPECTATE: OFF"
+	autoCamBtn.BackgroundColor3 = if autoCam then Color3.fromRGB(42, 52, 70) else Color3.fromRGB(70, 48, 48)
 end)
 
 -- Clutch Spectate Banner
@@ -113,6 +162,18 @@ local function stopSpectating()
 	end
 end
 
+local function startSpectating(uid: number)
+	local targetPlr = Players:GetPlayerByUserId(uid)
+	local targetHum = targetPlr and targetPlr.Character and targetPlr.Character:FindFirstChildOfClass("Humanoid")
+	if targetHum then
+		Workspace.CurrentCamera.CameraSubject = targetHum
+		isSpectating = true
+		watchBtn.Text = "STOP"
+		return true
+	end
+	return false
+end
+
 watchBtn.MouseButton1Click:Connect(function()
 	if isSpectating then
 		stopSpectating()
@@ -121,13 +182,7 @@ watchBtn.MouseButton1Click:Connect(function()
 	if not targetUserId then
 		return
 	end
-	local targetPlr = Players:GetPlayerByUserId(targetUserId)
-	local targetHum = targetPlr and targetPlr.Character and targetPlr.Character:FindFirstChildOfClass("Humanoid")
-	if targetHum then
-		Workspace.CurrentCamera.CameraSubject = targetHum
-		isSpectating = true
-		watchBtn.Text = "STOP"
-	end
+	startSpectating(targetUserId)
 end)
 
 clutchEvent.OnClientEvent:Connect(function(userId: any, runnerName: any, courseLabel: any)
@@ -140,6 +195,13 @@ clutchEvent.OnClientEvent:Connect(function(userId: any, runnerName: any, courseL
 	spectateBar.Visible = true
 	hideToken += 1
 	local myToken = hideToken
+
+	-- Auto-cam when not mid-run (no own Humanoid moving a course actively)
+	local canAuto = autoCam and not isSpectating
+	if canAuto then
+		startSpectating(uid)
+	end
+
 	task.delay(8, function()
 		if myToken == hideToken and not isSpectating and targetUserId == uid then
 			spectateBar.Visible = false

@@ -1,7 +1,11 @@
 --!strict
+local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerScriptService = game:GetService("ServerScriptService")
+
+local GYM_STATION_TAG = "GymStation"
+local MAX_STATION_REACH = 18
 
 local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
@@ -175,6 +179,7 @@ craftFunc.OnServerInvoke = function(player: Player, equipName: any): (boolean, s
 	DataManager.SetProfileBusy(player, false)
 	DataManager.SyncAttributes(player)
 	AnalyticsTracker.LogStep(player, 5, "Crafted_First_Equipment")
+	DataManager.AdvanceFtueStep(player, 4)
 
 	return true, "Forged " .. equipName .. "!"
 end
@@ -207,6 +212,41 @@ trainEvent.OnServerEvent:Connect(function(player: Player, equipName: any)
 	if not ownsEquipment(profile, equipName) then
 		feedbackEvent:FireClient(player, "NotOwned", equipName)
 		return
+	end
+
+	-- Soft launch: prefer GymStation tags; fall back to gym AABB if none tagged
+	local character = player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not root then
+		return
+	end
+	local stations = CollectionService:GetTagged(GYM_STATION_TAG)
+	local hasStations = false
+	local nearMatching = false
+	for _, inst in ipairs(stations) do
+		if inst:IsA("BasePart") then
+			hasStations = true
+			local equipId = tostring(inst:GetAttribute("EquipId") or "")
+			if equipId == equipName and (root.Position - inst.Position).Magnitude <= MAX_STATION_REACH then
+				nearMatching = true
+				break
+			end
+		end
+	end
+	if hasStations then
+		if not nearMatching then
+			feedbackEvent:FireClient(player, "TooFar", "Stand at the matching gym station")
+			return
+		end
+	else
+		local layout = if type(GameConfig.ObbyLayout) == "table" then GameConfig.ObbyLayout else nil
+		local gymCenter = if layout and typeof(layout.GymCenter) == "Vector3" then layout.GymCenter else Vector3.new(110, 0, -40)
+		local half = if layout then (tonumber(layout.ZoneHalfExtent) or 30) else 30
+		local p = root.Position
+		if math.abs(p.X - gymCenter.X) > half or math.abs(p.Z - gymCenter.Z) > half then
+			feedbackEvent:FireClient(player, "TooFar", "Train at the Iron Forge Gym")
+			return
+		end
 	end
 
 	lastRepByUserId[player.UserId] = now
@@ -246,6 +286,7 @@ trainEvent.OnServerEvent:Connect(function(player: Player, equipName: any)
 	applyMuscleScaling(player, profile.Stats)
 	if unlockedNow then
 		AnalyticsTracker.LogStep(player, 6, "Unlocked_First_Ability")
+		DataManager.AdvanceFtueStep(player, 5)
 	end
 
 	feedbackEvent:FireClient(player, "RepComplete", statName, profile.Stats[statName], unlockedNow)

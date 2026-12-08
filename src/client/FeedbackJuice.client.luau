@@ -121,6 +121,32 @@ local function onJuice(category: string, combo: number?)
 	elseif category == "Mutation" then
 		playOneShot(SFX_IDS.MutationChime, 0.75, 1.0, 1.05)
 		pulseCameraFov(74, 0.22)
+	elseif category == "VoidMutation" then
+		playOneShot(SFX_IDS.MutationChime, 0.9, 0.85, 0.95)
+		pulseCameraFov(78, 0.35)
+		-- Full-screen purple flash for clip-ready Void moments
+		local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+		if pg then
+			local flash = Instance.new("Frame")
+			flash.Name = "VoidScreenFlash"
+			flash.Size = UDim2.fromScale(1, 1)
+			flash.BackgroundColor3 = Color3.fromRGB(120, 40, 180)
+			flash.BackgroundTransparency = 0.35
+			flash.BorderSizePixel = 0
+			flash.ZIndex = 100
+			local sg = Instance.new("ScreenGui")
+			sg.Name = "VoidFlashGui"
+			sg.IgnoreGuiInset = true
+			sg.ResetOnSpawn = false
+			sg.DisplayOrder = 80
+			flash.Parent = sg
+			sg.Parent = pg
+			task.delay(0.18, function()
+				if sg.Parent then
+					sg:Destroy()
+				end
+			end)
+		end
 	elseif category == "CourseClear" or category == "Trophy" then
 		playOneShot(SFX_IDS.CourseClear, 0.7, 0.98, 1.04)
 		pulseCameraFov(75, 0.28)
@@ -184,6 +210,12 @@ obbyFeedback.OnClientEvent:Connect(function(kind: any, ...: any)
 		onJuice("EasterEgg")
 	elseif kind == "PiecePlaced" then
 		onJuice("ObbyPlacement")
+		local mut = tostring(args[2] or "")
+		if mut == "Void" then
+			onJuice("VoidMutation")
+		elseif mut ~= "" and mut ~= "Standard" then
+			onJuice("Mutation")
+		end
 	elseif kind == "BouncePad" then
 		onJuice("Bounce")
 	elseif kind == "Clear rejected" or (kind == "Info" and type(args[2]) == "string" and string.find(args[2], "Clear rejected", 1, true)) then

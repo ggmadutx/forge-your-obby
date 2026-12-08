@@ -3,6 +3,7 @@ local DataStoreService = game:GetService("DataStoreService")
 local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerScriptService = game:GetService("ServerScriptService")
 
 local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
 local AnalyticsTracker = require(script.Parent:WaitForChild("AnalyticsTracker"))
@@ -56,7 +57,7 @@ local function createDefaultProfile()
 		BountyClaimedBy = {}, -- [runnerUserIdStr] = true until VerifiedBestTime resets
 		LastBountyClaimAt = {}, -- [ownerUserIdStr] = unix on challenger (cooldown)
 		LastLogoutUnix = 0,
-		PendingOffline = { Trophies = 0, Iron = 0, Runs = 0 },
+		PendingOffline = { Trophies = 0, Iron = 0, Runs = 0, Mutations = 0 },
 		MerchantPurchases = { Rotation = -1, Counts = {} },
 		FoundEasterEggs = {},
 		UnlockedMasteryPieces = {},
@@ -76,6 +77,8 @@ local function createDefaultProfile()
 		LaneClears = 0,
 		StarterPackClaimed = false,
 		DoubleOreUntil = 0,
+		LastFriendQuestDayUtc = 0,
+		LastWeeklyGiftWeekUtc = -1,
 	}
 end
 
@@ -185,6 +188,7 @@ local function hydrateProfile(raw: any)
 	profile.PendingOffline.Trophies = math.max(0, math.floor(tonumber(profile.PendingOffline.Trophies) or 0))
 	profile.PendingOffline.Iron = math.max(0, math.floor(tonumber(profile.PendingOffline.Iron) or 0))
 	profile.PendingOffline.Runs = math.max(0, math.floor(tonumber(profile.PendingOffline.Runs) or 0))
+	profile.PendingOffline.Mutations = math.max(0, math.floor(tonumber(profile.PendingOffline.Mutations) or 0))
 
 	profile.MerchantPurchases = if type(profile.MerchantPurchases) == "table" then profile.MerchantPurchases else defaults.MerchantPurchases
 	profile.MerchantPurchases.Rotation = math.floor(tonumber(profile.MerchantPurchases.Rotation) or -1)
@@ -262,6 +266,8 @@ local function hydrateProfile(raw: any)
 	profile.LaneClears = math.max(0, math.floor(tonumber(profile.LaneClears) or 0))
 	profile.StarterPackClaimed = profile.StarterPackClaimed == true
 	profile.DoubleOreUntil = math.max(0, math.floor(tonumber(profile.DoubleOreUntil) or 0))
+	profile.LastFriendQuestDayUtc = math.max(0, math.floor(tonumber(profile.LastFriendQuestDayUtc) or 0))
+	profile.LastWeeklyGiftWeekUtc = math.floor(tonumber(profile.LastWeeklyGiftWeekUtc) or -1)
 
 	-- Pre-FTUE / legacy progress only (do not treat mid-FTUE FtueStep=1 as "veteran done")
 	local hasLegacyProgress = (tonumber(profile.Currency and profile.Currency.Trophies) or 0) > 0
@@ -282,9 +288,9 @@ local function hydrateProfile(raw: any)
 		end
 	end
 
-	-- Veterans who never saw FTUE (step still 0) skip the banner; mid-FTUE step 1 must continue
+	-- Veterans who never saw FTUE (step still 0) skip the full 1–5 guide
 	if hasLegacyProgress and profile.FtueStep == 0 then
-		profile.FtueStep = 2
+		profile.FtueStep = 5
 	end
 
 	if type(profile.BlueprintInventory) ~= "table" then
@@ -529,7 +535,9 @@ function DataManager.ClaimEasterEgg(player: Player, eggId: string, trophyReward:
 	DataManager.SetProfileBusy(player, false)
 	player:SetAttribute("EggFound_" .. eggId, true)
 	DataManager.SyncAttributes(player)
-	return true, ("Discovered secret relic! (+%d Trophies)"):format(reward)
+	local lore = if type(GameConfig.ArchitectLore) == "table" then GameConfig.ArchitectLore[eggId] else nil
+	local loreLine = if type(lore) == "string" and lore ~= "" then (" " .. lore) else ""
+	return true, ("Discovered secret relic! (+%d Trophies)%s"):format(reward, loreLine)
 end
 
 function DataManager.StartForgeRecipe(player: Player, recipeId: string): (boolean, string)
@@ -904,11 +912,13 @@ function DataManager.ClaimOfflineRewards(player: Player)
 		Trophies = profile.PendingOffline.Trophies,
 		Iron = profile.PendingOffline.Iron,
 		Runs = profile.PendingOffline.Runs,
+		Mutations = math.max(0, math.floor(tonumber(profile.PendingOffline.Mutations) or 0)),
 	}
 
 	profile.PendingOffline.Trophies = 0
 	profile.PendingOffline.Iron = 0
 	profile.PendingOffline.Runs = 0
+	profile.PendingOffline.Mutations = 0
 	profile.Currency.Trophies += claimed.Trophies
 	DataManager.AddMaterial(profile, "Iron", claimed.Iron)
 
@@ -917,6 +927,7 @@ function DataManager.ClaimOfflineRewards(player: Player)
 		profile.PendingOffline.Trophies = claimed.Trophies
 		profile.PendingOffline.Iron = claimed.Iron
 		profile.PendingOffline.Runs = claimed.Runs
+		profile.PendingOffline.Mutations = claimed.Mutations
 		profile.Currency.Trophies -= claimed.Trophies
 		DataManager.AddMaterial(profile, "Iron", -claimed.Iron)
 		busyByUserId[userId] = nil
@@ -926,6 +937,104 @@ function DataManager.ClaimOfflineRewards(player: Player)
 	busyByUserId[userId] = nil
 	DataManager.SyncAttributes(player)
 	return claimed
+end
+
+function DataManager.ClaimWeeklyUpdateGift(player: Player): (boolean, string)
+	local userId = player.UserId
+	if busyByUserId[userId] then
+		return false, "Please wait for current save to finish."
+	end
+
+	local profile = profilesByUserId[userId]
+	if not profile then
+		return false, "Profile still loading."
+	end
+
+	local weekIndex = GameConfig.GetUtcWeekIndex()
+	local lastWeek = math.floor(tonumber(profile.LastWeeklyGiftWeekUtc) or -1)
+	if lastWeek >= weekIndex then
+		return false, "Weekly Update Gift already claimed. Come back next week!"
+	end
+
+	local reward = GameConfig.GetWeeklyUpdateGiftReward(weekIndex)
+	if type(reward) ~= "table" then
+		return false, "Weekly gift is not configured."
+	end
+
+	busyByUserId[userId] = true
+	local prevWeek = lastWeek
+	local prevTrophies = profile.Currency.Trophies
+	local prevTrail = profile.OwnedTrails[tostring(reward.Id or "")] == true
+	local prevBp = 0
+	local matKey = ""
+	local prevMat = 0
+
+	profile.LastWeeklyGiftWeekUtc = weekIndex
+	local kind = tostring(reward.Kind or "")
+	local label = tostring(reward.Label or "Weekly gift")
+
+	if kind == "Trophies" then
+		local amount = math.max(1, math.floor(tonumber(reward.Amount) or 1))
+		profile.Currency.Trophies += amount
+	elseif kind == "Material" then
+		matKey = tostring(reward.Id or "")
+		local amount = math.max(1, math.floor(tonumber(reward.Amount) or 1))
+		if GameConfig.Materials[matKey] == nil then
+			profile.LastWeeklyGiftWeekUtc = prevWeek
+			busyByUserId[userId] = nil
+			return false, "Invalid gift material."
+		end
+		prevMat = DataManager.GetMaterial(profile, matKey)
+		DataManager.AddMaterial(profile, matKey, amount)
+	elseif kind == "Blueprint" then
+		local pieceId = tostring(reward.Id or "")
+		local amount = math.max(1, math.floor(tonumber(reward.Amount) or 1))
+		if GameConfig.ObbyPieces[pieceId] == nil then
+			profile.LastWeeklyGiftWeekUtc = prevWeek
+			busyByUserId[userId] = nil
+			return false, "Invalid gift blueprint."
+		end
+		if type(profile.BlueprintInventory) ~= "table" then
+			profile.BlueprintInventory = {}
+		end
+		prevBp = math.max(0, math.floor(tonumber(profile.BlueprintInventory[pieceId]) or 0))
+		profile.BlueprintInventory[pieceId] = prevBp + amount
+	elseif kind == "Trail" then
+		local trailId = tostring(reward.Id or "")
+		if type(GameConfig.Trails[trailId]) ~= "table" then
+			profile.LastWeeklyGiftWeekUtc = prevWeek
+			busyByUserId[userId] = nil
+			return false, "Invalid gift trail."
+		end
+		profile.OwnedTrails[trailId] = true
+	else
+		profile.LastWeeklyGiftWeekUtc = prevWeek
+		busyByUserId[userId] = nil
+		return false, "Unknown weekly gift kind."
+	end
+
+	local saved = savePlayer(player, false)
+	if not saved then
+		profile.LastWeeklyGiftWeekUtc = prevWeek
+		profile.Currency.Trophies = prevTrophies
+		if kind == "Material" and matKey ~= "" then
+			DataManager.SetMaterial(profile, matKey, prevMat)
+		elseif kind == "Blueprint" then
+			local pieceId = tostring(reward.Id or "")
+			profile.BlueprintInventory[pieceId] = if prevBp > 0 then prevBp else nil
+		elseif kind == "Trail" then
+			local trailId = tostring(reward.Id or "")
+			profile.OwnedTrails[trailId] = if prevTrail then true else nil
+		end
+		busyByUserId[userId] = nil
+		DataManager.SyncAttributes(player)
+		return false, "Weekly gift failed to save. Try again."
+	end
+
+	busyByUserId[userId] = nil
+	DataManager.SyncAttributes(player)
+	AnalyticsTracker.LogCustom(player, "WeeklyUpdateGiftClaimed", weekIndex)
+	return true, ("Saturday Update Gift: %s!"):format(label)
 end
 
 function DataManager.SyncAttributes(player: Player)
@@ -1012,6 +1121,7 @@ function DataManager.SyncAttributes(player: Player)
 	player:SetAttribute("PendingOfflineTrophies", if pending then pending.Trophies else 0)
 	player:SetAttribute("PendingOfflineIron", if pending then pending.Iron else 0)
 	player:SetAttribute("PendingOfflineRuns", if pending then pending.Runs else 0)
+	player:SetAttribute("PendingOfflineMutations", if pending then (tonumber(pending.Mutations) or 0) else 0)
 
 	local foundEggs = if type(profile.FoundEasterEggs) == "table" then profile.FoundEasterEggs else {}
 	-- Baseline known relics so unclaimed eggs clear to false across sessions
@@ -1032,10 +1142,13 @@ function DataManager.SyncAttributes(player: Player)
 	end
 
 	local mastery = if type(profile.UnlockedMasteryPieces) == "table" then profile.UnlockedMasteryPieces else {}
+	local blueprints = if type(profile.BlueprintInventory) == "table" then profile.BlueprintInventory else {}
 	for pieceId, pieceDef in pairs(GameConfig.ObbyPieces) do
 		if pieceDef.Unbuyable == true then
 			player:SetAttribute("Mastery_" .. pieceId, mastery[pieceId] == true or GameConfig.IsMasteryPieceUnlocked(profile, pieceId))
 		end
+		-- Client ghost / dock reads Blueprint_<PieceId>
+		player:SetAttribute("Blueprint_" .. pieceId, math.max(0, math.floor(tonumber(blueprints[pieceId]) or 0)))
 	end
 
 	local relics = if type(profile.UnlockedRelics) == "table" then profile.UnlockedRelics else {}
@@ -1050,6 +1163,15 @@ function DataManager.SyncAttributes(player: Player)
 	player:SetAttribute("LaneFails", math.max(0, math.floor(tonumber(profile.LaneFails) or 0)))
 	player:SetAttribute("LaneClears", math.max(0, math.floor(tonumber(profile.LaneClears) or 0)))
 	player:SetAttribute("StarterPackClaimed", profile.StarterPackClaimed == true)
+	player:SetAttribute("LastFriendQuestDayUtc", math.max(0, math.floor(tonumber(profile.LastFriendQuestDayUtc) or 0)))
+	local utcDay = math.floor(os.time() / 86400)
+	player:SetAttribute("FriendQuestAvailable", profile.LastFriendQuestDayUtc < utcDay)
+	local weekIndex = GameConfig.GetUtcWeekIndex()
+	local lastGiftWeek = math.floor(tonumber(profile.LastWeeklyGiftWeekUtc) or -1)
+	player:SetAttribute("LastWeeklyGiftWeekUtc", lastGiftWeek)
+	player:SetAttribute("WeeklyGiftAvailable", lastGiftWeek < weekIndex)
+	local giftReward = GameConfig.GetWeeklyUpdateGiftReward(weekIndex)
+	player:SetAttribute("WeeklyGiftLabel", if type(giftReward) == "table" then tostring(giftReward.Label or "Weekly Gift") else "Weekly Gift")
 	player:SetAttribute("DoubleOreUntil", math.max(0, math.floor(tonumber(profile.DoubleOreUntil) or 0)))
 
 	local queue = if type(profile.ForgeQueue) == "table" then profile.ForgeQueue else {}
@@ -1153,11 +1275,13 @@ local function loadPlayer(player: Player)
 		return
 	end
 
-	-- Accumulate offline simulated visitor runs and persist atomically
+	-- Accumulate offline simulated visitor runs + idle piece mutations; persist atomically
 	local prevLogoutUnix = loadedProfile.LastLogoutUnix
 	local prevTrophies = loadedProfile.PendingOffline.Trophies
 	local prevIron = loadedProfile.PendingOffline.Iron
 	local prevRuns = loadedProfile.PendingOffline.Runs
+	local prevMutations = math.max(0, math.floor(tonumber(loadedProfile.PendingOffline.Mutations) or 0))
+	local prevSegments = table.clone(loadedProfile.ObbySegments)
 
 	local accrued = false
 	local nowUnix = os.time()
@@ -1174,11 +1298,35 @@ local function loadPlayer(player: Player)
 			loadedProfile.PendingOffline.Trophies += trophiesEarned
 			loadedProfile.PendingOffline.Iron += ironEarned
 			loadedProfile.PendingOffline.Runs += runs
+
+			-- Phase 12: overnight mutation chance on idle Standard pieces
+			local mutChance = tonumber(GameConfig.Offline.IdleMutationChancePerPiece) or 0.1
+			local mutCap = math.max(0, math.floor(tonumber(GameConfig.Offline.MaxIdleMutationsPerLogin) or 3))
+			local mutatedNow = 0
+			for _, seg in ipairs(loadedProfile.ObbySegments) do
+				if mutatedNow >= mutCap then
+					break
+				end
+				if type(seg) == "table" then
+					local cur = if type(seg.Mutation) == "string" then seg.Mutation else "Standard"
+					if cur == "Standard" and math.random() < mutChance then
+						seg.Mutation = GameConfig.RollMutation(false)
+						if seg.Mutation ~= "Standard" then
+							mutatedNow += 1
+						end
+					end
+				end
+			end
+			if mutatedNow > 0 then
+				loadedProfile.PendingOffline.Mutations = prevMutations + mutatedNow
+			end
+
 			loadedProfile.LastLogoutUnix = nowUnix
 			accrued = true
 		end
 	end
 
+	local mutatedLane = false
 	if accrued then
 		busyByUserId[userId] = true
 		local persisted = savePlayer(player, false)
@@ -1188,12 +1336,32 @@ local function loadPlayer(player: Player)
 			loadedProfile.PendingOffline.Trophies = prevTrophies
 			loadedProfile.PendingOffline.Iron = prevIron
 			loadedProfile.PendingOffline.Runs = prevRuns
+			loadedProfile.PendingOffline.Mutations = prevMutations
+			loadedProfile.ObbySegments = prevSegments
 			loadedProfile.LastLogoutUnix = prevLogoutUnix
+		else
+			local soft = if type(GameConfig.SoftLaunch) == "table" then GameConfig.SoftLaunch else nil
+			local mutCount = math.max(0, math.floor(tonumber(loadedProfile.PendingOffline.Mutations) or 0))
+			if soft and soft.RebuildLaneAfterOfflineMutations ~= false and mutCount > prevMutations then
+				mutatedLane = true
+			end
 		end
 	end
 
 	DataManager.SyncAttributes(player)
 	AnalyticsTracker.StartPlayerSession(player)
+
+	-- Soft launch: rebuild world pieces so overnight mutations are visible
+	if mutatedLane then
+		local rebuildBindable = ServerScriptService:FindFirstChild("RequestLaneRebuild") :: BindableEvent?
+		if rebuildBindable then
+			task.defer(function()
+				if player.Parent then
+					rebuildBindable:Fire(player)
+				end
+			end)
+		end
+	end
 end
 
 local function saveByUserId(userId: number, releaseLock: boolean): boolean

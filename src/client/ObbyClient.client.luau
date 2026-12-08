@@ -6,6 +6,7 @@ local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
 local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
+local PieceSpecs = require(ReplicatedStorage.Shared.PieceSpecs)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 
 local player = Players.LocalPlayer
@@ -28,8 +29,12 @@ local claimOfflineFunc = Remotes.GetFunction("ClaimOfflineRewards")
 local buyUpgradeFunc = Remotes.GetFunction("BuyUpgrade")
 local equipTrailFunc = Remotes.GetFunction("EquipTrail")
 local rebirthFunc = Remotes.GetFunction("Rebirth")
+local applyTemplateFunc = Remotes.GetFunction("ApplyLaneTemplate")
+local serverAnnounce = Remotes.GetEvent("ServerAnnounce")
+local clientMetric = Remotes.GetEvent("ClientMetric")
 local buyMerchantFunc = Remotes.GetFunction("BuyMerchantItem")
 local giftPieceFunc = Remotes.GetFunction("GiftObbyPiece")
+local claimWeeklyGiftFunc = Remotes.GetFunction("ClaimWeeklyUpdateGift")
 
 local craftFunc = Remotes.GetFunction("CraftEquip")
 local trainEvent = Remotes.GetEvent("TrainRep")
@@ -42,8 +47,26 @@ local activeRunStart: number? = nil
 local lastVisitedOwnerId: number? = nil
 local lastVisitedOwnerName: string? = nil
 
-local ORE_SHORT: { [string]: string } = { Iron = "Fe", Titanium = "Ti", Obsidian = "Obs" }
-local ORE_ORDER = { "Iron", "Titanium", "Obsidian" }
+local ORE_SHORT: { [string]: string } = {
+	Iron = "Fe",
+	Titanium = "Ti",
+	Obsidian = "Obs",
+	Hardwood = "Wd",
+	ScrapGears = "Gear",
+	MagmaCore = "Mag",
+	FrostCrystal = "Fr",
+	AetherShard = "Ae",
+}
+local ORE_ORDER = {
+	"Iron",
+	"Titanium",
+	"Obsidian",
+	"Hardwood",
+	"ScrapGears",
+	"MagmaCore",
+	"FrostCrystal",
+	"AetherShard",
+}
 
 local function formatCost(costTable: { [string]: number }?): string
 	if not costTable then
@@ -54,6 +77,13 @@ local function formatCost(costTable: { [string]: number }?): string
 		local qty = costTable[oreName]
 		if qty and qty > 0 then
 			table.insert(parts, ("%d %s"):format(qty, ORE_SHORT[oreName] or oreName))
+		end
+	end
+	-- Catch any mats not in ORE_ORDER
+	for oreName, qty in pairs(costTable) do
+		local n = tonumber(qty) or 0
+		if n > 0 and ORE_SHORT[oreName] == nil then
+			table.insert(parts, ("%d %s"):format(n, tostring(oreName)))
 		end
 	end
 	return if #parts > 0 then table.concat(parts, "+") else "Free"
@@ -135,8 +165,8 @@ end
 -- 1. Top Resource & Stat Pill Bar
 local topBar = Instance.new("Frame")
 topBar.Name = "TopResourceBar"
-topBar.Size = UDim2.fromOffset(880, 38)
-topBar.Position = UDim2.new(0.5, -440, 0, 10)
+topBar.Size = UDim2.fromOffset(if IS_TOUCH then 980 else 1040, if IS_TOUCH then 52 else 42)
+topBar.Position = UDim2.new(0.5, if IS_TOUCH then -490 else -520, 0, 10)
 styleCard(topBar, Color3.fromRGB(68, 82, 108), 10)
 topBar.Parent = screenGui
 
@@ -159,10 +189,12 @@ local function makeTopStat(name: string, width: number, color: Color3): TextLabe
 	return lbl
 end
 
-local oresPill = makeTopStat("OresPill", 205, Color3.fromRGB(175, 225, 255))
-local statsPill = makeTopStat("StatsPill", 235, Color3.fromRGB(255, 165, 95))
-local coursePill = makeTopStat("CoursePill", 125, Color3.fromRGB(130, 235, 165))
-local trophiesPill = makeTopStat("TrophiesPill", 145, Color3.fromRGB(255, 215, 70))
+local oresPill = makeTopStat("OresPill", if IS_TOUCH then 360 else 420, Color3.fromRGB(175, 225, 255))
+oresPill.TextWrapped = true
+oresPill.TextSize = if IS_TOUCH then 11 else 11
+local statsPill = makeTopStat("StatsPill", 200, Color3.fromRGB(255, 165, 95))
+local coursePill = makeTopStat("CoursePill", 115, Color3.fromRGB(130, 235, 165))
+local trophiesPill = makeTopStat("TrophiesPill", 140, Color3.fromRGB(255, 215, 70))
 
 local hudAssets = if type(GameConfig.Assets) == "table" then GameConfig.Assets.Hud else nil
 local function makeHudBadge(name: string, assetId: string?): ImageLabel
@@ -198,48 +230,54 @@ subCorner.CornerRadius = UDim.new(0, 6)
 subCorner.Parent = subStatusPill
 subStatusPill.Parent = screenGui
 
--- 3. Toast Banner
-local toastFrame = Instance.new("Frame")
-toastFrame.Size = UDim2.fromOffset(520, 34)
-toastFrame.Position = UDim2.new(0.5, -260, 0, 80)
-toastFrame.BackgroundColor3 = Color3.fromRGB(16, 20, 28)
-toastFrame.BackgroundTransparency = 1
-toastFrame.Visible = false
-toastFrame.Parent = screenGui
-local toastCorner = Instance.new("UICorner")
-toastCorner.CornerRadius = UDim.new(0, 8)
-toastCorner.Parent = toastFrame
+-- 3. Toast Banner pool (Phase 14: reuse up to 3 stacked slots)
+type ToastSlot = { Frame: Frame, Label: TextLabel, Token: number }
+local toastPool: { ToastSlot } = {}
+local toastCursor = 0
+for i = 1, 3 do
+	local frame = Instance.new("Frame")
+	frame.Name = "Toast_" .. i
+	frame.Size = UDim2.fromOffset(520, 34)
+	frame.Position = UDim2.new(0.5, -260, 0, 72 + (i - 1) * 38)
+	frame.BackgroundColor3 = Color3.fromRGB(16, 20, 28)
+	frame.BackgroundTransparency = 1
+	frame.Visible = false
+	frame.Parent = screenGui
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 8)
+	corner.Parent = frame
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.fromScale(1, 1)
+	label.BackgroundTransparency = 1
+	label.Font = Enum.Font.GothamBold
+	label.TextSize = 13
+	label.TextColor3 = Color3.fromRGB(255, 255, 255)
+	label.TextTransparency = 1
+	label.Parent = frame
+	toastPool[i] = { Frame = frame, Label = label, Token = 0 }
+end
 
-local toastLabel = Instance.new("TextLabel")
-toastLabel.Size = UDim2.fromScale(1, 1)
-toastLabel.BackgroundTransparency = 1
-toastLabel.Font = Enum.Font.GothamBold
-toastLabel.TextSize = 13
-toastLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-toastLabel.TextTransparency = 1
-toastLabel.Parent = toastFrame
-
-local toastToken = 0
 local function showToast(message: string, accentColor: Color3?)
-	toastToken += 1
-	local currentToken = toastToken
-	toastLabel.Text = message
-	toastLabel.TextColor3 = accentColor or Color3.fromRGB(255, 255, 255)
-	toastFrame.Visible = true
-	toastFrame.BackgroundTransparency = 0.14
-	toastLabel.TextTransparency = 0
-
+	toastCursor = (toastCursor % #toastPool) + 1
+	local slot = toastPool[toastCursor]
+	slot.Token += 1
+	local currentToken = slot.Token
+	slot.Label.Text = message
+	slot.Label.TextColor3 = accentColor or Color3.fromRGB(255, 255, 255)
+	slot.Frame.Visible = true
+	slot.Frame.BackgroundTransparency = 0.14
+	slot.Label.TextTransparency = 0
 	task.delay(2.8, function()
-		if toastToken ~= currentToken then
+		if slot.Token ~= currentToken then
 			return
 		end
-		local fadeBg = TweenService:Create(toastFrame, TweenInfo.new(0.3), { BackgroundTransparency = 1 })
-		local fadeTxt = TweenService:Create(toastLabel, TweenInfo.new(0.3), { TextTransparency = 1 })
+		local fadeBg = TweenService:Create(slot.Frame, TweenInfo.new(0.3), { BackgroundTransparency = 1 })
+		local fadeTxt = TweenService:Create(slot.Label, TweenInfo.new(0.3), { TextTransparency = 1 })
 		fadeBg:Play()
 		fadeTxt:Play()
 		fadeTxt.Completed:Connect(function()
-			if toastToken == currentToken then
-				toastFrame.Visible = false
+			if slot.Token == currentToken then
+				slot.Frame.Visible = false
 			end
 		end)
 	end)
@@ -278,6 +316,280 @@ claimOfflineBtn.MouseButton1Click:Connect(function()
 	end
 end)
 
+-- Soft-launch: Studio-only style publish reminder when catalog Ids are still placeholders
+local publishBanner = Instance.new("Frame")
+publishBanner.Name = "SoftLaunchPublishBanner"
+publishBanner.Size = UDim2.fromOffset(520, 36)
+publishBanner.Position = UDim2.new(0.5, -260, 0, 88)
+styleCard(publishBanner, Color3.fromRGB(255, 140, 70), 8)
+publishBanner.Visible = false
+publishBanner.Parent = screenGui
+
+local publishText = Instance.new("TextLabel")
+publishText.Size = UDim2.new(1, -16, 1, -4)
+publishText.Position = UDim2.fromOffset(8, 2)
+publishText.BackgroundTransparency = 1
+publishText.Font = Enum.Font.GothamBold
+publishText.TextSize = 12
+publishText.TextXAlignment = Enum.TextXAlignment.Left
+publishText.TextColor3 = Color3.fromRGB(255, 245, 230)
+publishText.Text = "SOFT LAUNCH: paste live Creator Hub Ids for TrophyFrenzy / LowG products"
+publishText.Parent = publishBanner
+
+local function refreshPublishBanner()
+	local missing = tostring(ReplicatedStorage:GetAttribute("SoftLaunchMissingProducts") or "")
+	local soft = if type(GameConfig.SoftLaunch) == "table" then GameConfig.SoftLaunch else nil
+	local show = soft ~= nil and soft.Enabled ~= false and missing ~= ""
+	if show then
+		publishText.Text = ("SOFT LAUNCH — set live product Ids: %s"):format(missing)
+	end
+	publishBanner.Visible = show
+end
+refreshPublishBanner()
+ReplicatedStorage:GetAttributeChangedSignal("SoftLaunchMissingProducts"):Connect(refreshPublishBanner)
+
+-- Saturday Update Gift banner (once / UTC week)
+local weeklyGiftBanner = Instance.new("Frame")
+weeklyGiftBanner.Name = "WeeklyUpdateGiftBanner"
+weeklyGiftBanner.Size = UDim2.fromOffset(460, 48)
+weeklyGiftBanner.Position = UDim2.new(0.5, -230, 0, 190)
+styleCard(weeklyGiftBanner, Color3.fromRGB(120, 210, 255), 10)
+weeklyGiftBanner.Visible = false
+weeklyGiftBanner.Parent = screenGui
+
+local weeklyGiftText = Instance.new("TextLabel")
+weeklyGiftText.Size = UDim2.new(1, -130, 1, -8)
+weeklyGiftText.Position = UDim2.fromOffset(12, 4)
+weeklyGiftText.BackgroundTransparency = 1
+weeklyGiftText.Font = Enum.Font.GothamBold
+weeklyGiftText.TextSize = 12
+weeklyGiftText.TextWrapped = true
+weeklyGiftText.TextXAlignment = Enum.TextXAlignment.Left
+weeklyGiftText.TextColor3 = Color3.fromRGB(245, 250, 255)
+weeklyGiftText.Text = "SATURDAY UPDATE GIFT ready"
+weeklyGiftText.Parent = weeklyGiftBanner
+
+local claimWeeklyGiftBtn = makeActionBtn(
+	weeklyGiftBanner,
+	UDim2.fromOffset(110, 34),
+	UDim2.new(1, -120, 0.5, -17),
+	"CLAIM GIFT",
+	Color3.fromRGB(70, 170, 220),
+	Color3.fromRGB(16, 24, 28)
+)
+claimWeeklyGiftBtn.MouseButton1Click:Connect(function()
+	local ok, msg = claimWeeklyGiftFunc:InvokeServer()
+	showToast(tostring(msg), if ok then Color3.fromRGB(120, 230, 255) else Color3.fromRGB(255, 120, 120))
+	if ok then
+		weeklyGiftBanner.Visible = false
+	end
+end)
+
+local function refreshWeeklyGiftBanner()
+	local available = player:GetAttribute("WeeklyGiftAvailable") == true
+	local label = tostring(player:GetAttribute("WeeklyGiftLabel") or "Weekly Gift")
+	weeklyGiftText.Text = ("SATURDAY UPDATE GIFT — %s"):format(label)
+	weeklyGiftBanner.Visible = available
+end
+refreshWeeklyGiftBanner()
+player:GetAttributeChangedSignal("WeeklyGiftAvailable"):Connect(refreshWeeklyGiftBanner)
+player:GetAttributeChangedSignal("WeeklyGiftLabel"):Connect(refreshWeeklyGiftBanner)
+
+-- Phase 12: End-of-run card + featured lane browser
+local lastRunOwnerId: number? = nil
+local lastRunOwnerName: string? = nil
+local lastRunPb: number? = nil
+
+local runCard = Instance.new("Frame")
+runCard.Name = "EndOfRunCard"
+runCard.Size = UDim2.fromOffset(340, 168)
+runCard.Position = UDim2.new(0.5, -170, 0.5, -84)
+styleCard(runCard, Color3.fromRGB(255, 210, 80), 12)
+runCard.Visible = false
+runCard.Parent = screenGui
+
+local runCardTitle = Instance.new("TextLabel")
+runCardTitle.Size = UDim2.new(1, -24, 0, 28)
+runCardTitle.Position = UDim2.fromOffset(12, 10)
+runCardTitle.BackgroundTransparency = 1
+runCardTitle.Font = Enum.Font.GothamBlack
+runCardTitle.TextSize = 18
+runCardTitle.TextXAlignment = Enum.TextXAlignment.Left
+runCardTitle.TextColor3 = Color3.fromRGB(255, 230, 120)
+runCardTitle.Text = "COURSE CLEAR"
+runCardTitle.Parent = runCard
+
+local runCardBody = Instance.new("TextLabel")
+runCardBody.Size = UDim2.new(1, -24, 0, 72)
+runCardBody.Position = UDim2.fromOffset(12, 42)
+runCardBody.BackgroundTransparency = 1
+runCardBody.Font = Enum.Font.GothamBold
+runCardBody.TextSize = 13
+runCardBody.TextWrapped = true
+runCardBody.TextXAlignment = Enum.TextXAlignment.Left
+runCardBody.TextYAlignment = Enum.TextYAlignment.Top
+runCardBody.TextColor3 = Color3.fromRGB(230, 236, 248)
+runCardBody.Text = ""
+runCardBody.Parent = runCard
+
+local runCardRetry = makeActionBtn(runCard, UDim2.fromOffset(150, 36), UDim2.new(0, 12, 1, -48), "RETRY", Color3.fromRGB(70, 200, 115), Color3.fromRGB(16, 24, 18))
+local runCardClose = makeActionBtn(runCard, UDim2.fromOffset(150, 36), UDim2.new(1, -162, 1, -48), "CLOSE", Color3.fromRGB(60, 70, 90), Color3.fromRGB(230, 236, 248))
+runCardClose.MouseButton1Click:Connect(function()
+	runCard.Visible = false
+end)
+
+local browseModal = Instance.new("Frame")
+browseModal.Name = "LaneBrowserModal"
+browseModal.Size = UDim2.fromOffset(380, 320)
+browseModal.Position = UDim2.new(0.5, -190, 0.5, -160)
+styleCard(browseModal, Color3.fromRGB(90, 160, 220), 12)
+browseModal.Visible = false
+browseModal.Parent = screenGui
+
+local browseTitle = Instance.new("TextLabel")
+browseTitle.Size = UDim2.new(1, -24, 0, 28)
+browseTitle.Position = UDim2.fromOffset(12, 10)
+browseTitle.BackgroundTransparency = 1
+browseTitle.Font = Enum.Font.GothamBlack
+browseTitle.TextSize = 16
+browseTitle.TextXAlignment = Enum.TextXAlignment.Left
+browseTitle.TextColor3 = Color3.fromRGB(170, 220, 255)
+browseTitle.Text = "VISIT A LANE"
+browseTitle.Parent = browseModal
+
+local browseClose = makeActionBtn(browseModal, UDim2.fromOffset(72, 28), UDim2.new(1, -84, 0, 10), "CLOSE", Color3.fromRGB(60, 70, 90), Color3.fromRGB(230, 236, 248))
+browseClose.MouseButton1Click:Connect(function()
+	browseModal.Visible = false
+end)
+
+local browseScroll = Instance.new("ScrollingFrame")
+browseScroll.Size = UDim2.new(1, -24, 1, -56)
+browseScroll.Position = UDim2.fromOffset(12, 44)
+browseScroll.BackgroundTransparency = 1
+browseScroll.BorderSizePixel = 0
+browseScroll.ScrollBarThickness = 5
+browseScroll.CanvasSize = UDim2.fromOffset(0, 0)
+browseScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+browseScroll.Parent = browseModal
+
+local browseLayout = Instance.new("UIListLayout")
+browseLayout.Padding = UDim.new(0, 6)
+browseLayout.SortOrder = Enum.SortOrder.LayoutOrder
+browseLayout.Parent = browseScroll
+
+local function findStartPadForUser(userId: number): BasePart?
+	local root = workspace:FindFirstChild("PlayerObbies")
+	local folder = root and root:FindFirstChild("Obby_" .. tostring(userId))
+	local pad = folder and folder:FindFirstChild("StartPad")
+	if pad and pad:IsA("BasePart") then
+		return pad
+	end
+	return nil
+end
+
+local function teleportToStartPad(pad: BasePart)
+	local char = player.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not root then
+		return
+	end
+	root.CFrame = pad.CFrame + Vector3.new(0, 4, 0)
+end
+
+local function retryLastRun()
+	runCard.Visible = false
+	local ownerId = lastRunOwnerId or player.UserId
+	local pad = findStartPadForUser(ownerId)
+	if not pad then
+		showToast("Could not find that lane's Start Pad.", Color3.fromRGB(255, 140, 120))
+		return
+	end
+	teleportToStartPad(pad)
+	showToast("Retry — touch the Start Pad to begin!", Color3.fromRGB(110, 235, 145))
+end
+
+runCardRetry.MouseButton1Click:Connect(retryLastRun)
+
+local function refreshLaneBrowser()
+	for _, child in ipairs(browseScroll:GetChildren()) do
+		if child:IsA("TextButton") then
+			child:Destroy()
+		end
+	end
+	local order = 0
+	local function addRow(label: string, userId: number)
+		order += 1
+		local btn = Instance.new("TextButton")
+		btn.Size = UDim2.new(1, -4, 0, 40)
+		btn.BackgroundColor3 = Color3.fromRGB(36, 44, 58)
+		btn.Font = Enum.Font.GothamBold
+		btn.TextSize = 13
+		btn.TextColor3 = Color3.fromRGB(230, 236, 248)
+		btn.TextXAlignment = Enum.TextXAlignment.Left
+		btn.Text = "  " .. label
+		btn.LayoutOrder = order
+		btn.Parent = browseScroll
+		local c = Instance.new("UICorner")
+		c.CornerRadius = UDim.new(0, 6)
+		c.Parent = btn
+		btn.MouseButton1Click:Connect(function()
+			local pad = findStartPadForUser(userId)
+			if not pad then
+				showToast("Lane pad not ready yet.", Color3.fromRGB(255, 140, 120))
+				return
+			end
+			browseModal.Visible = false
+			teleportToStartPad(pad)
+			showToast(("Visiting %s — touch Start Pad to run!"):format(label), Color3.fromRGB(135, 215, 255))
+		end)
+	end
+	addRow(("Your Lane (%s)"):format(player.DisplayName), player.UserId)
+	-- Phase 13 popular board: sort others by likes desc
+	local others = {}
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= player then
+			table.insert(others, plr)
+		end
+	end
+	table.sort(others, function(a, b)
+		local la = tonumber(a:GetAttribute("ObbyLikes")) or 0
+		local lb = tonumber(b:GetAttribute("ObbyLikes")) or 0
+		if la == lb then
+			return (tonumber(a:GetAttribute("ObbyCount")) or 0) > (tonumber(b:GetAttribute("ObbyCount")) or 0)
+		end
+		return la > lb
+	end)
+	for rank, plr in ipairs(others) do
+		local likes = tonumber(plr:GetAttribute("ObbyLikes")) or 0
+		local pieces = tonumber(plr:GetAttribute("ObbyCount")) or 0
+		local verified = plr:GetAttribute("CourseVerified") == true
+		local hot = if rank <= 3 and likes > 0 then "🔥 " else ""
+		local tag = if verified then " ★" else ""
+		addRow(("%s#%d %s · %d pcs · %d likes%s"):format(hot, rank, plr.DisplayName, pieces, likes, tag), plr.UserId)
+	end
+end
+
+local function showEndOfRunCard(runTime: number, reward: number, totalTrophies: number, isRecord: boolean, ownerLabel: string?)
+	local pbLine = ""
+	local prevPb = lastRunPb
+	if isRecord then
+		pbLine = "\nNEW PERSONAL / VERIFIED RECORD!"
+	elseif prevPb and prevPb > 0 then
+		local delta = runTime - prevPb
+		pbLine = ("\nPB delta: %+.2fs (best %.2fs)"):format(delta, prevPb)
+	end
+	local courseLine = if ownerLabel and ownerLabel ~= "" then ("\nCourse: %s"):format(ownerLabel) else ""
+	runCardTitle.Text = if isRecord then "NEW RECORD!" else "COURSE CLEAR"
+	runCardBody.Text = ("Time: %.2fs\nReward: +%d Trophies (bag %d)%s%s\nTap Retry to race again."):format(
+		runTime,
+		reward,
+		totalTrophies,
+		pbLine,
+		courseLine
+	)
+	runCard.Visible = true
+end
+
 -- 5. Context-Aware Smart Dock + Ghost Snap-Grid (Phase 10B)
 local CollectionService = game:GetService("CollectionService")
 
@@ -292,15 +604,8 @@ local ghostReqLabel: TextLabel? = nil
 
 local GHOST_OK = Color3.fromRGB(60, 220, 120)
 local GHOST_BAD = Color3.fromRGB(235, 85, 85)
-local GHOST_SPECS: { [string]: { Size: Vector3, YOffset: number } } = {
-	StoneBlock = { Size = Vector3.new(10, 1, 10), YOffset = 0.6 },
-	HeavyPushGate = { Size = Vector3.new(10, 10, 3), YOffset = 6 },
-	HighLedge = { Size = Vector3.new(10, 2, 10), YOffset = 10 },
-	DashGap = { Size = Vector3.new(10, 2, 8), YOffset = 6 },
-	BouncePad = { Size = Vector3.new(10, 1.2, 10), YOffset = 0.7 },
-	SpeedStrip = { Size = Vector3.new(10, 0.8, 14), YOffset = 0.5 },
-	GoldenTrophyRing = { Size = Vector3.new(10, 4, 2), YOffset = 3 },
-}
+-- Shared PieceSpecs (Size / YOffset) — keep ghost preview in lockstep with server place
+local GHOST_SPECS = PieceSpecs
 
 local layoutCfg = if type(GameConfig.ObbyLayout) == "table" then GameConfig.ObbyLayout else nil
 local PIECE_SPACING_Z = if layoutCfg then (tonumber(layoutCfg.PieceSpacingZ) or 16) else 16
@@ -464,6 +769,59 @@ local btnPush = makeDockBtn(keyLabel("E", "Push"), Color3.fromRGB(44, 52, 68))
 local btnJump = makeDockBtn(keyLabel("F", "Jump"), Color3.fromRGB(44, 52, 68))
 local btnDash = makeDockBtn(keyLabel("Q", "Dash"), Color3.fromRGB(44, 52, 68))
 local btnLike = makeDockBtn(keyLabel("G", "Upvote"), Color3.fromRGB(68, 135, 95))
+local btnBrowseLanes = makeDockBtn("Browse Lanes", Color3.fromRGB(55, 95, 140))
+btnBrowseLanes.MouseButton1Click:Connect(function()
+	refreshLaneBrowser()
+	browseModal.Visible = true
+	pcall(function()
+		clientMetric:FireServer("LaneBrowseOpen")
+	end)
+end)
+local btnTemplates = makeDockBtn("Templates", Color3.fromRGB(120, 90, 160))
+local templateModal = Instance.new("Frame")
+templateModal.Name = "TemplatePickerModal"
+templateModal.Size = UDim2.fromOffset(320, 200)
+templateModal.Position = UDim2.new(0.5, -160, 0.5, -100)
+styleCard(templateModal, Color3.fromRGB(140, 110, 200), 12)
+templateModal.Visible = false
+templateModal.Parent = screenGui
+local templateTitle = Instance.new("TextLabel")
+templateTitle.Size = UDim2.new(1, -20, 0, 28)
+templateTitle.Position = UDim2.fromOffset(10, 8)
+templateTitle.BackgroundTransparency = 1
+templateTitle.Font = Enum.Font.GothamBlack
+templateTitle.TextSize = 15
+templateTitle.TextXAlignment = Enum.TextXAlignment.Left
+templateTitle.TextColor3 = Color3.fromRGB(235, 220, 255)
+templateTitle.Text = "LANE TEMPLATES (empty lane)"
+templateTitle.Parent = templateModal
+local templateClose = makeActionBtn(templateModal, UDim2.fromOffset(70, 28), UDim2.new(1, -82, 0, 8), "CLOSE", Color3.fromRGB(60, 70, 90), Color3.fromRGB(230, 236, 248))
+templateClose.MouseButton1Click:Connect(function()
+	templateModal.Visible = false
+end)
+local TEMPLATE_CHOICES = {
+	{ Idx = 1, Label = "1 · Bronze Starter (Easy)" },
+	{ Idx = 2, Label = "2 · Ember Gauntlet (Medium)" },
+	{ Idx = 3, Label = "3 · Verified Nightmare (Hard)" },
+}
+for i, choice in ipairs(TEMPLATE_CHOICES) do
+	local btn = makeActionBtn(
+		templateModal,
+		UDim2.new(1, -24, 0, 36),
+		UDim2.fromOffset(12, 44 + (i - 1) * 42),
+		choice.Label,
+		Color3.fromRGB(48, 40, 70),
+		Color3.fromRGB(235, 220, 255)
+	)
+	btn.MouseButton1Click:Connect(function()
+		templateModal.Visible = false
+		local ok, msg = applyTemplateFunc:InvokeServer(choice.Idx)
+		showToast(tostring(msg), if ok then Color3.fromRGB(125, 240, 165) else Color3.fromRGB(255, 140, 120))
+	end)
+end
+btnTemplates.MouseButton1Click:Connect(function()
+	templateModal.Visible = true
+end)
 local btnPreview = makeDockBtn("Preview Off", Color3.fromRGB(70, 88, 120))
 
 local b1 = makeDockBtn(keyLabel("Z", "Stone"), Color3.fromRGB(42, 48, 62))
@@ -474,6 +832,64 @@ local b5 = makeDockBtn(keyLabel("N", "Bounce"), Color3.fromRGB(58, 42, 74))
 local b6 = makeDockBtn(keyLabel("M", "Speed"), Color3.fromRGB(68, 56, 36))
 local b7 = makeDockBtn("2x Ring", Color3.fromRGB(78, 66, 32))
 local bClear = makeDockBtn(keyLabel("Bksp", "Clear"), Color3.fromRGB(115, 45, 45))
+
+-- Phase 11: remaining catalog pieces in a compact horizontal scroll (full 17 with starters)
+local ADVANCED_BUILD: { { Id: string, Short: string, Color: Color3 } } = {
+	{ Id = "SweeperBeam", Short = "Sweep", Color = Color3.fromRGB(255, 120, 70) },
+	{ Id = "ConveyorBridge", Short = "Convey", Color = Color3.fromRGB(90, 110, 130) },
+	{ Id = "CollapsingMagma", Short = "Magma", Color = Color3.fromRGB(255, 70, 35) },
+	{ Id = "WindUpdraft", Short = "Wind", Color = Color3.fromRGB(140, 230, 255) },
+	{ Id = "BoulderPushGate", Short = "Boulder", Color = Color3.fromRGB(120, 95, 75) },
+	{ Id = "GlacierSlalom", Short = "Glacier", Color = Color3.fromRGB(170, 230, 255) },
+	{ Id = "GravityInverter", Short = "Gravity", Color = Color3.fromRGB(190, 100, 255) },
+	{ Id = "WraparoundWall", Short = "Wrap", Color = Color3.fromRGB(80, 90, 110) },
+	{ Id = "HeadhitterArch", Short = "Headhit", Color = Color3.fromRGB(210, 180, 120) },
+	{ Id = "IllusionSplitBridge", Short = "Illusion", Color = Color3.fromRGB(180, 160, 255) },
+}
+local advancedScroll = Instance.new("ScrollingFrame")
+advancedScroll.Name = "AdvancedBuildScroll"
+advancedScroll.Size = UDim2.fromOffset(if IS_TOUCH then 200 else 220, btnH + 4)
+advancedScroll.BackgroundColor3 = Color3.fromRGB(28, 34, 48)
+advancedScroll.BackgroundTransparency = 0.25
+advancedScroll.BorderSizePixel = 0
+advancedScroll.ScrollBarThickness = 3
+advancedScroll.ScrollingDirection = Enum.ScrollingDirection.X
+advancedScroll.CanvasSize = UDim2.fromOffset(0, 0)
+advancedScroll.AutomaticCanvasSize = Enum.AutomaticSize.X
+advancedScroll.Visible = false
+advancedScroll.Parent = content
+local advScrollCorner = Instance.new("UICorner")
+advScrollCorner.CornerRadius = UDim.new(0, 6)
+advScrollCorner.Parent = advancedScroll
+local advScrollLayout = Instance.new("UIListLayout")
+advScrollLayout.FillDirection = Enum.FillDirection.Horizontal
+advScrollLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+advScrollLayout.Padding = UDim.new(0, 4)
+advScrollLayout.Parent = advancedScroll
+local advScrollPad = Instance.new("UIPadding")
+advScrollPad.PaddingLeft = UDim.new(0, 4)
+advScrollPad.PaddingRight = UDim.new(0, 4)
+advScrollPad.Parent = advancedScroll
+
+local advancedBuildBtns: { TextButton } = {}
+local advancedPieceByBtn: { [TextButton]: string } = {}
+for _, info in ipairs(ADVANCED_BUILD) do
+	local btn = Instance.new("TextButton")
+	btn.Name = "Adv_" .. info.Id
+	btn.Size = UDim2.fromOffset(if IS_TOUCH then 88 else 78, if IS_TOUCH then 40 else 32)
+	btn.BackgroundColor3 = info.Color
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = if IS_TOUCH then 11 else 10
+	btn.TextColor3 = Color3.fromRGB(20, 24, 32)
+	btn.Text = info.Short
+	btn.AutoButtonColor = true
+	btn.Parent = advancedScroll
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, 6)
+	c.Parent = btn
+	table.insert(advancedBuildBtns, btn)
+	advancedPieceByBtn[btn] = info.Id
+end
 
 -- aliases used by older gym refresh paths
 local btnUpper = btnTrainUpper
@@ -556,7 +972,15 @@ local function canPreviewPlace(pieceType: string): (boolean, string)
 	if type(reqAbility) == "string" and player:GetAttribute("Ability_" .. reqAbility) ~= true then
 		return false, ("Need %s"):format(reqAbility)
 	end
-	if def.RequiresBlueprint == true then
+	local reqCap = tonumber(def.RequiredObbyCapTier) or 1
+	local haveCap = tonumber(player:GetAttribute("Upgrade_ObbyCapTier")) or 1
+	if haveCap < reqCap then
+		return false, ("Need Cap T%d"):format(reqCap)
+	end
+	if def.Unbuyable == true and player:GetAttribute("Mastery_" .. pieceType) ~= true then
+		return false, "Need mastery"
+	end
+	if def.RequiresBlueprint == true or def.MerchantExclusive == true then
 		local bp = tonumber(player:GetAttribute("Blueprint_" .. pieceType)) or 0
 		if bp <= 0 then
 			return false, "Need blueprint"
@@ -739,11 +1163,101 @@ end
 
 local quarryWidgets: { GuiObject } = { quarryPickLbl, quarryVeinLbl, btnForgeStock }
 local gymWidgets: { GuiObject } = { btnTrainUpper, btnTrainLower, btnTrainCardio, btnCraftSquat, btnCraftTread }
-local buildWidgets: { GuiObject } = { b1, b2, b3, b4, b5, b6, bClear, btnPreview }
+local buildWidgets: { GuiObject } = { b1, b2, b3, b4, b5, b6, advancedScroll, bClear, btnPreview }
 local abilityWidgets: { GuiObject } = { btnPush, btnJump, btnDash }
-local laneWidgets: { GuiObject } = { btnLike, b7 }
+local laneWidgets: { GuiObject } = { btnLike, btnBrowseLanes, btnTemplates, b7 }
 
-local function applyDockContext(zone: string)
+-- Phase 13: bind hologram LIKE buttons + server bounty shouts
+local boundHoloLikes: { [TextButton]: boolean } = {}
+local function bindHoloLike(btn: TextButton)
+	if boundHoloLikes[btn] then
+		return
+	end
+	boundHoloLikes[btn] = true
+	btn.Activated:Connect(function()
+		local ownerId = tonumber(btn:GetAttribute("OwnerUserId"))
+		if not ownerId or ownerId == player.UserId then
+			showToast("Finish another player's lane first, then like!", Color3.fromRGB(255, 185, 95))
+			return
+		end
+		local ok, msg = likeFunc:InvokeServer(ownerId)
+		showToast(tostring(msg), if ok then Color3.fromRGB(125, 240, 165) else Color3.fromRGB(255, 120, 120))
+	end)
+end
+local function scanHoloLikes(root: Instance)
+	for _, d in ipairs(root:GetDescendants()) do
+		if d:IsA("TextButton") and d.Name == "HoloLikeBtn" then
+			bindHoloLike(d)
+		end
+	end
+end
+task.defer(function()
+	scanHoloLikes(workspace)
+end)
+workspace.DescendantAdded:Connect(function(inst)
+	if inst:IsA("TextButton") and inst.Name == "HoloLikeBtn" then
+		bindHoloLike(inst)
+	elseif inst:IsA("BillboardGui") and inst.Name == "LaneStatsHolo" then
+		task.defer(scanHoloLikes, inst)
+	end
+end)
+
+local shoutBanner = Instance.new("Frame")
+shoutBanner.Name = "ServerShoutBanner"
+shoutBanner.Size = UDim2.fromOffset(560, 44)
+shoutBanner.Position = UDim2.new(0.5, -280, 0, 168)
+styleCard(shoutBanner, Color3.fromRGB(255, 120, 80), 10)
+shoutBanner.Visible = false
+shoutBanner.Parent = screenGui
+local shoutLabel = Instance.new("TextLabel")
+shoutLabel.Size = UDim2.new(1, -16, 1, 0)
+shoutLabel.Position = UDim2.fromOffset(8, 0)
+shoutLabel.BackgroundTransparency = 1
+shoutLabel.Font = Enum.Font.GothamBlack
+shoutLabel.TextSize = 14
+shoutLabel.TextColor3 = Color3.fromRGB(255, 245, 220)
+shoutLabel.Text = ""
+shoutLabel.Parent = shoutBanner
+local shoutToken = 0
+serverAnnounce.OnClientEvent:Connect(function(kind: any, message: any)
+	if kind ~= "BountyShout" then
+		return
+	end
+	shoutToken += 1
+	local myTok = shoutToken
+	shoutLabel.Text = tostring(message or "BOUNTY BEAT!")
+	shoutBanner.Visible = true
+	showToast(tostring(message or "Bounty beat!"), Color3.fromRGB(255, 220, 75))
+	task.delay(5.5, function()
+		if myTok == shoutToken then
+			shoutBanner.Visible = false
+		end
+	end)
+end)
+
+local weeklyPill = makeTopStat("WeeklyPill", 180, Color3.fromRGB(210, 180, 255))
+local function refreshWeeklyPill()
+	local label = tostring(ReplicatedStorage:GetAttribute("WeeklyThemeLabel") or "")
+	local piece = tostring(ReplicatedStorage:GetAttribute("WeeklyFeaturedPiece") or "")
+	if label ~= "" then
+		weeklyPill.Text = if piece ~= "" then ("%s · %s"):format(label, piece) else label
+	else
+		weeklyPill.Text = "WEEKLY OPS"
+	end
+end
+refreshWeeklyPill()
+ReplicatedStorage:GetAttributeChangedSignal("WeeklyThemeLabel"):Connect(refreshWeeklyPill)
+ReplicatedStorage:GetAttributeChangedSignal("WeeklyFeaturedPiece"):Connect(refreshWeeklyPill)
+
+local ZONE_BANNER: { [string]: string } = {
+	Quarry = "EMBER QUARRY — Mine ores. Swing near glowing veins.",
+	Gym = "IRON FORGE GYM — Craft gear, then train reps here.",
+	Plaza = "OBBY LANE — Build pieces, run lanes, clear for trophies.",
+}
+local lastZoneBannerAt = 0
+
+local function applyDockContext(zone: string, announce: boolean?)
+	local prevZone = currentZone
 	currentZone = zone
 	setVisibleMany(quarryWidgets, false)
 	setVisibleMany(gymWidgets, false)
@@ -770,6 +1284,20 @@ local function applyDockContext(zone: string)
 		else
 			setVisibleMany(buildWidgets, true)
 		end
+	end
+
+	if announce == true and zone ~= prevZone then
+		local now = os.clock()
+		if (now - lastZoneBannerAt) >= 1.25 then
+			lastZoneBannerAt = now
+			local msg = ZONE_BANNER[zone]
+			if msg then
+				showToast(msg, Color3.fromRGB(170, 220, 255))
+			end
+		end
+		pcall(function()
+			clientMetric:FireServer("DockZone", zone)
+		end)
 	end
 end
 
@@ -863,6 +1391,12 @@ bindBuildHover(b4, "DashGap")
 bindBuildHover(b5, "BouncePad")
 bindBuildHover(b6, "SpeedStrip")
 bindBuildHover(b7, "GoldenTrophyRing")
+for _, advBtn in ipairs(advancedBuildBtns) do
+	local pieceId = advancedPieceByBtn[advBtn]
+	if pieceId then
+		bindBuildHover(advBtn, pieceId)
+	end
+end
 
 bClear.MouseButton1Click:Connect(function()
 	local ok, msg = clearFunc:InvokeServer()
@@ -910,6 +1444,19 @@ local function refreshSmartDockLabels()
 	b5.Text = keyLabel("N", ("Bounce (%s)"):format(formatPieceCost("BouncePad")))
 	b6.Text = keyLabel("M", ("Speed (%s)"):format(formatPieceCost("SpeedStrip")))
 	b7.Text = ("2x Ring (%s)"):format(formatPieceCost("GoldenTrophyRing"))
+	for _, advBtn in ipairs(advancedBuildBtns) do
+		local pieceId = advancedPieceByBtn[advBtn]
+		if pieceId then
+			local short = pieceId
+			for _, info in ipairs(ADVANCED_BUILD) do
+				if info.Id == pieceId then
+					short = info.Short
+					break
+				end
+			end
+			advBtn.Text = ("%s (%s)"):format(short, formatPieceCost(pieceId))
+		end
+	end
 
 	updateGhostPreview()
 end
@@ -930,7 +1477,7 @@ RunService.Heartbeat:Connect(function(dt)
 	end
 	local zone = getPlayerZone()
 	if zone ~= currentZone then
-		applyDockContext(zone)
+		applyDockContext(zone, true)
 	elseif zone == "Quarry" then
 		quarryVeinLbl.Text = nearestVeinRequirement()
 	end
@@ -949,8 +1496,8 @@ end)
 -- 6. Toggleable Trophy Shop, 5-Min Merchant, Trails, Rebirth & Gift Modal ([B])
 local shopModal = Instance.new("Frame")
 shopModal.Name = "ForgeShopModal"
-shopModal.Size = UDim2.fromOffset(680, 360)
-shopModal.Position = UDim2.new(0.5, -340, 0.5, -180)
+shopModal.Size = UDim2.fromOffset(680, 390)
+shopModal.Position = UDim2.new(0.5, -340, 0.5, -195)
 styleCard(shopModal, Color3.fromRGB(255, 200, 65), 12)
 shopModal.Visible = false
 shopModal.Parent = screenGui
@@ -1015,22 +1562,121 @@ trailGoldBtn.MouseButton1Click:Connect(function()
 	showToast(tostring(msg), if ok then Color3.fromRGB(255, 220, 75) else Color3.fromRGB(255, 120, 120))
 end)
 
--- Gift Blueprint Button (Gifts BouncePad to another player in server)
-local giftBtn = makeActionBtn(shopModal, UDim2.fromOffset(310, 34), UDim2.fromOffset(14, 264), "Gift Blueprint to Server Player", Color3.fromRGB(48, 110, 85))
-giftBtn.MouseButton1Click:Connect(function()
-	local targetPlr: Player? = nil
+-- Gift Blueprint picker (cycle target + owned blueprint, then send)
+local giftTargetIdx = 1
+local giftPieceIdx = 1
+local giftTargetBtn = makeActionBtn(shopModal, UDim2.fromOffset(150, 30), UDim2.fromOffset(14, 264), "Target: —", Color3.fromRGB(42, 68, 58))
+local giftPieceBtn = makeActionBtn(shopModal, UDim2.fromOffset(150, 30), UDim2.fromOffset(174, 264), "Piece: —", Color3.fromRGB(42, 68, 58))
+local giftSendBtn = makeActionBtn(shopModal, UDim2.fromOffset(310, 30), UDim2.fromOffset(14, 298), "Send Gift Blueprint", Color3.fromRGB(48, 110, 85))
+
+local function listGiftTargets(): { Player }
+	local list: { Player } = {}
 	for _, p in ipairs(Players:GetPlayers()) do
 		if p ~= player then
-			targetPlr = p
-			break
+			table.insert(list, p)
 		end
 	end
-	if not targetPlr then
+	return list
+end
+
+local function listGiftablePieces(): { string }
+	local list: { string } = {}
+	for pieceId, def in pairs(GameConfig.ObbyPieces) do
+		if type(pieceId) == "string" and type(def) == "table" and def.Unbuyable ~= true then
+			local qty = math.max(0, math.floor(tonumber(player:GetAttribute("Blueprint_" .. pieceId)) or 0))
+			if qty > 0 then
+				table.insert(list, pieceId)
+			end
+		end
+	end
+	table.sort(list)
+	return list
+end
+
+local function refreshGiftPickerLabels()
+	local targets = listGiftTargets()
+	if #targets == 0 then
+		giftTargetIdx = 1
+		giftTargetBtn.Text = "Target: (none)"
+	else
+		if giftTargetIdx > #targets then
+			giftTargetIdx = 1
+		end
+		local t = targets[giftTargetIdx]
+		giftTargetBtn.Text = ("Target: %s"):format(t.DisplayName)
+	end
+
+	local pieces = listGiftablePieces()
+	if #pieces == 0 then
+		giftPieceIdx = 1
+		giftPieceBtn.Text = "Piece: (none owned)"
+	else
+		if giftPieceIdx > #pieces then
+			giftPieceIdx = 1
+		end
+		local pieceId = pieces[giftPieceIdx]
+		local qty = math.max(0, math.floor(tonumber(player:GetAttribute("Blueprint_" .. pieceId)) or 0))
+		giftPieceBtn.Text = ("Piece: %s x%d"):format(pieceId, qty)
+	end
+end
+
+giftTargetBtn.MouseButton1Click:Connect(function()
+	local targets = listGiftTargets()
+	if #targets == 0 then
+		showToast("No other players in server to gift!", Color3.fromRGB(255, 140, 140))
+		refreshGiftPickerLabels()
+		return
+	end
+	giftTargetIdx = (giftTargetIdx % #targets) + 1
+	refreshGiftPickerLabels()
+end)
+
+giftPieceBtn.MouseButton1Click:Connect(function()
+	local pieces = listGiftablePieces()
+	if #pieces == 0 then
+		showToast("Buy a merchant blueprint first to gift.", Color3.fromRGB(255, 140, 140))
+		refreshGiftPickerLabels()
+		return
+	end
+	giftPieceIdx = (giftPieceIdx % #pieces) + 1
+	refreshGiftPickerLabels()
+end)
+
+giftSendBtn.MouseButton1Click:Connect(function()
+	local targets = listGiftTargets()
+	local pieces = listGiftablePieces()
+	if #targets == 0 then
 		showToast("No other players in server to gift!", Color3.fromRGB(255, 140, 140))
 		return
 	end
-	local ok, msg = giftPieceFunc:InvokeServer(targetPlr.UserId, "BouncePad")
+	if #pieces == 0 then
+		showToast("No owned blueprints to gift.", Color3.fromRGB(255, 140, 140))
+		return
+	end
+	if giftTargetIdx > #targets then
+		giftTargetIdx = 1
+	end
+	if giftPieceIdx > #pieces then
+		giftPieceIdx = 1
+	end
+	local targetPlr = targets[giftTargetIdx]
+	local pieceId = pieces[giftPieceIdx]
+	local ok, msg = giftPieceFunc:InvokeServer(targetPlr.UserId, pieceId)
 	showToast(tostring(msg), if ok then Color3.fromRGB(125, 240, 165) else Color3.fromRGB(255, 120, 120))
+	refreshGiftPickerLabels()
+end)
+
+refreshGiftPickerLabels()
+Players.PlayerAdded:Connect(function()
+	task.defer(refreshGiftPickerLabels)
+end)
+Players.PlayerRemoving:Connect(function()
+	task.defer(refreshGiftPickerLabels)
+end)
+player.AttributeChanged:Connect(function(attrName: string)
+	if string.sub(attrName, 1, 10) == "Blueprint_" then
+		refreshGiftPickerLabels()
+	end
 end)
 
 -- Right Column: 5-Minute Rotating Forge Merchant Stock
@@ -1071,26 +1717,40 @@ local function refreshMerchantDisplay()
 	local secs = remaining % 60
 	merchantHeader.Text = ("5-MIN MERCHANT STOCK (Restocks in %d:%02d)"):format(mins, secs)
 
-	local rng = Random.new(rotIdx * 7919 + 101)
-	local pool = table.clone(GameConfig.Merchant.Items)
-	for i = #pool, 2, -1 do
-		local j = rng:NextInteger(1, i)
-		pool[i], pool[j] = pool[j], pool[i]
-	end
+	local soft = if type(GameConfig.SoftLaunch) == "table" then GameConfig.SoftLaunch else nil
+	local showWeeklyStar = soft == nil or soft.ShowWeeklyMerchantStar ~= false
+	local weeklyPiece = tostring(ReplicatedStorage:GetAttribute("WeeklyFeaturedPiece") or "")
+	local pool = GameConfig.GetActiveMerchantCatalog(rotIdx, weeklyPiece)
 
 	for idx = 1, 3 do
 		local item = pool[idx]
-		activeMerchIds[idx] = item.Id
-		merchBtns[idx].Text = ("%s — %d Trophies (Stock: %d)"):format(item.Label, item.TrophyCost, item.BaseStock)
+		if type(item) ~= "table" then
+			activeMerchIds[idx] = nil
+			merchBtns[idx].Text = "—"
+		else
+			activeMerchIds[idx] = item.Id
+			local isWeekly = showWeeklyStar and weeklyPiece ~= "" and tostring(item.Id) == weeklyPiece
+			if isWeekly then
+				merchBtns[idx].Text = ("★ WEEKLY · %s — %d Trophies (Stock: %d)"):format(item.Label, item.TrophyCost, item.BaseStock)
+				merchBtns[idx].BackgroundColor3 = Color3.fromRGB(72, 58, 28)
+				merchBtns[idx].TextColor3 = Color3.fromRGB(255, 220, 120)
+			else
+				merchBtns[idx].Text = ("%s — %d Trophies (Stock: %d)"):format(item.Label, item.TrophyCost, item.BaseStock)
+				merchBtns[idx].BackgroundColor3 = Color3.fromRGB(38, 52, 72)
+				merchBtns[idx].TextColor3 = Color3.fromRGB(235, 245, 255)
+			end
+		end
 	end
 end
 
 -- HUD Refresh Loop
 local function refreshUnifiedHud()
-	local iron = tonumber(player:GetAttribute("Ore_Iron")) or 0
-	local ti = tonumber(player:GetAttribute("Ore_Titanium")) or 0
-	local obs = tonumber(player:GetAttribute("Ore_Obsidian")) or 0
-	oresPill.Text = ("Fe: %d | Ti: %d | Obs: %d"):format(iron, ti, obs)
+	local matParts = {}
+	for _, matId in ipairs(ORE_ORDER) do
+		local qty = tonumber(player:GetAttribute("Ore_" .. matId)) or 0
+		table.insert(matParts, ("%s %d"):format(ORE_SHORT[matId] or matId, qty))
+	end
+	oresPill.Text = table.concat(matParts, " · ")
 
 	local upper = tonumber(player:GetAttribute("Stat_Upper")) or 5
 	local lower = tonumber(player:GetAttribute("Stat_Lower")) or 5
@@ -1139,11 +1799,18 @@ local function refreshUnifiedHud()
 		GameConfig.Rebirth.RequiredTotalStats
 	)
 
-	local pendingT = tonumber(player:GetAttribute("PendingOfflineTrophies")) or 0
+		local pendingT = tonumber(player:GetAttribute("PendingOfflineTrophies")) or 0
 	local pendingI = tonumber(player:GetAttribute("PendingOfflineIron")) or 0
 	local pendingR = tonumber(player:GetAttribute("PendingOfflineRuns")) or 0
+	local pendingM = tonumber(player:GetAttribute("PendingOfflineMutations")) or 0
 	if pendingT > 0 then
-		offlineText.Text = ("WELCOME BACK! While offline, %d visitors ran your obby: +%d Trophies & +%d Iron!"):format(pendingR, pendingT, pendingI)
+		local grew = if pendingM > 0 then (" Lane grew: %d pieces mutated overnight!"):format(pendingM) else ""
+		offlineText.Text = ("WELCOME BACK! %d visitors ran your obby: +%d Trophies & +%d Iron.%s"):format(
+			pendingR,
+			pendingT,
+			pendingI,
+			grew
+		)
 		offlineBanner.Visible = true
 	else
 		offlineBanner.Visible = false
@@ -1158,7 +1825,7 @@ for _, attr in ipairs({
 	"Equip_AnvilDumbbells", "Equip_PistonSquatRack", "Equip_TurbineTreadmill",
 	"Ability_HeavyPush", "Ability_HighJump", "Ability_AirDash",
 	"Upgrade_PickaxeTier", "Upgrade_GymTier", "Upgrade_ObbyCapTier",
-	"PendingOfflineTrophies", "PendingOfflineIron", "PendingOfflineRuns",
+	"PendingOfflineTrophies", "PendingOfflineIron", "PendingOfflineRuns", "PendingOfflineMutations",
 }) do
 	player:GetAttributeChangedSignal(attr):Connect(refreshUnifiedHud)
 end
@@ -1237,7 +1904,21 @@ local function triggerAirDash()
 		local look = root.CFrame.LookVector
 		local dir = Vector3.new(look.X, 0, look.Z)
 		dir = if dir.Magnitude > 0.01 then dir.Unit else Vector3.new(0, 0, -1)
-		root.AssemblyLinearVelocity = dir * 85 + Vector3.new(0, 18, 0)
+		local hasChrono = player:GetAttribute("Relic_ChronoBoots") == true
+		local dashSpeed = if hasChrono then 112 else 85
+		local dashLift = if hasChrono then 26 else 18
+		root.AssemblyLinearVelocity = dir * dashSpeed + Vector3.new(0, dashLift, 0)
+		if hasChrono then
+			local trail = root:FindFirstChild("ChronoDashTrail") :: Trail?
+			if trail then
+				trail.Enabled = true
+				task.delay(0.45, function()
+					if trail.Parent then
+						trail.Enabled = false
+					end
+				end)
+			end
+		end
 		abilityEvent:FireServer("AirDash")
 	end
 end
@@ -1252,8 +1933,51 @@ btnPush.MouseButton1Click:Connect(triggerHeavyPush)
 btnJump.MouseButton1Click:Connect(triggerHighJump)
 btnDash.MouseButton1Click:Connect(triggerAirDash)
 
+local function ensureChronoTrail(character: Model)
+	local root = character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not root then
+		return
+	end
+	local existing = root:FindFirstChild("ChronoDashTrail")
+	if existing then
+		existing:Destroy()
+	end
+	if player:GetAttribute("Relic_ChronoBoots") ~= true then
+		return
+	end
+	local a0 = root:FindFirstChild("ChronoAtt0") :: Attachment?
+	local a1 = root:FindFirstChild("ChronoAtt1") :: Attachment?
+	if not a0 then
+		a0 = Instance.new("Attachment")
+		a0.Name = "ChronoAtt0"
+		a0.Position = Vector3.new(-0.6, -1, 0)
+		a0.Parent = root
+	end
+	if not a1 then
+		a1 = Instance.new("Attachment")
+		a1.Name = "ChronoAtt1"
+		a1.Position = Vector3.new(0.6, -1, 0)
+		a1.Parent = root
+	end
+	local trail = Instance.new("Trail")
+	trail.Name = "ChronoDashTrail"
+	trail.Attachment0 = a0
+	trail.Attachment1 = a1
+	trail.Color = ColorSequence.new(Color3.fromRGB(90, 220, 255), Color3.fromRGB(180, 120, 255))
+	trail.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.15),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	trail.Lifetime = 0.35
+	trail.MinLength = 0.1
+	trail.FaceCamera = true
+	trail.Enabled = false
+	trail.Parent = root
+end
+
 local function bindCharacter(character: Model)
 	airDashUsedInJump = false
+	task.defer(ensureChronoTrail, character)
 	local hum = character:WaitForChild("Humanoid") :: Humanoid
 	hum.StateChanged:Connect(function(_, newState)
 		if newState == Enum.HumanoidStateType.Landed or newState == Enum.HumanoidStateType.Running then
@@ -1265,6 +1989,11 @@ if player.Character then
 	bindCharacter(player.Character)
 end
 player.CharacterAdded:Connect(bindCharacter)
+player:GetAttributeChangedSignal("Relic_ChronoBoots"):Connect(function()
+	if player.Character then
+		ensureChronoTrail(player.Character)
+	end
+end)
 
 UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
 	if gameProcessed then
@@ -1301,28 +2030,26 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 	elseif input.KeyCode == Enum.KeyCode.G and lastVisitedOwnerId then
 		local ok, msg = likeFunc:InvokeServer(lastVisitedOwnerId)
 		showToast(tostring(msg), if ok then Color3.fromRGB(125, 240, 165) else Color3.fromRGB(255, 120, 120))
-	elseif input.KeyCode == Enum.KeyCode.Two then
-		doTrainUpper()
-	elseif input.KeyCode == Enum.KeyCode.Four then
-		doTrainLower()
-	elseif input.KeyCode == Enum.KeyCode.Six then
-		doTrainCardio()
-	elseif input.KeyCode == Enum.KeyCode.Three then
-		doCraftSquat()
-	elseif input.KeyCode == Enum.KeyCode.Five then
-		doCraftTread()
 	end
+	-- Gym hotkeys 1–6 owned solely by GymClient (avoid double craft/train fires)
 end)
 
 feedbackEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any, arg3: any, arg4: any, arg5: any)
 	if kind == "RunStarted" then
 		activeRunStart = os.clock()
+		runCard.Visible = false
 		destroyGhost()
 		local ownerId = tonumber(arg3)
+		lastRunOwnerId = ownerId or player.UserId
+		lastRunOwnerName = tostring(arg2 or player.DisplayName)
 		if ownerId and ownerId ~= player.UserId then
 			lastVisitedOwnerId = ownerId
 			lastVisitedOwnerName = tostring(arg2 or "Player")
 			btnLike.Text = keyLabel("G", ("Upvote %s"):format(lastVisitedOwnerName))
+			local ownerPlr = Players:GetPlayerByUserId(ownerId)
+			lastRunPb = if ownerPlr then tonumber(ownerPlr:GetAttribute("VerifiedBestTime")) else nil
+		else
+			lastRunPb = tonumber(player:GetAttribute("VerifiedBestTime")) or tonumber(player:GetAttribute("BestTime"))
 		end
 		showToast(("Run Started on %s's Obby (%d pieces)!"):format(tostring(arg2 or "Your"), tonumber(arg1) or 0), Color3.fromRGB(110, 235, 145))
 	elseif kind == "CheckpointCleared" then
@@ -1335,9 +2062,9 @@ feedbackEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any,
 		local visitedOwner = arg3
 		local runTime = tonumber(arg4) or 0
 		local isRecord = arg5 == true
-		local recordTag = if isRecord then " [NEW RECORD +2!]" else ""
-		local suffix = if type(visitedOwner) == "string" then (" (%s's Course)"):format(visitedOwner) else ""
-		showToast(("COMPLETE in %.2fs%s! +%d Trophies (Total: %d)"):format(runTime, recordTag, reward, totalTrophies), Color3.fromRGB(255, 220, 75))
+		local ownerLabel = if type(visitedOwner) == "string" then visitedOwner else lastRunOwnerName
+		showEndOfRunCard(runTime, reward, totalTrophies, isRecord, ownerLabel)
+		showToast(("COMPLETE in %.2fs! +%d Trophies"):format(runTime, reward), Color3.fromRGB(255, 220, 75))
 	elseif kind == "CreatorRoyalty" then
 		showToast(("+%d Creator Trophy! %s beat your obby!"):format(tonumber(arg1) or 1, tostring(arg2 or "A player")), Color3.fromRGB(255, 200, 95))
 	elseif kind == "NpcRoyalty" then
