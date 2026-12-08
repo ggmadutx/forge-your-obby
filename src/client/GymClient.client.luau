@@ -64,6 +64,20 @@ trainingFeedbackEvent.OnClientEvent:Connect(function(kindOrMessage: any, extra1:
 		return
 	end
 
+	if kindOrMessage == "RustCleared" then
+		notify("Rust shaken off — gym warm-up complete!", Color3.fromRGB(140, 230, 160))
+		return
+	end
+
+	if kindOrMessage == "RustTick" then
+		local stacks = tonumber(extra1) or 0
+		local left = tonumber(extra2) or 0
+		if stacks > 0 and left > 0 then
+			notify(("Warming up… %d gym rep%s left to clear rust."):format(left, if left == 1 then "" else "s"), Color3.fromRGB(220, 200, 150))
+		end
+		return
+	end
+
 	if kindOrMessage == "AbilityUnlocked" then
 		local abilityName = tostring(extra1 or "Ability")
 		local statInfo = if extra2 ~= nil then (" (" .. tostring(extra2) .. ")") else ""

@@ -25,6 +25,19 @@ gui.ResetOnSpawn = false
 gui.IgnoreGuiInset = true
 gui.Parent = PlayerGui
 
+local scrim = Instance.new("TextButton")
+scrim.Name = "StoreScrim"
+scrim.Size = UDim2.fromScale(1, 1)
+scrim.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+scrim.BackgroundTransparency = 0.45
+scrim.BorderSizePixel = 0
+scrim.Text = ""
+scrim.AutoButtonColor = false
+scrim.Visible = false
+scrim.ZIndex = 15
+scrim.Modal = false
+scrim.Parent = gui
+
 local modal = Instance.new("Frame")
 modal.Name = "ModalFrame"
 modal.Size = if IS_TOUCH then UDim2.new(1, -24, 1, -(MOBILE_CONTROL_CLEARANCE + 72)) else UDim2.fromOffset(640, 420)
@@ -33,7 +46,24 @@ modal.AnchorPoint = if IS_TOUCH then Vector2.new(0.5, 0) else Vector2.new(0.5, 0
 modal.BackgroundColor3 = Color3.fromRGB(18, 22, 32)
 modal.BackgroundTransparency = 0.06
 modal.Visible = false
+modal.Active = true
+modal.ZIndex = 20
 modal.Parent = gui
+
+local function setStoreOpen(open: boolean)
+	modal.Visible = open
+	scrim.Visible = open
+	-- Modal=true frees mouse from LockCenter / shift-lock while shopping
+	scrim.Modal = open
+	modal.Modal = open
+	UserInputService.MouseIconEnabled = true
+	if open then
+		-- Ensure camera scripts don't keep a locked mouse after the click that opened the shop
+		pcall(function()
+			UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+		end)
+	end
+end
 
 local corner = Instance.new("UICorner")
 corner.CornerRadius = UDim.new(0, 14)
@@ -71,7 +101,10 @@ closeCorner.Parent = closeBtn
 modal.ZIndex = 20
 
 closeBtn.MouseButton1Click:Connect(function()
-	modal.Visible = false
+	setStoreOpen(false)
+end)
+scrim.MouseButton1Click:Connect(function()
+	setStoreOpen(false)
 end)
 
 -- Touch open affordance (keyboard users still use H)
@@ -90,7 +123,7 @@ if IS_TOUCH then
 	openCorner.CornerRadius = UDim.new(0, 8)
 	openCorner.Parent = openStoreBtn
 	openStoreBtn.MouseButton1Click:Connect(function()
-		modal.Visible = not modal.Visible
+		setStoreOpen(not modal.Visible)
 	end)
 end
 
@@ -518,8 +551,9 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 		return
 	end
 	if input.KeyCode == Enum.KeyCode.H then
-		modal.Visible = not modal.Visible
-		if modal.Visible then
+		local open = not modal.Visible
+		setStoreOpen(open)
+		if open then
 			refreshQueueStatus()
 		end
 	end

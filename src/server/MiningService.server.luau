@@ -191,7 +191,11 @@ mineEvent.OnServerEvent:Connect(function(player: Player, nodeId: any)
 		return
 	end
 
-	local damage = math.floor(GameConfig.Mining.BaseDamage + profile.Stats.Upper * GameConfig.Mining.UpperDamageScale)
+	local rustMult = DataManager.GetMineDamageMultiplier(player)
+	local damage = math.max(
+		1,
+		math.floor((GameConfig.Mining.BaseDamage + profile.Stats.Upper * GameConfig.Mining.UpperDamageScale) * rustMult)
+	)
 	node.HP = math.max(0, node.HP - damage)
 	node.Instance:SetAttribute("HP", node.HP)
 

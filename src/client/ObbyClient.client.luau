@@ -7,6 +7,7 @@ local UserInputService = game:GetService("UserInputService")
 
 local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
 local PieceSpecs = require(ReplicatedStorage.Shared.PieceSpecs)
+local LanePath = require(ReplicatedStorage.Shared.LanePath)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 
 local player = Players.LocalPlayer
@@ -46,6 +47,9 @@ local airDashUsedInJump = false
 local activeRunStart: number? = nil
 local lastVisitedOwnerId: number? = nil
 local lastVisitedOwnerName: string? = nil
+local destroyGhost: () -> ()
+local updateGhostPreview: () -> ()
+local selectedTurn: string = "Forward"
 
 local ORE_SHORT: { [string]: string } = {
 	Iron = "Fe",
@@ -314,33 +318,92 @@ toastBus.Event:Connect(function(msg: any, col: any)
 	showToast(tostring(msg), if typeof(col) == "Color3" then col else nil)
 end)
 
--- 4. Welcome-Back Offline Progress Banner
+-- 4. Welcome-Back Offline Progress Banner (hero when lane grew)
 local offlineBanner = Instance.new("Frame")
 offlineBanner.Name = "OfflineRewardBanner"
-offlineBanner.Size = UDim2.fromOffset(460, 64)
-offlineBanner.Position = UDim2.new(0.5, -230, 0, 120)
+offlineBanner.Size = UDim2.fromOffset(500, 72)
+offlineBanner.Position = UDim2.new(0.5, -250, 0, 118)
 styleCard(offlineBanner, Color3.fromRGB(255, 215, 70), 10)
 offlineBanner.Visible = false
 offlineBanner.Parent = screenGui
 
+local offlineTitle = Instance.new("TextLabel")
+offlineTitle.Name = "OfflineTitle"
+offlineTitle.Size = UDim2.new(1, -140, 0, 20)
+offlineTitle.Position = UDim2.fromOffset(12, 6)
+offlineTitle.BackgroundTransparency = 1
+offlineTitle.Font = Enum.Font.GothamBlack
+offlineTitle.TextSize = 14
+offlineTitle.TextXAlignment = Enum.TextXAlignment.Left
+offlineTitle.TextColor3 = Color3.fromRGB(255, 230, 120)
+offlineTitle.Text = "WELCOME BACK"
+offlineTitle.Parent = offlineBanner
+
 local offlineText = Instance.new("TextLabel")
-offlineText.Size = UDim2.new(1, -135, 1, -8)
-offlineText.Position = UDim2.fromOffset(12, 4)
+offlineText.Size = UDim2.new(1, -140, 1, -28)
+offlineText.Position = UDim2.fromOffset(12, 26)
 offlineText.BackgroundTransparency = 1
 offlineText.Font = Enum.Font.GothamBold
 offlineText.TextSize = 12
 offlineText.TextWrapped = true
 offlineText.TextXAlignment = Enum.TextXAlignment.Left
+offlineText.TextYAlignment = Enum.TextYAlignment.Top
 offlineText.TextColor3 = Color3.fromRGB(245, 248, 255)
 offlineText.Parent = offlineBanner
 
-local claimOfflineBtn = makeActionBtn(offlineBanner, UDim2.fromOffset(110, 40), UDim2.new(1, -120, 0.5, -20), "CLAIM REWARD", Color3.fromRGB(70, 200, 115), Color3.fromRGB(16, 24, 18))
+local claimOfflineBtn = makeActionBtn(offlineBanner, UDim2.fromOffset(118, 44), UDim2.new(1, -128, 0.5, -22), "CLAIM", Color3.fromRGB(70, 200, 115), Color3.fromRGB(16, 24, 18))
 claimOfflineBtn.MouseButton1Click:Connect(function()
 	local ok, msg = claimOfflineFunc:InvokeServer()
 	showToast(tostring(msg), if ok then Color3.fromRGB(255, 220, 80) else Color3.fromRGB(255, 120, 120))
 	if ok then
 		offlineBanner.Visible = false
+		-- Mutation claims also fire FirstLaneGrew / LaneGrewClaimed → teleport + juice
 	end
+end)
+
+-- Warm-up rust: temporary sluggish mine/train after long absence (stats never deleted)
+local rustBanner = Instance.new("Frame")
+rustBanner.Name = "RustWarmupBanner"
+rustBanner.Size = UDim2.fromOffset(500, 56)
+rustBanner.Position = UDim2.new(0.5, -250, 0, 208)
+styleCard(rustBanner, Color3.fromRGB(160, 140, 100), 10)
+rustBanner.Visible = false
+rustBanner.Parent = screenGui
+
+local rustText = Instance.new("TextLabel")
+rustText.Size = UDim2.new(1, -16, 1, -8)
+rustText.Position = UDim2.fromOffset(8, 4)
+rustText.BackgroundTransparency = 1
+rustText.Font = Enum.Font.GothamBold
+rustText.TextSize = 12
+rustText.TextWrapped = true
+rustText.TextXAlignment = Enum.TextXAlignment.Left
+rustText.TextColor3 = Color3.fromRGB(255, 240, 210)
+rustText.Text = ""
+rustText.Parent = rustBanner
+
+local function refreshRustBanner()
+	local stacks = math.max(0, math.floor(tonumber(player:GetAttribute("RustStacks")) or 0))
+	local repsLeft = math.max(0, math.floor(tonumber(player:GetAttribute("RustRepsLeft")) or 0))
+	if stacks <= 0 then
+		rustBanner.Visible = false
+		return
+	end
+	-- Sit under offline banner when both show
+	local offlineUp = offlineBanner.Visible
+	rustBanner.Position = UDim2.new(0.5, -250, 0, if offlineUp then 208 else 118)
+	rustText.Text = ("You're rusty (x%d) — mining hits softer until you warm up.\nTrain %d gym rep%s or clear your own lane to shake it off."):format(
+		stacks,
+		math.max(1, repsLeft),
+		if repsLeft == 1 then "" else "s"
+	)
+	rustBanner.Visible = true
+end
+
+player:GetAttributeChangedSignal("RustStacks"):Connect(refreshRustBanner)
+player:GetAttributeChangedSignal("RustRepsLeft"):Connect(refreshRustBanner)
+player:GetAttributeChangedSignal("PendingOfflineTrophies"):Connect(function()
+	task.defer(refreshRustBanner)
 end)
 
 -- Soft-launch: Studio-only style publish reminder when catalog Ids are still placeholders
@@ -429,8 +492,8 @@ local lastRunPb: number? = nil
 
 local runCard = Instance.new("Frame")
 runCard.Name = "EndOfRunCard"
-runCard.Size = UDim2.fromOffset(340, 168)
-runCard.Position = UDim2.new(0.5, -170, 0.5, -84)
+runCard.Size = UDim2.fromOffset(360, 188)
+runCard.Position = UDim2.new(0.5, -180, 0.5, -94)
 styleCard(runCard, Color3.fromRGB(255, 210, 80), 12)
 runCard.Visible = false
 runCard.Parent = screenGui
@@ -447,7 +510,7 @@ runCardTitle.Text = "COURSE CLEAR"
 runCardTitle.Parent = runCard
 
 local runCardBody = Instance.new("TextLabel")
-runCardBody.Size = UDim2.new(1, -24, 0, 72)
+runCardBody.Size = UDim2.new(1, -24, 0, 84)
 runCardBody.Position = UDim2.fromOffset(12, 42)
 runCardBody.BackgroundTransparency = 1
 runCardBody.Font = Enum.Font.GothamBold
@@ -459,9 +522,21 @@ runCardBody.TextColor3 = Color3.fromRGB(230, 236, 248)
 runCardBody.Text = ""
 runCardBody.Parent = runCard
 
-local runCardRetry = makeActionBtn(runCard, UDim2.fromOffset(150, 36), UDim2.new(0, 12, 1, -48), "RETRY", Color3.fromRGB(70, 200, 115), Color3.fromRGB(16, 24, 18))
-local runCardClose = makeActionBtn(runCard, UDim2.fromOffset(150, 36), UDim2.new(1, -162, 1, -48), "CLOSE", Color3.fromRGB(60, 70, 90), Color3.fromRGB(230, 236, 248))
+local runCardFirstClear = false
+local runCardRetry = makeActionBtn(runCard, UDim2.fromOffset(160, 36), UDim2.new(0, 12, 1, -48), "RETRY", Color3.fromRGB(70, 200, 115), Color3.fromRGB(16, 24, 18))
+local runCardClose = makeActionBtn(runCard, UDim2.fromOffset(160, 36), UDim2.new(1, -172, 1, -48), "CLOSE", Color3.fromRGB(60, 70, 90), Color3.fromRGB(230, 236, 248))
 runCardClose.MouseButton1Click:Connect(function()
+	if runCardFirstClear then
+		runCard.Visible = false
+		local quarry = GameConfig.ObbyLayout and GameConfig.ObbyLayout.QuarryCenter
+		local char = player.Character
+		local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if root and typeof(quarry) == "Vector3" then
+			root.CFrame = CFrame.new(quarry + Vector3.new(0, 8, 0))
+			showToast("Ember Quarry — mine a glowing vein!", Color3.fromRGB(255, 170, 90))
+		end
+		return
+	end
 	runCard.Visible = false
 end)
 
@@ -596,24 +671,53 @@ local function refreshLaneBrowser()
 	end
 end
 
-local function showEndOfRunCard(runTime: number, reward: number, totalTrophies: number, isRecord: boolean, ownerLabel: string?)
+local function showEndOfRunCard(
+	runTime: number,
+	reward: number,
+	totalTrophies: number,
+	isRecord: boolean,
+	ownerLabel: string?,
+	firstClearBonus: number?
+)
+	local starter = math.max(0, math.floor(tonumber(firstClearBonus) or 0))
+	runCardFirstClear = starter > 0
 	local pbLine = ""
 	local prevPb = lastRunPb
 	if isRecord then
 		pbLine = "\nNEW PERSONAL / VERIFIED RECORD!"
-	elseif prevPb and prevPb > 0 then
+	elseif prevPb and prevPb > 0 and not runCardFirstClear then
 		local delta = runTime - prevPb
 		pbLine = ("\nPB delta: %+.2fs (best %.2fs)"):format(delta, prevPb)
 	end
 	local courseLine = if ownerLabel and ownerLabel ~= "" then ("\nCourse: %s"):format(ownerLabel) else ""
-	runCardTitle.Text = if isRecord then "NEW RECORD!" else "COURSE CLEAR"
-	runCardBody.Text = ("Time: %.2fs\nReward: +%d Trophies (bag %d)%s%s\nTap Retry to race again."):format(
-		runTime,
-		reward,
-		totalTrophies,
-		pbLine,
-		courseLine
-	)
+	if runCardFirstClear then
+		runCardTitle.Text = "FIRST CLEAR!"
+		runCardTitle.TextColor3 = Color3.fromRGB(255, 235, 120)
+		runCardBody.Text = ("Time: %.2fs\nClear reward: +%d Trophies\nSTARTER BONUS: +%d Trophies\nBag: %d Trophies\nNext: mine ore at Ember Quarry!"):format(
+			runTime,
+			reward,
+			starter,
+			totalTrophies
+		)
+		runCardClose.Text = "GO MINE"
+		runCardClose.BackgroundColor3 = Color3.fromRGB(255, 155, 70)
+		runCardClose.TextColor3 = Color3.fromRGB(24, 18, 12)
+		runCardRetry.Text = "RUN AGAIN"
+	else
+		runCardTitle.Text = if isRecord then "NEW RECORD!" else "COURSE CLEAR"
+		runCardTitle.TextColor3 = Color3.fromRGB(255, 230, 120)
+		runCardBody.Text = ("Time: %.2fs\nReward: +%d Trophies (bag %d)%s%s\nTap Retry to race again."):format(
+			runTime,
+			reward,
+			totalTrophies,
+			pbLine,
+			courseLine
+		)
+		runCardClose.Text = "CLOSE"
+		runCardClose.BackgroundColor3 = Color3.fromRGB(60, 70, 90)
+		runCardClose.TextColor3 = Color3.fromRGB(230, 236, 248)
+		runCardRetry.Text = "RETRY"
+	end
 	runCard.Visible = true
 end
 
@@ -635,8 +739,6 @@ local GHOST_BAD = Color3.fromRGB(235, 85, 85)
 local GHOST_SPECS = PieceSpecs
 
 local layoutCfg = if type(GameConfig.ObbyLayout) == "table" then GameConfig.ObbyLayout else nil
-local PIECE_SPACING_Z = if layoutCfg then (tonumber(layoutCfg.PieceSpacingZ) or 16) else 16
-local LANE_RUN_SIGN = GameConfig.GetLaneRunSign()
 local ZONE_HALF = if layoutCfg then (tonumber(layoutCfg.ZoneHalfExtent) or 30) else 30
 local QUARRY_CENTER = if layoutCfg and typeof(layoutCfg.QuarryCenter) == "Vector3" then layoutCfg.QuarryCenter else Vector3.new(-110, 0, -40)
 local GYM_CENTER = if layoutCfg and typeof(layoutCfg.GymCenter) == "Vector3" then layoutCfg.GymCenter else Vector3.new(110, 0, -40)
@@ -851,6 +953,36 @@ btnTemplates.MouseButton1Click:Connect(function()
 	templateModal.Visible = true
 end)
 local btnPreview = makeDockBtn("Preview Off", Color3.fromRGB(70, 88, 120))
+local btnTurn = makeDockBtn(keyLabel("R", "Turn Fwd"), Color3.fromRGB(55, 78, 110))
+
+local function refreshTurnButton()
+	local short = if selectedTurn == "Forward"
+		then "Fwd"
+		elseif selectedTurn == "Left"
+		then "Left"
+		elseif selectedTurn == "Right"
+		then "Right"
+		elseif selectedTurn == "Up"
+		then "Up"
+		else "Down"
+	btnTurn.Text = keyLabel("R", "Turn " .. short)
+	btnTurn.BackgroundColor3 = if selectedTurn == "Forward"
+		then Color3.fromRGB(55, 78, 110)
+		elseif selectedTurn == "Up" or selectedTurn == "Down"
+		then Color3.fromRGB(70, 95, 140)
+		else Color3.fromRGB(85, 70, 120)
+end
+
+local function cycleTurn()
+	selectedTurn = LanePath.NextTurnAfter(LanePath.NormalizeTurn(selectedTurn))
+	refreshTurnButton()
+	if updateGhostPreview then
+		updateGhostPreview()
+	end
+	showToast(("Next piece: %s"):format(selectedTurn), Color3.fromRGB(170, 210, 255))
+end
+btnTurn.MouseButton1Click:Connect(cycleTurn)
+refreshTurnButton()
 
 local b1 = makeDockBtn(keyLabel("Z", "Stone"), Color3.fromRGB(42, 48, 62))
 local b2 = makeDockBtn(keyLabel("X", "Gate"), Color3.fromRGB(42, 48, 62))
@@ -924,31 +1056,57 @@ local btnUpper = btnTrainUpper
 local btnLower = btnTrainLower
 local btnCardio = btnTrainCardio
 
+local function setTrophyShopOpen(open: boolean)
+	local forgeShop = screenGui:FindFirstChild("ForgeShopModal")
+	if not (forgeShop and forgeShop:IsA("GuiObject")) then
+		return
+	end
+	forgeShop.Visible = open
+	local scrim = screenGui:FindFirstChild("ForgeShopScrim")
+	if scrim and scrim:IsA("GuiObject") then
+		scrim.Visible = open
+		if scrim:IsA("GuiButton") then
+			(scrim :: GuiButton).Modal = open
+		end
+	end
+	forgeShop.Modal = open
+	UserInputService.MouseIconEnabled = true
+	if open then
+		pcall(function()
+			UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+		end)
+	end
+end
+
 local function openForgeStock()
 	local shopGui = playerGui:FindFirstChild("ShopAndForgeModalGui")
 	local modal = shopGui and shopGui:FindFirstChild("ModalFrame")
 	if modal and modal:IsA("GuiObject") then
+		-- Prefer the dedicated store UI's open path (sets Modal / frees mouse)
 		modal.Visible = true
+		local scrim = shopGui:FindFirstChild("StoreScrim")
+		if scrim and scrim:IsA("GuiButton") then
+			scrim.Visible = true
+			scrim.Modal = true
+		end
+		modal.Modal = true
+		UserInputService.MouseIconEnabled = true
+		pcall(function()
+			UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+		end)
 		return
 	end
-	-- fallback: unified trophy shop
-	local forgeShop = screenGui:FindFirstChild("ForgeShopModal")
-	if forgeShop and forgeShop:IsA("GuiObject") then
-		forgeShop.Visible = true
-	end
+	setTrophyShopOpen(true)
 end
 
 btnForgeStock.MouseButton1Click:Connect(openForgeStock)
-
-local destroyGhost: () -> ()
-local updateGhostPreview: () -> ()
 
 local function tryPlace(pieceType: string)
 	previewPieceType = pieceType
 	buildPreviewMode = true
 	btnPreview.Text = "Preview On"
 	btnPreview.BackgroundColor3 = Color3.fromRGB(60, 140, 95)
-	local ok, msg = placeFunc:InvokeServer(pieceType)
+	local ok, msg = placeFunc:InvokeServer(pieceType, selectedTurn)
 	showToast(tostring(msg), if ok then Color3.fromRGB(130, 240, 165) else Color3.fromRGB(255, 120, 120))
 	updateGhostPreview()
 end
@@ -1043,9 +1201,24 @@ updateGhostPreview = function()
 		destroyGhost()
 		return
 	end
-	local nextIndex = (tonumber(player:GetAttribute("ObbyCount")) or 0) + 1
-	local pos = pad.Position + Vector3.new(0, spec.YOffset, LANE_RUN_SIGN * nextIndex * PIECE_SPACING_Z)
+	local tipX = tonumber(player:GetAttribute("LaneTipX"))
+	local tipY = tonumber(player:GetAttribute("LaneTipY"))
+	local tipZ = tonumber(player:GetAttribute("LaneTipZ"))
+	local facingAttr = tostring(player:GetAttribute("LaneFacing") or "")
+	local tip = if tipX and tipY and tipZ
+		then Vector3.new(tipX, tipY, tipZ)
+		else pad.Position
+	local facing = if facingAttr == "N" or facingAttr == "E" or facingAttr == "S" or facingAttr == "W"
+		then facingAttr
+		else LanePath.DefaultFacing()
+	local turn = LanePath.NormalizeTurn(selectedTurn)
+	local nextTip, nextFacing = LanePath.Step(tip, facing :: any, turn)
+	local inPlot = LanePath.IsTipInPlot(pad.Position, nextTip)
 	local ok, missing = canPreviewPlace(pieceType)
+	if not inPlot then
+		ok = false
+		missing = "Outside plot"
+	end
 	local color = if ok then GHOST_OK else GHOST_BAD
 
 	if not ghostPart then
@@ -1063,7 +1236,7 @@ updateGhostPreview = function()
 
 		local bb = Instance.new("BillboardGui")
 		bb.Name = "GhostReq"
-		bb.Size = UDim2.fromOffset(160, 36)
+		bb.Size = UDim2.fromOffset(180, 40)
 		bb.StudsOffset = Vector3.new(0, spec.Size.Y * 0.5 + 2, 0)
 		bb.AlwaysOnTop = true
 		bb.MaxDistance = 55
@@ -1086,7 +1259,7 @@ updateGhostPreview = function()
 
 	local part = ghostPart :: BasePart
 	part.Size = spec.Size
-	part.Position = pos
+	part.CFrame = LanePath.PieceWorldCFrame(nextTip, nextFacing :: any, pieceType)
 	part.Color = color
 	part.Transparency = 0.55
 
@@ -1097,11 +1270,11 @@ updateGhostPreview = function()
 		local def = GameConfig.ObbyPieces[pieceType]
 		local label = if def and type(def.Label) == "string" then def.Label else pieceType
 		if ok then
-			ghostReqLabel.Text = ("%s · Ready"):format(label)
+			ghostReqLabel.Text = ("%s · %s · Ready"):format(label, turn)
 			ghostReqLabel.TextColor3 = Color3.fromRGB(180, 255, 210)
 			ghostReqLabel.Visible = buildPreviewMode
 		else
-			ghostReqLabel.Text = ("%s · %s"):format(label, missing)
+			ghostReqLabel.Text = ("%s · %s · %s"):format(label, turn, missing)
 			ghostReqLabel.TextColor3 = Color3.fromRGB(255, 200, 200)
 			ghostReqLabel.Visible = true
 		end
@@ -1191,7 +1364,7 @@ end
 
 local quarryWidgets: { GuiObject } = { quarryPickLbl, quarryVeinLbl, btnForgeStock }
 local gymWidgets: { GuiObject } = { btnTrainUpper, btnTrainLower, btnTrainCardio, btnCraftSquat, btnCraftTread }
-local buildWidgets: { GuiObject } = { b1, b2, b3, b4, b5, b6, advancedScroll, bClear, btnPreview }
+local buildWidgets: { GuiObject } = { b1, b2, b3, b4, b5, b6, advancedScroll, bClear, btnPreview, btnTurn }
 local abilityWidgets: { GuiObject } = { btnPush, btnJump, btnDash }
 local laneWidgets: { GuiObject } = { btnLike, btnBrowseLanes, btnTemplates, b7 }
 
@@ -1265,6 +1438,13 @@ end)
 
 local weeklyPill = makeTopStat("WeeklyPill", 180, Color3.fromRGB(210, 180, 255))
 local function refreshWeeklyPill()
+	local ftueStep = math.max(0, math.floor(tonumber(player:GetAttribute("FtueStep")) or 0))
+	-- Hide live-ops chrome until the first-session teach path is done
+	if ftueStep < 5 then
+		weeklyPill.Visible = false
+		return
+	end
+	weeklyPill.Visible = true
 	local label = tostring(ReplicatedStorage:GetAttribute("WeeklyThemeLabel") or "")
 	local piece = tostring(ReplicatedStorage:GetAttribute("WeeklyFeaturedPiece") or "")
 	if label ~= "" then
@@ -1311,6 +1491,11 @@ local function applyDockContext(zone: string, announce: boolean?)
 			setVisibleMany(laneWidgets, true)
 		else
 			setVisibleMany(buildWidgets, true)
+			-- First session: keep advanced catalog tucked away until FTUE finishes
+			local ftueStep = math.max(0, math.floor(tonumber(player:GetAttribute("FtueStep")) or 0))
+			if ftueStep < 5 then
+				advancedScroll.Visible = false
+			end
 		end
 	end
 
@@ -1343,6 +1528,10 @@ btnTabLane.MouseButton1Click:Connect(function()
 end)
 paintTab("Build")
 applyDockContext("Plaza")
+player:GetAttributeChangedSignal("FtueStep"):Connect(function()
+	refreshWeeklyPill()
+	applyDockContext(currentZone)
+end)
 
 local function doTrainUpper()
 	if player:GetAttribute("Equip_AnvilDumbbells") == true then
@@ -1522,12 +1711,27 @@ RunService.Heartbeat:Connect(function(dt)
 end)
 
 -- 6. Toggleable Trophy Shop, 5-Min Merchant, Trails, Rebirth & Gift Modal ([B])
+local shopScrim = Instance.new("TextButton")
+shopScrim.Name = "ForgeShopScrim"
+shopScrim.Size = UDim2.fromScale(1, 1)
+shopScrim.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+shopScrim.BackgroundTransparency = 0.45
+shopScrim.BorderSizePixel = 0
+shopScrim.Text = ""
+shopScrim.AutoButtonColor = false
+shopScrim.Visible = false
+shopScrim.ZIndex = 8
+shopScrim.Modal = false
+shopScrim.Parent = screenGui
+
 local shopModal = Instance.new("Frame")
 shopModal.Name = "ForgeShopModal"
 shopModal.Size = UDim2.fromOffset(680, 390)
 shopModal.Position = UDim2.new(0.5, -340, 0.5, -195)
 styleCard(shopModal, Color3.fromRGB(255, 200, 65), 12)
 shopModal.Visible = false
+shopModal.Active = true
+shopModal.ZIndex = 10
 shopModal.Parent = screenGui
 
 local shopHeader = Instance.new("TextLabel")
@@ -1543,10 +1747,13 @@ shopHeader.Parent = shopModal
 
 local closeShopBtn = makeActionBtn(shopModal, UDim2.fromOffset(if IS_TOUCH then 88 else 70, if IS_TOUCH then 44 else 26), UDim2.new(1, if IS_TOUCH then -100 else -82, 0, 10), keyLabel("B", "CLOSE"), Color3.fromRGB(130, 48, 48))
 closeShopBtn.MouseButton1Click:Connect(function()
-	shopModal.Visible = false
+	setTrophyShopOpen(false)
+end)
+shopScrim.MouseButton1Click:Connect(function()
+	setTrophyShopOpen(false)
 end)
 shopToggleBtn.MouseButton1Click:Connect(function()
-	shopModal.Visible = not shopModal.Visible
+	setTrophyShopOpen(not shopModal.Visible)
 end)
 
 -- Left Column: Permanent Trophy Upgrades + Rebirth
@@ -1791,12 +1998,9 @@ local function refreshUnifiedHud()
 		table.insert(mutParts, ("%s %d"):format(if qty > 0 then label else short, qty))
 	end
 	mutatedPill.Text = ("MUT BAG: %s"):format(table.concat(mutParts, " · "))
-	mutatedPill.TextColor3 = if mutTotal > 0
-		then Color3.fromRGB(230, 190, 255)
-		else Color3.fromRGB(150, 130, 180)
-	mutatedPill.BackgroundColor3 = if mutTotal > 0
-		then Color3.fromRGB(42, 28, 62)
-		else Color3.fromRGB(28, 22, 40)
+	mutatedPill.Visible = mutTotal > 0
+	mutatedPill.TextColor3 = Color3.fromRGB(230, 190, 255)
+	mutatedPill.BackgroundColor3 = Color3.fromRGB(42, 28, 62)
 
 	local upper = tonumber(player:GetAttribute("Stat_Upper")) or 5
 	local lower = tonumber(player:GetAttribute("Stat_Lower")) or 5
@@ -1845,22 +2049,50 @@ local function refreshUnifiedHud()
 		GameConfig.Rebirth.RequiredTotalStats
 	)
 
-		local pendingT = tonumber(player:GetAttribute("PendingOfflineTrophies")) or 0
+	local pendingT = tonumber(player:GetAttribute("PendingOfflineTrophies")) or 0
 	local pendingI = tonumber(player:GetAttribute("PendingOfflineIron")) or 0
 	local pendingR = tonumber(player:GetAttribute("PendingOfflineRuns")) or 0
 	local pendingM = tonumber(player:GetAttribute("PendingOfflineMutations")) or 0
 	if pendingT > 0 then
-		local grew = if pendingM > 0 then (" Lane grew: %d pieces mutated overnight!"):format(pendingM) else ""
-		offlineText.Text = ("WELCOME BACK! %d visitors ran your obby: +%d Trophies & +%d Iron.%s"):format(
-			pendingR,
-			pendingT,
-			pendingI,
-			grew
-		)
+		if pendingM > 0 then
+			offlineBanner.Size = UDim2.fromOffset(520, 92)
+			offlineBanner.Position = UDim2.new(0.5, -260, 0, 110)
+			local stroke = offlineBanner:FindFirstChildOfClass("UIStroke")
+			if stroke then
+				stroke.Color = Color3.fromRGB(195, 120, 255)
+				stroke.Thickness = 2.5
+			end
+			offlineTitle.Text = "OVERNIGHT: YOUR LANE MUTATED"
+			offlineTitle.TextColor3 = Color3.fromRGB(230, 180, 255)
+			offlineText.Text = ("%d pieces glowed up while you were gone.\nVisitors left +%d Trophies & +%d Iron (%d runs). Claim, then walk the glow!"):format(
+				pendingM,
+				pendingT,
+				pendingI,
+				pendingR
+			)
+			claimOfflineBtn.Text = "CLAIM & SEE"
+		else
+			offlineBanner.Size = UDim2.fromOffset(500, 76)
+			offlineBanner.Position = UDim2.new(0.5, -250, 0, 116)
+			local stroke = offlineBanner:FindFirstChildOfClass("UIStroke")
+			if stroke then
+				stroke.Color = Color3.fromRGB(255, 215, 70)
+				stroke.Thickness = 2
+			end
+			offlineTitle.Text = "OVERNIGHT REWARDS"
+			offlineTitle.TextColor3 = Color3.fromRGB(255, 230, 120)
+			offlineText.Text = ("While you were away, visitors left +%d Trophies & +%d Iron (%d runs)."):format(
+				pendingT,
+				pendingI,
+				pendingR
+			)
+			claimOfflineBtn.Text = "CLAIM"
+		end
 		offlineBanner.Visible = true
 	else
 		offlineBanner.Visible = false
 	end
+	refreshRustBanner()
 end
 
 for _, attr in ipairs({
@@ -1878,6 +2110,15 @@ for _, attr in ipairs({
 	player:GetAttributeChangedSignal(attr):Connect(refreshUnifiedHud)
 end
 refreshUnifiedHud()
+refreshRustBanner()
+
+for _, tipAttr in ipairs({ "LaneTipX", "LaneTipY", "LaneTipZ", "LaneFacing", "ObbyCount" }) do
+	player:GetAttributeChangedSignal(tipAttr):Connect(function()
+		if updateGhostPreview then
+			updateGhostPreview()
+		end
+	end)
+end
 refreshMerchantDisplay()
 
 RunService.RenderStepped:Connect(function()
@@ -2048,7 +2289,9 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 		return
 	end
 	if input.KeyCode == Enum.KeyCode.B then
-		shopModal.Visible = not shopModal.Visible
+		setTrophyShopOpen(not shopModal.Visible)
+	elseif input.KeyCode == Enum.KeyCode.R then
+		cycleTurn()
 	elseif input.KeyCode == Enum.KeyCode.Z then
 		tryPlace("StoneBlock")
 	elseif input.KeyCode == Enum.KeyCode.X then
@@ -2082,7 +2325,7 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 	-- Gym hotkeys 1–6 owned solely by GymClient (avoid double craft/train fires)
 end)
 
-feedbackEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any, arg3: any, arg4: any, arg5: any)
+feedbackEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any, arg3: any, arg4: any, arg5: any, arg6: any)
 	if kind == "RunStarted" then
 		activeRunStart = os.clock()
 		runCard.Visible = false
@@ -2110,9 +2353,38 @@ feedbackEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any,
 		local visitedOwner = arg3
 		local runTime = tonumber(arg4) or 0
 		local isRecord = arg5 == true
+		local firstClearBonus = math.max(0, math.floor(tonumber(arg6) or 0))
 		local ownerLabel = if type(visitedOwner) == "string" then visitedOwner else lastRunOwnerName
-		showEndOfRunCard(runTime, reward, totalTrophies, isRecord, ownerLabel)
-		showToast(("COMPLETE in %.2fs! +%d Trophies"):format(runTime, reward), Color3.fromRGB(255, 220, 75))
+		showEndOfRunCard(runTime, reward, totalTrophies, isRecord, ownerLabel, firstClearBonus)
+		if firstClearBonus > 0 then
+			showToast(
+				("FIRST CLEAR! +%d clear · +%d starter — next: Ember Quarry"):format(reward, firstClearBonus),
+				Color3.fromRGB(255, 230, 110)
+			)
+		else
+			showToast(("COMPLETE in %.2fs! +%d Trophies"):format(runTime, reward), Color3.fromRGB(255, 220, 75))
+		end
+	elseif kind == "FirstLaneGrew" or kind == "LaneGrewClaimed" then
+		local muts = math.max(0, math.floor(tonumber(arg1) or 0))
+		local pad = findStartPadForUser(player.UserId)
+		if pad then
+			teleportToStartPad(pad)
+		end
+		if kind == "FirstLaneGrew" then
+			showToast(
+				("Overnight growth! %d pieces mutated — rewards claimed, walk the glow."):format(math.max(1, muts)),
+				Color3.fromRGB(210, 150, 255)
+			)
+		elseif muts > 0 then
+			showToast(("Overnight mutations live — %d glowing pieces on your lane."):format(muts), Color3.fromRGB(195, 140, 255))
+		end
+	elseif kind == "RustCleared" then
+		refreshRustBanner()
+		local how = tostring(arg1 or "Warmup")
+		showToast(
+			if how == "LaneClear" then "Rust shaken off — lane clear warmed you up!" else "Rust shaken off — you're sharp again!",
+			Color3.fromRGB(140, 230, 160)
+		)
 	elseif kind == "CreatorRoyalty" then
 		showToast(("+%d Creator Trophy! %s beat your obby!"):format(tonumber(arg1) or 1, tostring(arg2 or "A player")), Color3.fromRGB(255, 200, 95))
 	elseif kind == "NpcRoyalty" then

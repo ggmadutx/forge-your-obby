@@ -261,7 +261,8 @@ trainEvent.OnServerEvent:Connect(function(player: Player, equipName: any)
 	local baseGain = tonumber(equipDef.XPPerRep) or tonumber(equipDef.GainPerRep) or 1
 	local gymTier = if type(profile.Upgrades) == "table" then (tonumber(profile.Upgrades.GymTier) or 1) else 1
 	local gymMult = GameConfig.GetGymMultiplier(gymTier)
-	local awardedGain = math.max(1, math.floor(baseGain * gymMult + 0.5))
+	local rustMult = DataManager.GetTrainGainMultiplier(player)
+	local awardedGain = math.max(1, math.floor(baseGain * gymMult * rustMult + 0.5))
 
 	local totalXP = (userProgress[statName] or 0) + awardedGain
 	local gainedPoints = math.floor(totalXP / XP_PER_STAT_POINT)
@@ -282,6 +283,7 @@ trainEvent.OnServerEvent:Connect(function(player: Player, equipName: any)
 		end
 	end
 
+	local rustCleared = DataManager.TickRustGymRep(player)
 	DataManager.SyncAttributes(player)
 	applyMuscleScaling(player, profile.Stats)
 	if unlockedNow then
@@ -290,4 +292,14 @@ trainEvent.OnServerEvent:Connect(function(player: Player, equipName: any)
 	end
 
 	feedbackEvent:FireClient(player, "RepComplete", statName, profile.Stats[statName], unlockedNow)
+	if rustCleared then
+		feedbackEvent:FireClient(player, "RustCleared", "Gym")
+	elseif DataManager.GetRustStacks(player) > 0 then
+		feedbackEvent:FireClient(
+			player,
+			"RustTick",
+			DataManager.GetRustStacks(player),
+			math.max(0, math.floor(tonumber(player:GetAttribute("RustRepsLeft")) or 0))
+		)
+	end
 end)

@@ -68,16 +68,24 @@ local autoCorner = Instance.new("UICorner")
 autoCorner.CornerRadius = UDim.new(0, 8)
 autoCorner.Parent = autoCamBtn
 
+local function ftueDone(): boolean
+	return math.max(0, math.floor(tonumber(LocalPlayer:GetAttribute("FtueStep")) or 0)) >= 5
+end
+
 local function refreshInviteLabel()
+	local showSocial = ftueDone()
+	inviteBtn.Visible = showSocial
+	autoCamBtn.Visible = showSocial
 	local coop = LocalPlayer:GetAttribute("FriendCoOpActive") == true
 	inviteBtn.Text = if coop then "FRIEND CO-OP ON (+15%)" else "INVITE FRIEND (+15%)"
 	inviteBtn.BackgroundColor3 = if coop then Color3.fromRGB(82, 235, 168) else Color3.fromRGB(54, 178, 255)
 	local questAvail = LocalPlayer:GetAttribute("FriendQuestAvailable") == true
-	questBtn.Visible = coop and questAvail
+	questBtn.Visible = showSocial and coop and questAvail
 end
 
 LocalPlayer:GetAttributeChangedSignal("FriendCoOpActive"):Connect(refreshInviteLabel)
 LocalPlayer:GetAttributeChangedSignal("FriendQuestAvailable"):Connect(refreshInviteLabel)
+LocalPlayer:GetAttributeChangedSignal("FtueStep"):Connect(refreshInviteLabel)
 refreshInviteLabel()
 
 inviteBtn.MouseButton1Click:Connect(function()

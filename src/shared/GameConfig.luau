@@ -438,6 +438,13 @@ GameConfig.VerifiedBounty = {
 -- Lanes sit north of HubPlaza and run +Z so they never enter Gym/Quarry AABBs.
 GameConfig.ObbyLayout = {
 	PieceSpacingZ = 16,
+	-- Vertical step for Up / Down turns (also advances forward one spacing)
+	PieceSpacingY = 8,
+	-- Plot corridor so Left/Right cannot invade neighbor lanes (LaneSpacingX=28)
+	PlotHalfX = 12,
+	PlotMaxDepth = 720,
+	PlotMaxHeight = 72,
+	PlotMinHeight = -16,
 	QuarryCenter = Vector3.new(-110, 0, -40),
 	GymCenter = Vector3.new(110, 0, -40),
 	ZoneHalfExtent = 30, -- studs from zone center (floor 56 + curb)
@@ -739,6 +746,29 @@ GameConfig.Offline = {
 	-- Chance each Standard piece mutates while owner is away (per login accrual)
 	IdleMutationChancePerPiece = 0.1,
 	MaxIdleMutationsPerLogin = 3,
+	MinSeconds = 120,
+	-- First return teaches the fantasy a bit sooner + guarantees at least one glow
+	FirstOfflineMinSeconds = 90,
+	GuaranteeFirstMutation = true,
+}
+
+-- Retention beats: first own-lane clear + first "lane grew while away"
+GameConfig.FirstMoments = {
+	StarterClearTrophies = 10,
+}
+
+-- Temporary warm-up after long absence (never deletes Stats — session rust only until cleared)
+GameConfig.Rust = {
+	Enabled = true,
+	-- Must finish FTUE before rust can apply (don't punish brand-new players)
+	MinFtueStep = 5,
+	MinOfflineSeconds = 30 * 60, -- 30 minutes away
+	SecondsPerStack = 60 * 60, -- +1 stack per hour away
+	MaxStacks = 3,
+	-- Negligible: 8%/stack mine damage, 12%/stack train XP (max ~24% / ~36%)
+	MineDamagePenaltyPerStack = 0.08,
+	TrainGainPenaltyPerStack = 0.12,
+	GymRepsToClear = 3, -- any gym reps shake it off; own-lane clear also clears
 }
 
 GameConfig.Upgrades = {

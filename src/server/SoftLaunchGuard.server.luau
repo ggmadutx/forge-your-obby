@@ -150,6 +150,41 @@ local function checkOreMutations(): string?
 	return nil
 end
 
+local function checkFirstMoments(): string?
+	local moments = GameConfig.FirstMoments
+	if type(moments) ~= "table" then
+		return "FirstMoments missing"
+	end
+	if (tonumber(moments.StarterClearTrophies) or 0) < 1 then
+		return "FirstMoments.StarterClearTrophies invalid"
+	end
+	local offline = GameConfig.Offline
+	if type(offline) ~= "table" then
+		return "Offline missing"
+	end
+	if offline.GuaranteeFirstMutation == false then
+		return "Offline.GuaranteeFirstMutation off"
+	end
+	return nil
+end
+
+local function checkLanePath(): string?
+	local layout = GameConfig.ObbyLayout
+	if type(layout) ~= "table" then
+		return "ObbyLayout missing"
+	end
+	local halfX = tonumber(layout.PlotHalfX) or 0
+	local spacingX = tonumber(layout.LaneSpacingX) or 28
+	if halfX < 8 or halfX * 2 >= spacingX then
+		return "PlotHalfX must leave a gap between neighbor lanes"
+	end
+	local lanePath = ReplicatedStorage.Shared:FindFirstChild("LanePath")
+	if not lanePath then
+		return "LanePath module missing"
+	end
+	return nil
+end
+
 task.defer(function()
 	if not enabled then
 		ReplicatedStorage:SetAttribute("SoftLaunchReady", true)
@@ -163,6 +198,8 @@ task.defer(function()
 	local overlappingLanes = checkLaneGymClearance()
 	local weeklyErr = checkWeeklyGift()
 	local mutErr = checkOreMutations()
+	local firstMomentsErr = checkFirstMoments()
+	local lanePathErr = checkLanePath()
 
 	local requireLive = soft.RequireLiveProducts == true
 	local catalogOk = (#missing == 0) or not requireLive
@@ -172,6 +209,8 @@ task.defer(function()
 		and (#overlappingLanes == 0)
 		and weeklyErr == nil
 		and mutErr == nil
+		and firstMomentsErr == nil
+		and lanePathErr == nil
 
 	ReplicatedStorage:SetAttribute("SoftLaunchReady", ready)
 	ReplicatedStorage:SetAttribute("SoftLaunchMissingProducts", table.concat(missing, ","))
@@ -181,6 +220,8 @@ task.defer(function()
 		table.concat(overlappingLanes, ","),
 		weeklyErr or "",
 		mutErr or "",
+		firstMomentsErr or "",
+		lanePathErr or "",
 	}, ";"))
 
 	if #missing > 0 then
@@ -218,13 +259,23 @@ task.defer(function()
 	else
 		print("[SoftLaunch] OreMutations bag keys present.")
 	end
+	if firstMomentsErr then
+		warn("[SoftLaunch] " .. firstMomentsErr)
+	else
+		print("[SoftLaunch] FirstMoments + first offline mutation guarantee configured.")
+	end
+	if lanePathErr then
+		warn("[SoftLaunch] " .. lanePathErr)
+	else
+		print("[SoftLaunch] LanePath turns (Fwd/Left/Right/Up/Down) + plot corridor OK.")
+	end
 
 	print("[SoftLaunch] Manual Studio smoke:")
-	print("  1) FTUE 1–5: place → clear → mine → craft → ability")
-	print("  2) Offline banner + overnight mutation rebuild")
-	print("  3) Weekly merchant ★ + Saturday Update Gift claim")
-	print("  4) Gift picker (target + owned blueprint)")
-	print("  5) GymStation train / MineNode swing + MUT BAG toast")
-	print("  6) Shop: Trophy Frenzy + Low-G Meteor purchase prompts")
+	print("  1) FIRST CLEAR: place stone → Start Pad → Finish → FIRST CLEAR card + GO MINE")
+	print("  2) TURNS: [R] / Turn btn → Left/Right/Up ghost, place bends off last piece")
+	print("  3) LANE GREW: leave ≥90s with pieces → rejoin → purple banner → CLAIM & SEE glow")
+	print("  4) RUST: leave ≥30m (FTUE done) → rusty banner → 3 gym reps or own clear shakes it off")
+	print("  5) FTUE 3–5: mine → craft → ability")
+	print("  6) Weekly gift / merchant / gift picker / shop products")
 	print(("  SoftLaunchReady=%s"):format(tostring(ready)))
 end)

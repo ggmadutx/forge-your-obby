@@ -119,16 +119,29 @@ end
 claimOfflineFunc.OnServerInvoke = function(player: Player): (boolean, string)
 	local claimed = DataManager.ClaimOfflineRewards(player)
 	if not claimed then
-		return false, "No offline rewards waiting."
+		return false, "No offline rewards waiting.", 0, false
 	end
 	local muts = math.max(0, math.floor(tonumber(claimed.Mutations) or 0))
-	local mutSuffix = if muts > 0 then (" · %d lane pieces mutated overnight!"):format(muts) else ""
-	return true, ("Claimed +%d Trophies & +%d Iron from %d offline visitor runs!%s"):format(
-		claimed.Trophies,
-		claimed.Iron,
-		claimed.Runs,
-		mutSuffix
-	)
+	local firstGrew = claimed.FirstLaneGrew == true
+	local mutSuffix = if muts > 0 then (" · %d pieces mutated overnight"):format(muts) else ""
+	local msg = if firstGrew
+		then ("Overnight: your lane mutated (%d pieces) and visitors left +%d Trophies & +%d Iron. Walk the glow!"):format(
+			math.max(1, muts),
+			claimed.Trophies,
+			claimed.Iron
+		)
+		else ("Claimed overnight rewards: +%d Trophies & +%d Iron from %d visitor runs%s."):format(
+			claimed.Trophies,
+			claimed.Iron,
+			claimed.Runs,
+			mutSuffix
+		)
+	if firstGrew then
+		feedbackEvent:FireClient(player, "FirstLaneGrew", muts, claimed.Trophies, claimed.Iron, claimed.Runs)
+	elseif muts > 0 then
+		feedbackEvent:FireClient(player, "LaneGrewClaimed", muts, claimed.Trophies, claimed.Iron, claimed.Runs)
+	end
+	return true, msg, muts, firstGrew
 end
 
 -- 1c. Saturday Update Gift (once per UTC week)

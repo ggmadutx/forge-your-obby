@@ -11,11 +11,16 @@ local ObstacleRuntime = require(script.Parent:WaitForChild("ObstacleRuntime"))
 local FeaturedLanes = require(script.Parent:WaitForChild("FeaturedLanes"))
 local AnalyticsTracker = require(script.Parent:WaitForChild("AnalyticsTracker"))
 local PieceSpecs = require(ReplicatedStorage.Shared.PieceSpecs)
+local LanePath = require(ReplicatedStorage.Shared.LanePath)
 local CollectionService = game:GetService("CollectionService")
 local PIECE_SPECS = PieceSpecs
 
 local FRIEND_COOP_TROPHY_MULT = 1.15
-local FTUE_STARTER_TROPHIES = 10
+local function getFtueStarterTrophies(): number
+	local moments = if type(GameConfig.FirstMoments) == "table" then GameConfig.FirstMoments else nil
+	local n = if moments then tonumber(moments.StarterClearTrophies) else nil
+	return math.max(1, math.floor(n or 10))
+end
 local CLUTCH_PROGRESS_RATIO = 0.7
 -- Phase 9 anti-exploit: speed sanity + segment coverage
 local MIN_SECONDS_PER_SEGMENT = 0.42
@@ -192,8 +197,11 @@ local function getLaneOrigin(laneIndex: number): Vector3
 	return GameConfig.GetLaneOrigin(laneIndex)
 end
 
-local function lanePieceOffset(segmentIndex: number): Vector3
-	return Vector3.new(0, 0, LANE_RUN_SIGN * segmentIndex * PIECE_SPACING_Z)
+local function syncLaneTipAttributes(ownerPlayer: Player, tip: Vector3, facing: string)
+	ownerPlayer:SetAttribute("LaneTipX", tip.X)
+	ownerPlayer:SetAttribute("LaneTipY", tip.Y)
+	ownerPlayer:SetAttribute("LaneTipZ", tip.Z)
+	ownerPlayer:SetAttribute("LaneFacing", facing)
 end
 
 local function getToucherPlayer(hit: BasePart): Player?
@@ -578,22 +586,27 @@ local function tryCompleteRun(runner: Player)
 	-- Only consume the active run once the reward is durably saved
 	runStateByRunnerId[runnerId] = nil
 
+	-- Own-lane clear shakes off warm-up rust (stats never deleted — temp sluggishness only)
+	if not isGuestRun then
+		if DataManager.ClearRust(runner) then
+			feedbackEvent:FireClient(runner, "RustCleared", "LaneClear")
+		end
+	end
+
 	-- Phase 8 FTUE step 2: first own-lane clear grants starter trophies
+	local firstClearBonus = 0
+	local starterTrophies = getFtueStarterTrophies()
 	local ftueStep = math.max(0, math.floor(tonumber(runnerProfile.FtueStep) or 0))
 	if not isGuestRun and ftueStep == 1 and not DataManager.IsProfileBusy(runner) then
 		DataManager.SetProfileBusy(runner, true)
 		local prevFtue = runnerProfile.FtueStep
 		local prevTrophies = runnerProfile.Currency.Trophies or 0
 		runnerProfile.FtueStep = 2
-		runnerProfile.Currency.Trophies = prevTrophies + FTUE_STARTER_TROPHIES
+		runnerProfile.Currency.Trophies = prevTrophies + starterTrophies
 		if DataManager.SaveProfileNow(runner) then
+			firstClearBonus = starterTrophies
 			AnalyticsTracker.LogStep(runner, 3, "Completed_First_Lane")
-			feedbackEvent:FireClient(
-				runner,
-				"Info",
-				0,
-				("+%d Starter Trophies! Next: mine ore at Ember Quarry"):format(FTUE_STARTER_TROPHIES)
-			)
+			AnalyticsTracker.LogCustom(runner, "FirstLaneClear", starterTrophies)
 		else
 			runnerProfile.FtueStep = prevFtue
 			runnerProfile.Currency.Trophies = prevTrophies
@@ -825,7 +838,8 @@ local function tryCompleteRun(runner: Player)
 		runnerProfile.Currency.Trophies,
 		if isGuestRun and ownerPlayer then ownerPlayer.Name else nil,
 		roundedTime,
-		recordBonusGranted
+		recordBonusGranted,
+		firstClearBonus
 	)
 end
 
@@ -927,17 +941,21 @@ local function rebuildPlayerObby(ownerPlayer: Player, clearActiveRuns: boolean?)
 	refreshLaneHologram(ownerPlayer)
 
 	local count = #liveSegments
+	local poses, tipAfter, facingAfter = LanePath.Compute(origin, liveSegments)
 	local laneOrigin = CFrame.new(origin)
 	for i, segment in ipairs(liveSegments) do
 		local rawType = if type(segment) == "table" then tostring(segment.Type) else tostring(segment)
 		local pieceType = GameConfig.ResolveObstacleId(rawType) or rawType
 		local mutationName = if isFeaturedFallback then "Standard" else getSegmentMutation(segment)
 		local spec = PIECE_SPECS[pieceType] or PIECE_SPECS.StoneBlock
+		local pose = poses[i]
+		local facing = if pose then pose.Facing else LanePath.DefaultFacing()
+		local tip = if pose then pose.Tip else origin + Vector3.new(0, 0, LANE_RUN_SIGN * i * PIECE_SPACING_Z)
 
 		local segmentPart = Instance.new("Part")
 		segmentPart.Name = ("Piece_%d_%s"):format(i, pieceType)
 		segmentPart.Size = spec.Size
-		segmentPart.Position = origin + Vector3.new(0, spec.YOffset, 0) + lanePieceOffset(i)
+		segmentPart.CFrame = LanePath.PieceWorldCFrame(tip, facing, pieceType)
 		segmentPart.Anchored = true
 		segmentPart:SetAttribute("PieceType", pieceType)
 		segmentPart:SetAttribute("SegmentIndex", i)
@@ -947,6 +965,8 @@ local function rebuildPlayerObby(ownerPlayer: Player, clearActiveRuns: boolean?)
 		segmentPart:SetAttribute("ObstacleType", pieceType)
 		segmentPart:SetAttribute("PlotId", tostring(ownerUserId))
 		segmentPart:SetAttribute("Order", i)
+		segmentPart:SetAttribute("Facing", facing)
+		segmentPart:SetAttribute("Turn", if pose then pose.Turn else "Forward")
 		CollectionService:AddTag(segmentPart, "ObbyObstacle")
 		CollectionService:AddTag(segmentPart, "ObbyCheckpoint")
 		local pieceDef = GameConfig.ObbyPieces[pieceType]
@@ -996,13 +1016,14 @@ local function rebuildPlayerObby(ownerPlayer: Player, clearActiveRuns: boolean?)
 		local finishPad = Instance.new("Part")
 		finishPad.Name = "FinishTrophyPad"
 		finishPad.Size = Vector3.new(12, 1.5, 12)
-		finishPad.Position = origin + Vector3.new(0, 1.25, 0) + lanePieceOffset(count + 1)
+		finishPad.CFrame = LanePath.FinishCFrame(tipAfter, facingAfter)
 		finishPad.Anchored = true
 		finishPad.Material = Enum.Material.Neon
 		finishPad.Color = Color3.fromRGB(255, 205, 50)
 		finishPad:SetAttribute("Order", count + 1)
 		finishPad:SetAttribute("PlotId", tostring(ownerUserId))
 		finishPad:SetAttribute("OwnerUserId", ownerUserId)
+		finishPad:SetAttribute("Facing", facingAfter)
 		CollectionService:AddTag(finishPad, "ObbyCheckpoint")
 		finishPad.Parent = folder
 		finishPadsByUserId[ownerUserId] = finishPad
@@ -1020,6 +1041,14 @@ local function rebuildPlayerObby(ownerPlayer: Player, clearActiveRuns: boolean?)
 		end)
 	else
 		finishPadsByUserId[ownerUserId] = nil
+	end
+
+	-- Tip/facing for client ghost preview (real lane segments only; empty = start pad)
+	if not isFeaturedFallback then
+		syncLaneTipAttributes(ownerPlayer, tipAfter, facingAfter)
+	else
+		local _, emptyTip, emptyFacing = LanePath.Compute(origin, profile.ObbySegments)
+		syncLaneTipAttributes(ownerPlayer, emptyTip, emptyFacing)
 	end
 end
 
@@ -1109,7 +1138,7 @@ Players.PlayerRemoving:Connect(function(player)
 	lastAbilityByUserId[userId] = nil
 end)
 
-placeFunc.OnServerInvoke = function(player: Player, pieceType: any): (boolean, string)
+placeFunc.OnServerInvoke = function(player: Player, pieceType: any, turnArg: any): (boolean, string)
 	if type(pieceType) ~= "string" then
 		return false, "Invalid piece type."
 	end
@@ -1124,6 +1153,7 @@ placeFunc.OnServerInvoke = function(player: Player, pieceType: any): (boolean, s
 		return false, "Unknown obstacle type."
 	end
 	pieceType = resolvedType
+	local turn = LanePath.NormalizeTurn(turnArg)
 
 	local pieceDef = GameConfig.ObbyPieces[pieceType]
 	if not pieceDef then
@@ -1158,11 +1188,18 @@ placeFunc.OnServerInvoke = function(player: Player, pieceType: any): (boolean, s
 	if not pieceSpec or pieceSpec.Size.X > PLOT_WIDTH or pieceSpec.Size.Z > PIECE_SPACING_Z then
 		return false, "Obstacle does not fit within your plot."
 	end
-	local nextIndex = #profile.ObbySegments + 1
-	local plotLength = (maxPieces + 1) * PIECE_SPACING_Z
-	local nextCenterAlong = LANE_RUN_SIGN * nextIndex * PIECE_SPACING_Z
-	if math.abs(nextCenterAlong) + pieceSpec.Size.Z * 0.5 > plotLength then
-		return false, "Obstacle would be outside your plot."
+
+	local laneIndex = slotIndexByUserId[player.UserId]
+	if laneIndex == nil then
+		laneIndex = nextLaneIndex
+		nextLaneIndex += 1
+		slotIndexByUserId[player.UserId] = laneIndex
+	end
+	local origin = getLaneOrigin(laneIndex)
+	local _, tipNow, facingNow = LanePath.Compute(origin, profile.ObbySegments)
+	local nextTip, _nextFacing = LanePath.Step(tipNow, facingNow, turn)
+	if not LanePath.IsTipInPlot(origin, nextTip) then
+		return false, ("That %s turn leaves your plot — try Forward or the other way."):format(turn)
 	end
 
 	local requiredTier = tonumber(pieceDef.RequiredObbyCapTier) or 1
@@ -1226,7 +1263,7 @@ placeFunc.OnServerInvoke = function(player: Player, pieceType: any): (boolean, s
 	local prevVerified = profile.CourseVerified == true
 	local prevVerifiedBest = profile.VerifiedBestTime
 	local prevBountyClaimed = if type(profile.BountyClaimedBy) == "table" then table.clone(profile.BountyClaimedBy) else {}
-	table.insert(profile.ObbySegments, { Type = pieceType, Mutation = mutation })
+	table.insert(profile.ObbySegments, { Type = pieceType, Mutation = mutation, Turn = turn })
 	profile.CourseVerified = false
 	resetVerifiedBestTime(profile)
 
@@ -1305,7 +1342,8 @@ placeFunc.OnServerInvoke = function(player: Player, pieceType: any): (boolean, s
 	local sourceSuffix = if usedBlueprint then " (Blueprint)" else ""
 	feedbackEvent:FireClient(player, "PiecePlaced", pieceType, mutation)
 	AnalyticsTracker.LogCustom(player, "PiecePlaced_" .. pieceType, #profile.ObbySegments, "place_" .. pieceType)
-	return true, ("Placed %s%s%s (%d/%d)!"):format(pieceType, mutationSuffix, sourceSuffix, #profile.ObbySegments, maxPieces)
+	local turnSuffix = if turn ~= "Forward" then (" [%s]"):format(turn) else ""
+	return true, ("Placed %s%s%s%s (%d/%d)!"):format(pieceType, turnSuffix, mutationSuffix, sourceSuffix, #profile.ObbySegments, maxPieces)
 end
 
 clearFunc.OnServerInvoke = function(player: Player): (boolean, string)
@@ -1378,7 +1416,7 @@ applyTemplateFunc.OnServerInvoke = function(player: Player, presetIndex: any): (
 		local rawType = if type(seg) == "table" then tostring(seg.Type or "") else tostring(seg)
 		local resolved = GameConfig.ResolveObstacleId(rawType) or rawType
 		if GameConfig.ObbyPieces[resolved] then
-			table.insert(built, { Type = resolved, Mutation = "Standard" })
+			table.insert(built, { Type = resolved, Mutation = "Standard", Turn = "Forward" })
 		end
 	end
 	if #built == 0 then

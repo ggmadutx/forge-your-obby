@@ -79,6 +79,12 @@ local function createDefaultProfile()
 		DoubleOreUntil = 0,
 		LastFriendQuestDayUtc = 0,
 		LastWeeklyGiftWeekUtc = -1,
+		-- Retention: first offline accrual / first lane-grew claim celebration
+		FirstOfflineGrowthSeen = false,
+		FirstOfflineClaimSeen = false,
+		-- Temporary warm-up rust (not a permanent stat cut)
+		RustStacks = 0,
+		RustRepsLeft = 0,
 	}
 end
 
@@ -262,6 +268,26 @@ local function hydrateProfile(raw: any)
 	profile.CourseVerified = profile.CourseVerified == true
 
 	profile.FtueStep = math.max(0, math.floor(tonumber(profile.FtueStep) or 0))
+	profile.FirstOfflineGrowthSeen = profile.FirstOfflineGrowthSeen == true
+	profile.FirstOfflineClaimSeen = profile.FirstOfflineClaimSeen == true
+	profile.RustStacks = math.max(0, math.floor(tonumber(profile.RustStacks) or 0))
+	profile.RustRepsLeft = math.max(0, math.floor(tonumber(profile.RustRepsLeft) or 0))
+	if profile.RustStacks <= 0 then
+		profile.RustRepsLeft = 0
+	end
+	-- Veterans who already have mutated lane pieces already "saw" the fantasy
+	if not profile.FirstOfflineGrowthSeen and type(profile.ObbySegments) == "table" then
+		for _, seg in ipairs(profile.ObbySegments) do
+			if type(seg) == "table" then
+				local mut = if type(seg.Mutation) == "string" then seg.Mutation else "Standard"
+				if mut ~= "Standard" then
+					profile.FirstOfflineGrowthSeen = true
+					profile.FirstOfflineClaimSeen = true
+					break
+				end
+			end
+		end
+	end
 	profile.LaneFails = math.max(0, math.floor(tonumber(profile.LaneFails) or 0))
 	profile.LaneClears = math.max(0, math.floor(tonumber(profile.LaneClears) or 0))
 	profile.StarterPackClaimed = profile.StarterPackClaimed == true
@@ -438,6 +464,107 @@ function DataManager.RestoreMaterials(profile: any, snapshot: { [string]: number
 	for matKey, qty in pairs(snapshot) do
 		DataManager.SetMaterial(profile, matKey, qty)
 	end
+end
+
+local function getRustConfig(): any
+	return if type(GameConfig.Rust) == "table" then GameConfig.Rust else nil
+end
+
+function DataManager.GetRustStacks(player: Player): number
+	local profile = profilesByUserId[player.UserId]
+	if not profile then
+		return 0
+	end
+	return math.max(0, math.floor(tonumber(profile.RustStacks) or 0))
+end
+
+function DataManager.GetMineDamageMultiplier(player: Player): number
+	local rust = getRustConfig()
+	if not rust or rust.Enabled == false then
+		return 1
+	end
+	local stacks = DataManager.GetRustStacks(player)
+	if stacks <= 0 then
+		return 1
+	end
+	local penalty = math.clamp(tonumber(rust.MineDamagePenaltyPerStack) or 0.08, 0, 0.2)
+	return math.clamp(1 - stacks * penalty, 0.5, 1)
+end
+
+function DataManager.GetTrainGainMultiplier(player: Player): number
+	local rust = getRustConfig()
+	if not rust or rust.Enabled == false then
+		return 1
+	end
+	local stacks = DataManager.GetRustStacks(player)
+	if stacks <= 0 then
+		return 1
+	end
+	local penalty = math.clamp(tonumber(rust.TrainGainPenaltyPerStack) or 0.12, 0, 0.25)
+	return math.clamp(1 - stacks * penalty, 0.5, 1)
+end
+
+function DataManager.ClearRust(player: Player): boolean
+	local profile = profilesByUserId[player.UserId]
+	if not profile then
+		return false
+	end
+	local had = (tonumber(profile.RustStacks) or 0) > 0
+	profile.RustStacks = 0
+	profile.RustRepsLeft = 0
+	if had then
+		player:SetAttribute("RustStacks", 0)
+		player:SetAttribute("RustRepsLeft", 0)
+	end
+	return had
+end
+
+-- Returns true when rust just finished clearing on this rep
+function DataManager.TickRustGymRep(player: Player): boolean
+	local profile = profilesByUserId[player.UserId]
+	if not profile then
+		return false
+	end
+	local stacks = math.max(0, math.floor(tonumber(profile.RustStacks) or 0))
+	if stacks <= 0 then
+		return false
+	end
+	local left = math.max(0, math.floor(tonumber(profile.RustRepsLeft) or 0))
+	left = math.max(0, left - 1)
+	profile.RustRepsLeft = left
+	if left <= 0 then
+		profile.RustStacks = 0
+		player:SetAttribute("RustStacks", 0)
+		player:SetAttribute("RustRepsLeft", 0)
+		return true
+	end
+	player:SetAttribute("RustStacks", stacks)
+	player:SetAttribute("RustRepsLeft", left)
+	return false
+end
+
+function DataManager.ApplyRustFromOffline(profile: any, elapsedSeconds: number): number
+	local rust = getRustConfig()
+	if not rust or rust.Enabled == false then
+		return 0
+	end
+	local elapsed = math.max(0, math.floor(tonumber(elapsedSeconds) or 0))
+	local minAway = math.max(60, math.floor(tonumber(rust.MinOfflineSeconds) or 1800))
+	if elapsed < minAway then
+		return 0
+	end
+	local minFtue = math.max(0, math.floor(tonumber(rust.MinFtueStep) or 5))
+	local ftue = math.max(0, math.floor(tonumber(profile.FtueStep) or 0))
+	if ftue < minFtue then
+		return 0
+	end
+	local perStack = math.max(60, math.floor(tonumber(rust.SecondsPerStack) or 3600))
+	local maxStacks = math.max(1, math.floor(tonumber(rust.MaxStacks) or 3))
+	local stacks = math.clamp(math.max(1, math.floor(elapsed / perStack)), 1, maxStacks)
+	local reps = math.max(1, math.floor(tonumber(rust.GymRepsToClear) or 3))
+	profile.RustStacks = stacks
+	profile.RustRepsLeft = reps
+	return stacks
 end
 
 function DataManager.AdvanceFtueStep(player: Player, targetStep: number)
@@ -913,7 +1040,14 @@ function DataManager.ClaimOfflineRewards(player: Player)
 		Iron = profile.PendingOffline.Iron,
 		Runs = profile.PendingOffline.Runs,
 		Mutations = math.max(0, math.floor(tonumber(profile.PendingOffline.Mutations) or 0)),
+		FirstLaneGrew = false,
 	}
+
+	local prevClaimSeen = profile.FirstOfflineClaimSeen == true
+	if claimed.Mutations > 0 and not prevClaimSeen then
+		claimed.FirstLaneGrew = true
+		profile.FirstOfflineClaimSeen = true
+	end
 
 	profile.PendingOffline.Trophies = 0
 	profile.PendingOffline.Iron = 0
@@ -930,6 +1064,8 @@ function DataManager.ClaimOfflineRewards(player: Player)
 		profile.PendingOffline.Mutations = claimed.Mutations
 		profile.Currency.Trophies -= claimed.Trophies
 		DataManager.AddMaterial(profile, "Iron", -claimed.Iron)
+		profile.FirstOfflineClaimSeen = prevClaimSeen
+		claimed.FirstLaneGrew = false
 		busyByUserId[userId] = nil
 		return nil
 	end
@@ -1122,6 +1258,8 @@ function DataManager.SyncAttributes(player: Player)
 	player:SetAttribute("PendingOfflineIron", if pending then pending.Iron else 0)
 	player:SetAttribute("PendingOfflineRuns", if pending then pending.Runs else 0)
 	player:SetAttribute("PendingOfflineMutations", if pending then (tonumber(pending.Mutations) or 0) else 0)
+	player:SetAttribute("RustStacks", math.max(0, math.floor(tonumber(profile.RustStacks) or 0)))
+	player:SetAttribute("RustRepsLeft", math.max(0, math.floor(tonumber(profile.RustRepsLeft) or 0)))
 
 	local foundEggs = if type(profile.FoundEasterEggs) == "table" then profile.FoundEasterEggs else {}
 	-- Baseline known relics so unclaimed eggs clear to false across sessions
@@ -1281,14 +1419,35 @@ local function loadPlayer(player: Player)
 	local prevIron = loadedProfile.PendingOffline.Iron
 	local prevRuns = loadedProfile.PendingOffline.Runs
 	local prevMutations = math.max(0, math.floor(tonumber(loadedProfile.PendingOffline.Mutations) or 0))
-	local prevSegments = table.clone(loadedProfile.ObbySegments)
+	-- Deep-enough clone so Mutation edits can revert cleanly if save fails
+	local prevSegments = {}
+	for i, seg in ipairs(loadedProfile.ObbySegments) do
+		if type(seg) == "table" then
+			prevSegments[i] = table.clone(seg)
+		else
+			prevSegments[i] = seg
+		end
+	end
+	local prevFirstOfflineGrowth = loadedProfile.FirstOfflineGrowthSeen == true
 
 	local accrued = false
 	local nowUnix = os.time()
+	local maxOfflineSec = GameConfig.Offline.MaxHours * 3600
+	local elapsedAway = if prevLogoutUnix > 0
+		then math.clamp(nowUnix - prevLogoutUnix, 0, maxOfflineSec)
+		else 0
+	local prevRustStacks = math.max(0, math.floor(tonumber(loadedProfile.RustStacks) or 0))
+	local prevRustReps = math.max(0, math.floor(tonumber(loadedProfile.RustRepsLeft) or 0))
+	local appliedRustStacks = DataManager.ApplyRustFromOffline(loadedProfile, elapsedAway)
+
 	if prevLogoutUnix > 0 and #loadedProfile.ObbySegments > 0 then
-		local maxOfflineSec = GameConfig.Offline.MaxHours * 3600
-		local elapsed = math.clamp(nowUnix - prevLogoutUnix, 0, maxOfflineSec)
-		if elapsed >= 120 then
+		local elapsed = elapsedAway
+		local minOffline = math.max(30, math.floor(tonumber(GameConfig.Offline.MinSeconds) or 120))
+		if not prevFirstOfflineGrowth then
+			local firstMin = math.max(30, math.floor(tonumber(GameConfig.Offline.FirstOfflineMinSeconds) or 90))
+			minOffline = math.min(minOffline, firstMin)
+		end
+		if elapsed >= minOffline then
 			local runs = math.max(1, math.floor(elapsed / GameConfig.Offline.SecondsPerSimulatedRun))
 			local qualityFactor = 1 + (#loadedProfile.ObbySegments * 0.1) + (loadedProfile.ObbyLikes * 0.15)
 			local rebirthMult = GameConfig.GetRebirthTrophyMultiplier(loadedProfile.Rebirths)
@@ -1317,17 +1476,37 @@ local function loadPlayer(player: Player)
 					end
 				end
 			end
+			-- First return: guarantee at least one glowing piece so "lane grew" is unmistakable
+			if mutatedNow == 0 and GameConfig.Offline.GuaranteeFirstMutation ~= false and not prevFirstOfflineGrowth then
+				for _, seg in ipairs(loadedProfile.ObbySegments) do
+					if type(seg) == "table" then
+						local cur = if type(seg.Mutation) == "string" then seg.Mutation else "Standard"
+						if cur == "Standard" then
+							local rolled = GameConfig.RollMutation(false)
+							if rolled == "Standard" then
+								rolled = "Molten"
+							end
+							seg.Mutation = rolled
+							mutatedNow = 1
+							break
+						end
+					end
+				end
+			end
 			if mutatedNow > 0 then
 				loadedProfile.PendingOffline.Mutations = prevMutations + mutatedNow
 			end
 
+			loadedProfile.FirstOfflineGrowthSeen = true
 			loadedProfile.LastLogoutUnix = nowUnix
 			accrued = true
 		end
 	end
 
 	local mutatedLane = false
-	if accrued then
+	-- Persist whenever a fresh away-period applies rust (even if stack count matches — reps reset)
+	local rustChanged = appliedRustStacks > 0
+	if accrued or rustChanged then
 		busyByUserId[userId] = true
 		local persisted = savePlayer(player, false)
 		busyByUserId[userId] = nil
@@ -1339,11 +1518,20 @@ local function loadPlayer(player: Player)
 			loadedProfile.PendingOffline.Mutations = prevMutations
 			loadedProfile.ObbySegments = prevSegments
 			loadedProfile.LastLogoutUnix = prevLogoutUnix
+			loadedProfile.FirstOfflineGrowthSeen = prevFirstOfflineGrowth
+			loadedProfile.RustStacks = prevRustStacks
+			loadedProfile.RustRepsLeft = prevRustReps
 		else
 			local soft = if type(GameConfig.SoftLaunch) == "table" then GameConfig.SoftLaunch else nil
 			local mutCount = math.max(0, math.floor(tonumber(loadedProfile.PendingOffline.Mutations) or 0))
 			if soft and soft.RebuildLaneAfterOfflineMutations ~= false and mutCount > prevMutations then
 				mutatedLane = true
+			end
+			if not prevFirstOfflineGrowth and mutCount > prevMutations then
+				AnalyticsTracker.LogCustom(player, "FirstOfflineLaneGrew", mutCount - prevMutations)
+			end
+			if appliedRustStacks > 0 then
+				AnalyticsTracker.LogCustom(player, "RustApplied", appliedRustStacks)
 			end
 		end
 	end

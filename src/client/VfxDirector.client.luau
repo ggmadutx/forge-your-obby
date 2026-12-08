@@ -318,8 +318,18 @@ end)
 
 -- Course clear → fountain on the runner
 obbyFeedback.OnClientEvent:Connect(function(kind: any, ...: any)
+	local args = { ... }
 	if kind == "CourseCompleted" or kind == "Trophy" then
-		playPack("CourseClearFountain", nil, { scale = 1.15 }, nil)
+		local firstClearBonus = math.max(0, math.floor(tonumber(args[6]) or 0))
+		local scale = if firstClearBonus > 0 then 1.45 else 1.15
+		playPack("CourseClearFountain", nil, { scale = scale }, nil)
+		if firstClearBonus > 0 then
+			task.delay(0.35, function()
+				playPack("CourseClearFountain", nil, { scale = 1.2 }, nil)
+			end)
+		end
+	elseif kind == "FirstLaneGrew" or kind == "LaneGrewClaimed" then
+		playPack("TrailSummitPortal", nil, { scale = 1.15 }, nil)
 	elseif kind == "BouncePad" then
 		-- light accent; Wind pack is looping so use one-shot scale burst if present
 		playPack("WindUpdraftVortex", nil, { scale = 0.85, speed = 1.3 }, "bouncePulse")

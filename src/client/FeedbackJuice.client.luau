@@ -150,6 +150,16 @@ local function onJuice(category: string, combo: number?)
 	elseif category == "CourseClear" or category == "Trophy" then
 		playOneShot(SFX_IDS.CourseClear, 0.7, 0.98, 1.04)
 		pulseCameraFov(75, 0.28)
+	elseif category == "FirstClear" then
+		playOneShot(SFX_IDS.CourseClear, 0.85, 1.02, 1.12)
+		pulseCameraFov(78, 0.38)
+		task.delay(0.22, function()
+			playOneShot(SFX_IDS.CourseClear, 0.55, 1.08, 1.16)
+			pulseCameraFov(76, 0.22)
+		end)
+	elseif category == "LaneGrew" then
+		playOneShot(SFX_IDS.CourseClear, 0.65, 0.92, 1.05)
+		pulseCameraFov(74, 0.3)
 	elseif category == "EasterEgg" then
 		playOneShot(SFX_IDS.EasterEgg, 0.8, 1.0, 1.06)
 		pulseCameraFov(75, 0.25)
@@ -205,7 +215,14 @@ obbyFeedback.OnClientEvent:Connect(function(kind: any, ...: any)
 		inActiveRun = true
 	elseif kind == "CourseCompleted" or kind == "Trophy" then
 		inActiveRun = false
-		onJuice("CourseClear")
+		local firstClearBonus = math.max(0, math.floor(tonumber(args[6]) or 0))
+		if firstClearBonus > 0 then
+			onJuice("FirstClear")
+		else
+			onJuice("CourseClear")
+		end
+	elseif kind == "FirstLaneGrew" or kind == "LaneGrewClaimed" then
+		onJuice("LaneGrew")
 	elseif kind == "EasterEgg" then
 		onJuice("EasterEgg")
 	elseif kind == "PiecePlaced" then

@@ -52,22 +52,24 @@ local function refreshFtue()
 	if step == 0 then
 		banner.Visible = true
 		label.Text = if TOUCH_ONLY
-			then "1/5: Tap Stone on the dock to place a block on your lane!"
-			else "1/5: Press [Z] to place a Stone block on your lane!"
+			then "1/5: Green Start Pad (north) → Build → Stone. Tap Turn to bend Left/Right/Up!"
+			else "1/5: Green Start Pad (north) → [Z] Stone. [R] cycles turn (Fwd/Left/Right/Up/Down)!"
 	elseif step == 1 then
 		banner.Visible = true
-		label.Text = "2/5: Touch your Start Pad and clear your own lane for +10 Starter Trophies!"
+		label.Text = "2/5: Green Start Pad → run your lane → touch gold Finish for +10 starter trophies!"
 	elseif step == 2 then
 		banner.Visible = true
-		label.Text = "3/5: Head to Ember Quarry (west) and mine a glowing ore vein!"
+		label.Text = "3/5: First clear done! Head west to Ember Quarry and mine a glowing ore vein!"
 	elseif step == 3 then
 		banner.Visible = true
 		label.Text = if TOUCH_ONLY
-			then "4/5: At Iron Forge Gym, craft Anvil Dumbbells from the dock!"
-			else "4/5: At Iron Forge Gym, press [2] or craft Anvil Dumbbells!"
+			then "4/5: Go east to Iron Forge Gym and craft Anvil Dumbbells on the dock!"
+			else "4/5: Go east to Iron Forge Gym — press [1] to craft Anvil Dumbbells!"
 	elseif step == 4 then
 		banner.Visible = true
-		label.Text = "5/5: Keep training reps until you unlock your first ability!"
+		label.Text = if TOUCH_ONLY
+			then "5/5: Train Upper at the dumbbell pad until Heavy Push unlocks!"
+			else "5/5: Press [2] at the dumbbells — train until Heavy Push unlocks!"
 	else
 		banner.Visible = false
 	end
