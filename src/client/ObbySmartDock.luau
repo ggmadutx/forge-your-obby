@@ -694,27 +694,67 @@ local function createObbySmartDockUi(ctx: any): any
 	local abilityWidgets: { GuiObject } = { btnPush, btnJump, btnDash, btnBrace, btnPound, btnCling }
 	local laneWidgets: { GuiObject } = { btnLike, btnBrowseLanes, btnTemplates, b7 }
 	
-	-- Phase 13: bind hologram LIKE buttons + server bounty shouts
-	local boundHoloLikes: { [TextButton]: boolean } = {}
-	local function bindHoloLike(btn: TextButton)
-		if boundHoloLikes[btn] then
+	-- Client-owned Like billboards (Workspace BillboardGui buttons don't receive input)
+	local holoLikeFolder = Instance.new("Folder")
+	holoLikeFolder.Name = "LaneHoloLikeOverlays"
+	holoLikeFolder.Parent = playerGui
+	local clientHoloLikes: { [BasePart]: BillboardGui } = {}
+
+	local function destroyClientHoloLike(anchor: BasePart)
+		local existing = clientHoloLikes[anchor]
+		if existing then
+			existing:Destroy()
+			clientHoloLikes[anchor] = nil
+		end
+	end
+
+	local function bindClientHoloLike(holo: BillboardGui)
+		local anchor = holo.Parent
+		if not anchor or not anchor:IsA("BasePart") then
 			return
 		end
-		boundHoloLikes[btn] = true
+		local ownerId = math.max(0, math.floor(tonumber(holo:GetAttribute("OwnerUserId")) or 0))
+		if ownerId <= 0 or ownerId == player.UserId then
+			destroyClientHoloLike(anchor)
+			return
+		end
+		local existing = clientHoloLikes[anchor]
+		if existing and existing.Parent then
+			existing:SetAttribute("OwnerUserId", ownerId)
+			return
+		end
+		local bb = Instance.new("BillboardGui")
+		bb.Name = "ClientLaneLike"
+		bb.Adornee = anchor
+		bb.Size = UDim2.fromOffset(96, 30)
+		bb.StudsOffset = Vector3.new(0, 3.9, 0)
+		bb.AlwaysOnTop = true
+		bb.MaxDistance = 70
+		bb.Active = true
+		bb:SetAttribute("OwnerUserId", ownerId)
+		bb.Parent = holoLikeFolder
+		local btn = makeActionBtn(bb, UDim2.fromScale(1, 1), UDim2.fromOffset(0, 0), "♥ LIKE", Color3.fromRGB(55, 120, 85), Color3.fromRGB(230, 255, 240))
+		btn.Name = "HoloLikeBtn"
+		btn:SetAttribute("OwnerUserId", ownerId)
 		btn.Activated:Connect(function()
-			local ownerId = tonumber(btn:GetAttribute("OwnerUserId"))
-			if not ownerId or ownerId == player.UserId then
+			local targetId = math.max(0, math.floor(tonumber(bb:GetAttribute("OwnerUserId")) or 0))
+			if targetId <= 0 or targetId == player.UserId then
 				showToast("Finish another player's lane first, then like!", Color3.fromRGB(255, 185, 95))
 				return
 			end
-			local ok, msg = likeFunc:InvokeServer(ownerId)
+			local ok, msg = likeFunc:InvokeServer(targetId)
 			showToast(tostring(msg), if ok then Color3.fromRGB(125, 240, 165) else Color3.fromRGB(255, 120, 120))
 		end)
+		clientHoloLikes[anchor] = bb
+		anchor.Destroying:Connect(function()
+			destroyClientHoloLike(anchor)
+		end)
 	end
+
 	local function scanHoloLikes(root: Instance)
 		for _, d in ipairs(root:GetDescendants()) do
-			if d:IsA("TextButton") and d.Name == "HoloLikeBtn" then
-				bindHoloLike(d)
+			if d:IsA("BillboardGui") and d.Name == "LaneStatsHolo" then
+				bindClientHoloLike(d)
 			end
 		end
 	end
@@ -722,10 +762,8 @@ local function createObbySmartDockUi(ctx: any): any
 		scanHoloLikes(workspace)
 	end)
 	workspace.DescendantAdded:Connect(function(inst)
-		if inst:IsA("TextButton") and inst.Name == "HoloLikeBtn" then
-			bindHoloLike(inst)
-		elseif inst:IsA("BillboardGui") and inst.Name == "LaneStatsHolo" then
-			task.defer(scanHoloLikes, inst)
+		if inst:IsA("BillboardGui") and inst.Name == "LaneStatsHolo" then
+			task.defer(bindClientHoloLike, inst)
 		end
 	end)
 	
@@ -873,8 +911,8 @@ local function createObbySmartDockUi(ctx: any): any
 		buildWidgets = buildWidgets,
 		abilityWidgets = abilityWidgets,
 		laneWidgets = laneWidgets,
-		boundHoloLikes = boundHoloLikes,
-		bindHoloLike = bindHoloLike,
+		clientHoloLikes = clientHoloLikes,
+		bindClientHoloLike = bindClientHoloLike,
 		scanHoloLikes = scanHoloLikes,
 	}
 end

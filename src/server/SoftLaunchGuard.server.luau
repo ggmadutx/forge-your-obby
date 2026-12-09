@@ -1,7 +1,9 @@
 --!strict
--- Soft-launch readiness: catalog Ids, PieceSpecs, remotes, lane/gym clearance, smoke checklist.
+-- Soft-launch readiness: catalog Ids, PieceSpecs, remotes, tags, bindables, VFX, lane/gym clearance.
 
+local CollectionService = game:GetService("CollectionService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerScriptService = game:GetService("ServerScriptService")
 
 local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
 local PieceSpecs = require(ReplicatedStorage.Shared.PieceSpecs)
@@ -24,6 +26,12 @@ local REQUIRED_FUNCTIONS = {
 	"VerifyCourse",
 	"ApplyLaneTemplate",
 	"ClaimFriendDailyQuest",
+	"StartForge",
+	"ClaimForge",
+	"BuyUpgrade",
+	"LikeObby",
+	"EquipTrail",
+	"Rebirth",
 }
 
 local REQUIRED_EVENTS = {
@@ -31,9 +39,31 @@ local REQUIRED_EVENTS = {
 	"MiningFeedback",
 	"TrainRep",
 	"TrainingFeedback",
+	"AbilityUsed",
 	"ObbyFeedback",
 	"ServerAnnounce",
 	"ClientMetric",
+	"ClutchAlertEvent",
+}
+
+local REQUIRED_VFX_PACKS = {
+	"MoltenOreBurst",
+	"CourseClearFountain",
+	"SkyfallMeteor",
+	"WindUpdraftVortex",
+	"TrailSummitPortal",
+	"AbilityHeavyPush",
+	"AbilityHighJump",
+	"AbilityAirDash",
+	"AbilityBrace",
+	"AbilityGroundPound",
+	"AbilityWallCling",
+	"AbilitySecondWind",
+	"AbilityIceGrip",
+	"PieceMagmaTemper",
+	"PieceSweeperHit",
+	"PieceGlacierTraction",
+	"PieceGravityInvert",
 }
 
 local function checkCatalog()
@@ -120,7 +150,8 @@ local function checkLaneGymClearance(): { string }
 	local bad: { string } = {}
 	local spacing = if type(GameConfig.ObbyLayout) == "table" then (tonumber(GameConfig.ObbyLayout.PieceSpacingZ) or 16) else 16
 	local plotLength = spacing * 42 -- expanded-cap style length sample
-	for i = 0, 19 do
+	-- Sample denser lane band so SoftLaunchReady catches far-slot overlap too
+	for i = 0, 39 do
 		local origin = GameConfig.GetLaneOrigin(i)
 		if GameConfig.LaneOriginOverlapsGym(origin, plotLength) then
 			table.insert(bad, ("lane%d@%.0f,%.0f"):format(i, origin.X, origin.Z))
@@ -185,11 +216,108 @@ local function checkLanePath(): string?
 	return nil
 end
 
-task.defer(function()
+local function checkGameplayTags(): { string }
+	local missing: { string } = {}
+	-- WorldBuilder tags after defer; wait briefly so soft-launch smoke is honest
+	local deadline = os.clock() + 6.0
+	while os.clock() < deadline do
+		local mines = #CollectionService:GetTagged("MineNode")
+		local gyms = #CollectionService:GetTagged("GymStation")
+		if mines > 0 and gyms > 0 then
+			return missing
+		end
+		task.wait(0.25)
+	end
+	if #CollectionService:GetTagged("MineNode") == 0 then
+		table.insert(missing, "tag:MineNode")
+	end
+	if #CollectionService:GetTagged("GymStation") == 0 then
+		table.insert(missing, "tag:GymStation")
+	end
+	return missing
+end
+
+local function checkBindables(): { string }
+	local missing: { string } = {}
+	local deadline = os.clock() + 6.0
+	while os.clock() < deadline do
+		local chaos = ServerScriptService:FindFirstChild("TriggerChaosBindable")
+		local clutch = ServerScriptService:FindFirstChild("BroadcastClutchRunner")
+		if chaos and chaos:IsA("BindableEvent") and clutch and clutch:IsA("BindableEvent") then
+			return missing
+		end
+		task.wait(0.25)
+	end
+	local chaos = ServerScriptService:FindFirstChild("TriggerChaosBindable")
+	local clutch = ServerScriptService:FindFirstChild("BroadcastClutchRunner")
+	if not (chaos and chaos:IsA("BindableEvent")) then
+		table.insert(missing, "Bindable:TriggerChaosBindable")
+	end
+	if not (clutch and clutch:IsA("BindableEvent")) then
+		table.insert(missing, "Bindable:BroadcastClutchRunner")
+	end
+	return missing
+end
+
+local function checkAtmosphereConfig(): { string }
+	local missing: { string } = {}
+	if type(GameConfig.ChaosSchedule) ~= "table" then
+		table.insert(missing, "ChaosSchedule")
+	end
+	if type(GameConfig.WorldAtmosphere) ~= "table" then
+		table.insert(missing, "WorldAtmosphere")
+	end
+	local branding = if type(GameConfig.Assets) == "table" then GameConfig.Assets.Branding else nil
+	if type(branding) ~= "table" or not GameConfig.IsLiveAssetId(branding.GameLogo) then
+		table.insert(missing, "Assets.Branding.GameLogo")
+	end
+	return missing
+end
+
+local function resolveVfxRoot(): Instance?
+	local root = ReplicatedStorage:FindFirstChild("VFX")
+	if root then
+		return root
+	end
+	local shared = ReplicatedStorage:FindFirstChild("Shared")
+	if shared then
+		return shared:FindFirstChild("VFX")
+	end
+	return nil
+end
+
+local function checkVfxPacks(): { string }
+	local missing: { string } = {}
+	local deadline = os.clock() + 4.0
+	local root: Instance? = nil
+	while os.clock() < deadline do
+		root = resolveVfxRoot()
+		if root then
+			break
+		end
+		task.wait(0.25)
+	end
+	if not root then
+		table.insert(missing, "ReplicatedStorage.VFX")
+		return missing
+	end
+	for _, packName in ipairs(REQUIRED_VFX_PACKS) do
+		local folder = root:FindFirstChild(packName)
+		if not folder then
+			table.insert(missing, "VFX." .. packName)
+		end
+	end
+	return missing
+end
+
+task.spawn(function()
 	if not enabled then
 		ReplicatedStorage:SetAttribute("SoftLaunchReady", true)
 		return
 	end
+
+	-- Give WorldBuilder / Event services a beat to tag and create bindables
+	task.wait(1.0)
 
 	local missing = checkCatalog()
 	local missingSpecs = checkPieceSpecs()
@@ -200,17 +328,26 @@ task.defer(function()
 	local mutErr = checkOreMutations()
 	local firstMomentsErr = checkFirstMoments()
 	local lanePathErr = checkLanePath()
+	local missingTags = checkGameplayTags()
+	local missingBindables = checkBindables()
+	local missingAtmosphere = checkAtmosphereConfig()
+	local missingVfx = checkVfxPacks()
 
 	local requireLive = soft.RequireLiveProducts == true
 	local catalogOk = (#missing == 0) or not requireLive
+	-- VFX packs live in Studio (not Rojo); warn if missing but don't block SoftLaunchReady.
 	local ready = catalogOk
 		and (#missingSpecs == 0)
 		and (#missingRemotes == 0)
+		and (#missingIcons == 0)
 		and (#overlappingLanes == 0)
 		and weeklyErr == nil
 		and mutErr == nil
 		and firstMomentsErr == nil
 		and lanePathErr == nil
+		and (#missingTags == 0)
+		and (#missingBindables == 0)
+		and (#missingAtmosphere == 0)
 
 	ReplicatedStorage:SetAttribute("SoftLaunchReady", ready)
 	ReplicatedStorage:SetAttribute("SoftLaunchMissingProducts", table.concat(missing, ","))
@@ -218,6 +355,11 @@ task.defer(function()
 	ReplicatedStorage:SetAttribute("SoftLaunchSmokeFailed", table.concat({
 		table.concat(missingRemotes, ","),
 		table.concat(overlappingLanes, ","),
+		table.concat(missingIcons, ","),
+		table.concat(missingTags, ","),
+		table.concat(missingBindables, ","),
+		table.concat(missingAtmosphere, ","),
+		table.concat(missingVfx, ","),
 		weeklyErr or "",
 		mutErr or "",
 		firstMomentsErr or "",
@@ -247,7 +389,27 @@ task.defer(function()
 	if #overlappingLanes > 0 then
 		warn(("[SoftLaunch] Lane/gym overlap: %s"):format(table.concat(overlappingLanes, ", ")))
 	else
-		print("[SoftLaunch] Lane origins clear gym AABB (sampled 0–19).")
+		print("[SoftLaunch] Lane origins clear gym AABB (sampled 0–39).")
+	end
+	if #missingTags > 0 then
+		warn(("[SoftLaunch] Missing gameplay tags: %s"):format(table.concat(missingTags, ", ")))
+	else
+		print("[SoftLaunch] MineNode + GymStation tags present.")
+	end
+	if #missingBindables > 0 then
+		warn(("[SoftLaunch] Missing bindables: %s"):format(table.concat(missingBindables, ", ")))
+	else
+		print("[SoftLaunch] Chaos + clutch bindables present.")
+	end
+	if #missingAtmosphere > 0 then
+		warn(("[SoftLaunch] Config gaps: %s"):format(table.concat(missingAtmosphere, ", ")))
+	else
+		print("[SoftLaunch] ChaosSchedule / WorldAtmosphere / Branding OK.")
+	end
+	if #missingVfx > 0 then
+		warn(("[SoftLaunch] VFX packs missing (confirm Studio drop): %s"):format(table.concat(missingVfx, ", ")))
+	else
+		print("[SoftLaunch] P1 VFX packs present under ReplicatedStorage.VFX.")
 	end
 	if weeklyErr then
 		warn("[SoftLaunch] " .. weeklyErr)

@@ -57,8 +57,10 @@ local function wireObbySmartDock(ctx: any, W: any): any
 
 	local shoutBanner = Instance.new("Frame")
 	shoutBanner.Name = "ServerShoutBanner"
+	-- Align with Hud STACK_STATUS_Y (~202) so FTUE/guide stays clear above
+	local shoutY = (tonumber(ctx.HUD_BELOW_TOP) or 140) + 62
 	shoutBanner.Size = UDim2.fromOffset(560, 44)
-	shoutBanner.Position = UDim2.new(0.5, -280, 0, 168)
+	shoutBanner.Position = UDim2.new(0.5, -280, 0, shoutY)
 	W.styleCard(shoutBanner, Color3.fromRGB(255, 120, 80), 10)
 	shoutBanner.Visible = false
 	shoutBanner.Parent = W.screenGui
@@ -357,7 +359,7 @@ local function wireObbySmartDock(ctx: any, W: any): any
 	W.btnLike.MouseButton1Click:Connect(function()
 		local visitOwnerId = ctx.lastVisitedOwnerId
 		if not visitOwnerId then
-			W.showToast("Run another W.player's obby first to upvote it!", Color3.fromRGB(255, 185, 95))
+			W.showToast("Run another player's obby first to upvote it!", Color3.fromRGB(255, 185, 95))
 			return
 		end
 		local ok, msg = W.likeFunc:InvokeServer(visitOwnerId)
@@ -524,7 +526,14 @@ local function wireObbySmartDock(ctx: any, W: any): any
 	local upgPickaxeBtn = W.makeActionBtn(shopModal, UDim2.fromOffset(310, 34), UDim2.fromOffset(14, 48), "Upgrade Pickaxe", Color3.fromRGB(45, 58, 82))
 	local upgGymBtn = W.makeActionBtn(shopModal, UDim2.fromOffset(310, 34), UDim2.fromOffset(14, 88), "Upgrade Gym Amplifier", Color3.fromRGB(45, 58, 82))
 	local upgCapBtn = W.makeActionBtn(shopModal, UDim2.fromOffset(310, 34), UDim2.fromOffset(14, 128), "Upgrade Architect Max Pieces", Color3.fromRGB(45, 58, 82))
-	local rebirthBtn = W.makeActionBtn(shopModal, UDim2.fromOffset(310, 38), UDim2.fromOffset(14, 170), "REBIRTH (Req: 150 Total Stats)", Color3.fromRGB(145, 65, 195))
+	local rebirthReq = math.max(1, math.floor(tonumber(GameConfig.Rebirth.RequiredTotalStats) or 180))
+	local rebirthBtn = W.makeActionBtn(
+		shopModal,
+		UDim2.fromOffset(310, 38),
+		UDim2.fromOffset(14, 170),
+		("REBIRTH (Req: %d Total Stats)"):format(rebirthReq),
+		Color3.fromRGB(145, 65, 195)
+	)
 	
 	upgPickaxeBtn.MouseButton1Click:Connect(function()
 		local ok, msg = W.buyUpgradeFunc:InvokeServer("PickaxeTier")

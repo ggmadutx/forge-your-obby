@@ -118,8 +118,9 @@ end)
 -- Clutch Spectate Banner
 local spectateBar = Instance.new("Frame")
 spectateBar.Name = "ClutchSpectateBar"
-spectateBar.Size = UDim2.fromOffset(520, 46)
-spectateBar.Position = UDim2.new(0.5, 0, 0, 132)
+	-- Align with FtueGuide STACK_GUIDE_Y (~144); FTUE is done before clutch spectate unlocks
+	spectateBar.Size = UDim2.fromOffset(520, 46)
+	spectateBar.Position = UDim2.new(0.5, 0, 0, 144)
 spectateBar.AnchorPoint = Vector2.new(0.5, 0)
 spectateBar.BackgroundColor3 = Color3.fromRGB(32, 18, 44)
 spectateBar.Visible = false

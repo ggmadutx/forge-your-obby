@@ -299,7 +299,36 @@ end
 local obbyFoldersByUserId: { [number]: Folder } = {}
 local finishPadsByUserId: { [number]: BasePart } = {}
 local slotIndexByUserId: { [number]: number } = {}
+local freeLaneIndices: { number } = {}
 local nextLaneIndex = 0
+
+local function allocateLaneIndex(ownerUserId: number): number
+	local existing = slotIndexByUserId[ownerUserId]
+	if existing ~= nil then
+		return existing
+	end
+	local recycled = table.remove(freeLaneIndices)
+	local laneIndex = if recycled ~= nil then recycled else nextLaneIndex
+	if recycled == nil then
+		nextLaneIndex += 1
+	end
+	slotIndexByUserId[ownerUserId] = laneIndex
+	return laneIndex
+end
+
+local function releaseLaneIndex(ownerUserId: number)
+	local laneIndex = slotIndexByUserId[ownerUserId]
+	slotIndexByUserId[ownerUserId] = nil
+	if laneIndex == nil then
+		return
+	end
+	for _, freeIdx in ipairs(freeLaneIndices) do
+		if freeIdx == laneIndex then
+			return
+		end
+	end
+	table.insert(freeLaneIndices, laneIndex)
+end
 local runStateByRunnerId: { [number]: RunState } = {}
 local completingRunByUserId: { [number]: boolean } = {}
 local lastAbilityByUserId: { [number]: { [string]: number } } = {}
@@ -1079,63 +1108,31 @@ local function tryCompleteRun(runner: Player)
 	)
 end
 
-local function rebuildPlayerObby(ownerPlayer: Player, clearActiveRuns: boolean?)
-	local ownerUserId = ownerPlayer.UserId
-	local profile = DataManager.GetProfile(ownerPlayer)
-	if not profile then
+-- Idempotent touch wiring (rebuild + CollectionService GetInstanceAddedSignal)
+local wiredTouchParts: { [BasePart]: boolean } = {}
+
+local function markPartWired(part: BasePart)
+	wiredTouchParts[part] = true
+	part:SetAttribute("RuntimeWired", true)
+	part.Destroying:Connect(function()
+		wiredTouchParts[part] = nil
+	end)
+end
+
+local function wireStartPadTouch(startPad: BasePart, ownerUserId: number, ownerPlayer: Player)
+	if wiredTouchParts[startPad] or startPad:GetAttribute("RuntimeWired") == true then
 		return
 	end
-
-	ownerPlayer:SetAttribute("ObbyCount", #profile.ObbySegments)
-	if clearActiveRuns == true then
-		clearRunsTargetingOwner(ownerUserId)
-	end
-	finishPadsByUserId[ownerUserId] = nil
-
-	local folder = obbyFoldersByUserId[ownerUserId]
-	if not folder then
-		folder = Instance.new("Folder")
-		folder.Name = "Obby_" .. tostring(ownerUserId)
-		folder.Parent = obbyRoot
-		obbyFoldersByUserId[ownerUserId] = folder
-	end
-
-	folder:ClearAllChildren()
-
-	local laneIndex = slotIndexByUserId[ownerUserId]
-	if laneIndex == nil then
-		laneIndex = nextLaneIndex
-		nextLaneIndex += 1
-		slotIndexByUserId[ownerUserId] = laneIndex
-	end
-
-	local origin = getLaneOrigin(laneIndex)
-
-	-- Start platform: any connected player can arm a sequential run on this lane
-	local startPad = Instance.new("Part")
-	startPad.Name = "StartPad"
-	startPad.Size = Vector3.new(12, 1, 12)
-	startPad.Position = origin
-	startPad.Anchored = true
-	startPad.Material = Enum.Material.SmoothPlastic
-	startPad.Color = Color3.fromRGB(80, 200, 120)
-	startPad:SetAttribute("Order", 0)
-	startPad:SetAttribute("PlotId", tostring(ownerUserId))
-	startPad:SetAttribute("OwnerUserId", ownerUserId)
-	CollectionService:AddTag(startPad, "ObbyCheckpoint")
-	startPad.Parent = folder
-
+	markPartWired(startPad)
 	startPad.Touched:Connect(function(hit: BasePart)
 		local toucher = getToucherPlayer(hit)
 		if not toucher then
 			return
 		end
-
 		local currentOwnerProfile = DataManager.GetProfile(ownerPlayer)
 		if not currentOwnerProfile or #currentOwnerProfile.ObbySegments == 0 then
 			return
 		end
-
 		local existing = runStateByRunnerId[toucher.UserId]
 		if not existing or not existing.Active or existing.TargetOwnerId ~= ownerUserId or existing.ClearedIndex > 0 then
 			local segCount, mutationSum, hasGoldenRing = snapshotCourseForRun(currentOwnerProfile.ObbySegments)
@@ -1164,6 +1161,141 @@ local function rebuildPlayerObby(ownerPlayer: Player, clearActiveRuns: boolean?)
 			feedbackEvent:FireClient(toucher, "RunStarted", segCount, ownerPlayer.Name, ownerUserId)
 		end
 	end)
+end
+
+local function wireSegmentTouch(segmentPart: BasePart, ownerUserId: number, segmentIndex: number, count: number, pieceType: string)
+	if wiredTouchParts[segmentPart] or segmentPart:GetAttribute("RuntimeWired") == true then
+		return
+	end
+	if isPushGateType(pieceType) or pieceType == "IllusionSplitBridge" then
+		markPartWired(segmentPart)
+		return
+	end
+	markPartWired(segmentPart)
+	segmentPart.Touched:Connect(function(hit: BasePart)
+		local toucher = getToucherPlayer(hit)
+		local character = toucher and toucher.Character
+		if not toucher or not character then
+			return
+		end
+		local runner = toucher
+		local runnerId = runner.UserId
+		advanceCheckpoint(runner, ownerUserId, segmentIndex, count)
+		if pieceType == "BouncePad" then
+			applyBounceImpulse(runner, character, runnerId)
+		elseif pieceType == "SpeedStrip" then
+			applySpeedSurge(runner, character, runnerId)
+		end
+	end)
+end
+
+local function wireFinishPadTouch(finishPad: BasePart, ownerUserId: number)
+	if wiredTouchParts[finishPad] or finishPad:GetAttribute("RuntimeWired") == true then
+		return
+	end
+	markPartWired(finishPad)
+	finishPad.Touched:Connect(function(hit: BasePart)
+		local toucher = getToucherPlayer(hit)
+		if not toucher then
+			return
+		end
+		local state = runStateByRunnerId[toucher.UserId]
+		if state and state.Active and state.TargetOwnerId == ownerUserId then
+			tryCompleteRun(toucher)
+		end
+	end)
+end
+
+local function bindTaggedObbyInstance(inst: Instance)
+	if not inst:IsA("BasePart") then
+		return
+	end
+	if wiredTouchParts[inst] or inst:GetAttribute("RuntimeWired") == true then
+		return
+	end
+	-- Featured showcase lanes are display-only
+	if inst:GetAttribute("FeaturedFallback") == true then
+		markPartWired(inst)
+		return
+	end
+	local ownerUserId = tonumber(inst:GetAttribute("OwnerUserId"))
+	if not ownerUserId then
+		return
+	end
+	local ownerPlayer = Players:GetPlayerByUserId(ownerUserId)
+	local order = tonumber(inst:GetAttribute("Order"))
+	if order == 0 and ownerPlayer then
+		wireStartPadTouch(inst, ownerUserId, ownerPlayer)
+		return
+	end
+	if inst.Name == "FinishTrophyPad" or (type(order) == "number" and order > 0 and inst:GetAttribute("PieceType") == nil) then
+		wireFinishPadTouch(inst, ownerUserId)
+		return
+	end
+	local pieceType = tostring(inst:GetAttribute("PieceType") or inst:GetAttribute("ObstacleType") or "")
+	local segmentIndex = math.max(1, math.floor(tonumber(inst:GetAttribute("SegmentIndex")) or tonumber(order) or 1))
+	local profile = if ownerPlayer then DataManager.GetProfile(ownerPlayer) else nil
+	local count = if profile and type(profile.ObbySegments) == "table" then #profile.ObbySegments else segmentIndex
+	if pieceType ~= "" then
+		local mutationName = tostring(inst:GetAttribute("Mutation") or "Standard")
+		local isVip = ownerPlayer ~= nil and ownerPlayer:GetAttribute("Gamepass_VIPArchitect") == true
+		local folder = obbyFoldersByUserId[ownerUserId]
+		local origin = if folder then folder:FindFirstChild("StartPad") :: BasePart? else nil
+		local laneOrigin = if origin then CFrame.new(origin.Position) else CFrame.new()
+		ObstacleRuntime.AttachBehavior(
+			inst,
+			pieceType,
+			laneOrigin,
+			mutationName,
+			isVip,
+			function(runner: Player)
+				advanceCheckpoint(runner, ownerUserId, segmentIndex, count)
+			end
+		)
+		wireSegmentTouch(inst, ownerUserId, segmentIndex, count, pieceType)
+	end
+end
+
+local function rebuildPlayerObby(ownerPlayer: Player, clearActiveRuns: boolean?)
+	local ownerUserId = ownerPlayer.UserId
+	local profile = DataManager.GetProfile(ownerPlayer)
+	if not profile then
+		return
+	end
+
+	ownerPlayer:SetAttribute("ObbyCount", #profile.ObbySegments)
+	if clearActiveRuns == true then
+		clearRunsTargetingOwner(ownerUserId)
+	end
+	finishPadsByUserId[ownerUserId] = nil
+
+	local folder = obbyFoldersByUserId[ownerUserId]
+	if not folder then
+		folder = Instance.new("Folder")
+		folder.Name = "Obby_" .. tostring(ownerUserId)
+		folder.Parent = obbyRoot
+		obbyFoldersByUserId[ownerUserId] = folder
+	end
+
+	folder:ClearAllChildren()
+
+	local laneIndex = allocateLaneIndex(ownerUserId)
+	local origin = getLaneOrigin(laneIndex)
+
+	-- Start platform: any connected player can arm a sequential run on this lane
+	local startPad = Instance.new("Part")
+	startPad.Name = "StartPad"
+	startPad.Size = Vector3.new(12, 1, 12)
+	startPad.Position = origin
+	startPad.Anchored = true
+	startPad.Material = Enum.Material.SmoothPlastic
+	startPad.Color = Color3.fromRGB(80, 200, 120)
+	startPad:SetAttribute("Order", 0)
+	startPad:SetAttribute("PlotId", tostring(ownerUserId))
+	startPad:SetAttribute("OwnerUserId", ownerUserId)
+	startPad.Parent = folder
+	wireStartPadTouch(startPad, ownerUserId, ownerPlayer)
+	CollectionService:AddTag(startPad, "ObbyCheckpoint")
 
 	local liveSegments = profile.ObbySegments
 	local isFeaturedFallback = #liveSegments == 0
@@ -1204,8 +1336,6 @@ local function rebuildPlayerObby(ownerPlayer: Player, clearActiveRuns: boolean?)
 		segmentPart:SetAttribute("Order", i)
 		segmentPart:SetAttribute("Facing", facing)
 		segmentPart:SetAttribute("Turn", if pose then pose.Turn else "Forward")
-		CollectionService:AddTag(segmentPart, "ObbyObstacle")
-		CollectionService:AddTag(segmentPart, "ObbyCheckpoint")
 		local pieceDef = GameConfig.ObbyPieces[pieceType]
 		if pieceDef and type(pieceDef.RequiredAbility) == "string" then
 			segmentPart:SetAttribute("RequiredAbility", pieceDef.RequiredAbility)
@@ -1226,27 +1356,12 @@ local function rebuildPlayerObby(ownerPlayer: Player, clearActiveRuns: boolean?)
 					advanceCheckpoint(runner, ownerUserId, i, count)
 				end
 			)
+			wireSegmentTouch(segmentPart, ownerUserId, i, count, pieceType)
+		else
+			markPartWired(segmentPart)
 		end
-
-		if not isFeaturedFallback and not isPushGateType(pieceType) and pieceType ~= "IllusionSplitBridge" then
-			segmentPart.Touched:Connect(function(hit: BasePart)
-				local toucher = getToucherPlayer(hit)
-				local character = toucher and toucher.Character
-				if not toucher or not character then
-					return
-				end
-
-				local runner = toucher
-				local runnerId = runner.UserId
-				advanceCheckpoint(runner, ownerUserId, i, count)
-
-				if pieceType == "BouncePad" then
-					applyBounceImpulse(runner, character, runnerId)
-				elseif pieceType == "SpeedStrip" then
-					applySpeedSurge(runner, character, runnerId)
-				end
-			end)
-		end
+		CollectionService:AddTag(segmentPart, "ObbyObstacle")
+		CollectionService:AddTag(segmentPart, "ObbyCheckpoint")
 	end
 
 	-- Finish Trophy platform (skip for featured showcase fallbacks)
@@ -1262,21 +1377,10 @@ local function rebuildPlayerObby(ownerPlayer: Player, clearActiveRuns: boolean?)
 		finishPad:SetAttribute("PlotId", tostring(ownerUserId))
 		finishPad:SetAttribute("OwnerUserId", ownerUserId)
 		finishPad:SetAttribute("Facing", facingAfter)
-		CollectionService:AddTag(finishPad, "ObbyCheckpoint")
 		finishPad.Parent = folder
 		finishPadsByUserId[ownerUserId] = finishPad
-
-		finishPad.Touched:Connect(function(hit: BasePart)
-			local toucher = getToucherPlayer(hit)
-			if not toucher then
-				return
-			end
-
-			local state = runStateByRunnerId[toucher.UserId]
-			if state and state.Active and state.TargetOwnerId == ownerUserId then
-				tryCompleteRun(toucher)
-			end
-		end)
+		wireFinishPadTouch(finishPad, ownerUserId)
+		CollectionService:AddTag(finishPad, "ObbyCheckpoint")
 	else
 		finishPadsByUserId[ownerUserId] = nil
 	end
@@ -1300,6 +1404,29 @@ end)
 laneRebuildBindable.Event:Connect(function(player: any)
 	if typeof(player) == "Instance" and player:IsA("Player") and DataManager.GetProfile(player) then
 		rebuildPlayerObby(player, false)
+	end
+end)
+
+-- CollectionService: Studio/streaming-tagged pads bind when rebuild didn't already wire them
+local function onTaggedObbyInstance(inst: Instance)
+	task.defer(bindTaggedObbyInstance, inst)
+end
+for _, inst in ipairs(CollectionService:GetTagged("ObbyCheckpoint")) do
+	onTaggedObbyInstance(inst)
+end
+for _, inst in ipairs(CollectionService:GetTagged("ObbyObstacle")) do
+	onTaggedObbyInstance(inst)
+end
+CollectionService:GetInstanceAddedSignal("ObbyCheckpoint"):Connect(onTaggedObbyInstance)
+CollectionService:GetInstanceAddedSignal("ObbyObstacle"):Connect(onTaggedObbyInstance)
+CollectionService:GetInstanceRemovedSignal("ObbyCheckpoint"):Connect(function(inst: Instance)
+	if inst:IsA("BasePart") then
+		wiredTouchParts[inst] = nil
+	end
+end)
+CollectionService:GetInstanceRemovedSignal("ObbyObstacle"):Connect(function(inst: Instance)
+	if inst:IsA("BasePart") then
+		wiredTouchParts[inst] = nil
 	end
 end)
 
@@ -1371,7 +1498,7 @@ Players.PlayerRemoving:Connect(function(player)
 		obbyFoldersByUserId[userId] = nil
 	end
 	finishPadsByUserId[userId] = nil
-	slotIndexByUserId[userId] = nil
+	releaseLaneIndex(userId)
 	runStateByRunnerId[userId] = nil
 	completingRunByUserId[userId] = nil
 	lastAbilityByUserId[userId] = nil
@@ -1428,12 +1555,7 @@ placeFunc.OnServerInvoke = function(player: Player, pieceType: any, turnArg: any
 		return false, "Obstacle does not fit within your plot."
 	end
 
-	local laneIndex = slotIndexByUserId[player.UserId]
-	if laneIndex == nil then
-		laneIndex = nextLaneIndex
-		nextLaneIndex += 1
-		slotIndexByUserId[player.UserId] = laneIndex
-	end
+	local laneIndex = allocateLaneIndex(player.UserId)
 	local origin = getLaneOrigin(laneIndex)
 	local _, tipNow, facingNow = LanePath.Compute(origin, profile.ObbySegments)
 	local nextTip, _nextFacing = LanePath.Step(tipNow, facingNow, turn)

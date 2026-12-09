@@ -1090,15 +1090,14 @@ GameConfig.Assets = {
 			"rbxassetid://137272866175746",
 		},
 	},
-	-- Studio folders under ReplicatedStorage.VFX (drop rblxai PlayVFX packs here).
-	-- New ability/piece keys soft-fall back via VFXFallbacks until packs are dropped.
+	-- Studio folders under ReplicatedStorage.VFX (P1+ packs already dropped in Studio).
+	-- VFXFallbacks only used if a named folder is temporarily missing.
 	VFX = {
 		MoltenOreBurst = "MoltenOreBurst", -- ore break / crit burst (player)
 		CourseClearFountain = "CourseClearFountain", -- own/guest clear (player)
 		SkyfallMeteor = "SkyfallMeteor", -- LowGravityMeteor / MeteorChaos arena (world+player)
 		WindUpdraftVortex = "WindUpdraftVortex", -- WindUpdraft piece / updraft touch (player)
 		TrailSummitPortal = "TrailSummitPortal", -- trail equip / summit egg (player)
-		-- Ability packs (generate with rblxai — see Assets.RblxaiQueue)
 		AbilityHeavyPush = "AbilityHeavyPush",
 		AbilityHighJump = "AbilityHighJump",
 		AbilityAirDash = "AbilityAirDash",
@@ -1107,13 +1106,12 @@ GameConfig.Assets = {
 		AbilityWallCling = "AbilityWallCling",
 		AbilitySecondWind = "AbilitySecondWind",
 		AbilityIceGrip = "AbilityIceGrip",
-		-- Piece accent packs
 		PieceMagmaTemper = "PieceMagmaTemper",
 		PieceSweeperHit = "PieceSweeperHit",
 		PieceGlacierTraction = "PieceGlacierTraction",
 		PieceGravityInvert = "PieceGravityInvert",
 	},
-	-- When dedicated pack folder missing, reuse a live pack
+	-- Safety net if a Studio pack folder is renamed/missing mid-session
 	VFXFallbacks = {
 		AbilityHeavyPush = "MoltenOreBurst",
 		AbilityHighJump = "WindUpdraftVortex",

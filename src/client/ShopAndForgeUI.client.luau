@@ -516,11 +516,39 @@ for recipeId, recipe in pairs(GameConfig.ForgeRecipes) do
 end
 table.sort(recipeIds)
 
+local ORE_SHORT: { [string]: string } = {
+	Iron = "Iron",
+	Titanium = "Ti",
+	Obsidian = "Obs",
+	MagmaCore = "Magma",
+	AetherShard = "Aether",
+	FrostCrystal = "Frost",
+}
+
+local function formatRecipeInputs(inputs: any): string
+	if type(inputs) ~= "table" then
+		return ""
+	end
+	local parts: { string } = {}
+	for oreName, qtyRaw in pairs(inputs) do
+		local qty = math.max(0, math.floor(tonumber(qtyRaw) or 0))
+		if type(oreName) == "string" and qty > 0 then
+			table.insert(parts, ("%d %s"):format(qty, ORE_SHORT[oreName] or oreName))
+		end
+	end
+	table.sort(parts)
+	return table.concat(parts, " · ")
+end
+
 for _, recipeId in ipairs(recipeIds) do
 	local recipe = GameConfig.ForgeRecipes[recipeId]
 	local durationSec = math.max(0, math.floor(tonumber(recipe.DurationSeconds) or 0))
 	local mins = math.max(1, math.floor(durationSec / 60))
 	local isRelic = recipe.Unbuyable == true
+	local costLine = formatRecipeInputs(recipe.Inputs)
+	local subtitle = if isRelic
+		then (if costLine ~= "" then ("Unbuyable · %dm · %s"):format(mins, costLine) else ("Unbuyable time-gate · %dm"):format(mins))
+		else (if costLine ~= "" then ("Craft %dm · %s"):format(mins, costLine) else ("Craft Time: %dm"):format(mins))
 	local recipeIcon: string? = if type(recipe.Icon) == "string" then recipe.Icon else nil
 	local assetsIcons = if type(GameConfig.Assets) == "table" then GameConfig.Assets.ForgeRecipeIcons else nil
 	if type(assetsIcons) == "table" and type(assetsIcons[recipeId]) == "string" then
@@ -531,7 +559,7 @@ for _, recipeId in ipairs(recipeIds) do
 	end
 	addStoreRow(
 		(if isRelic then "Relic: " else "Forge: ") .. tostring(recipe.Label or recipeId),
-		(if isRelic then "Unbuyable time-gate · %dm" else "Craft Time: %dm"):format(mins),
+		subtitle,
 		if isRelic then "RELIC" else "START",
 		recipeIcon,
 		if isRelic then Color3.fromRGB(186, 120, 255) else Color3.fromRGB(255, 166, 64),

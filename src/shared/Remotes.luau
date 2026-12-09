@@ -7,7 +7,6 @@ local Remotes = {}
 local REMOTE_EVENTS = {
 	"MineNode",
 	"MiningFeedback",
-	"ProfileSynced",
 	"TrainRep",
 	"TrainingFeedback",
 	"AbilityUsed",

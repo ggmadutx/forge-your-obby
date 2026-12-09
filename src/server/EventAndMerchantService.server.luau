@@ -1454,6 +1454,8 @@ local function spawnNpcRunOnLane(ownerPlayer: Player)
 	end
 
 	activeNpcRunByOwnerId[ownerId] = true
+	-- Stamp attempt at spawn so fails still cool down (prevents 45s respawn spam on blocked lanes)
+	lastNpcAttemptByOwnerId[ownerId] = os.clock()
 
 	local npc = Instance.new("Model")
 	npc.Name = NPC_NAMES[math.random(1, #NPC_NAMES)]
@@ -1566,6 +1568,7 @@ local function spawnNpcRunOnLane(ownerPlayer: Player)
 			end
 		end
 
+		lastNpcAttemptByOwnerId[ownerPlayer.UserId] = os.clock()
 		activeNpcRunByOwnerId[ownerPlayer.UserId] = nil
 		if npc.Parent then
 			npc:Destroy()

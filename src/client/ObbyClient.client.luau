@@ -299,7 +299,7 @@ local function refreshUnifiedHud()
 	if pendingT > 0 then
 		if pendingM > 0 then
 			offlineBanner.Size = UDim2.fromOffset(520, 92)
-			offlineBanner.Position = UDim2.new(0.5, -260, 0, HUD_BELOW_TOP + 90)
+			offlineBanner.Position = UDim2.new(0.5, -260, 0, HUD_BELOW_TOP + 270)
 			local stroke = offlineBanner:FindFirstChildOfClass("UIStroke")
 			if stroke then
 				stroke.Color = Color3.fromRGB(195, 120, 255)
@@ -316,7 +316,7 @@ local function refreshUnifiedHud()
 			claimOfflineBtn.Text = "CLAIM & SEE"
 		else
 			offlineBanner.Size = UDim2.fromOffset(500, 76)
-			offlineBanner.Position = UDim2.new(0.5, -250, 0, HUD_BELOW_TOP + 90)
+			offlineBanner.Position = UDim2.new(0.5, -250, 0, HUD_BELOW_TOP + 270)
 			local stroke = offlineBanner:FindFirstChildOfClass("UIStroke")
 			if stroke then
 				stroke.Color = Color3.fromRGB(255, 215, 70)

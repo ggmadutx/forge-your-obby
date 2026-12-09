@@ -74,8 +74,8 @@ local function ensureVerifiedBadge(bg: Instance, visible: boolean)
 	end
 end
 
--- Workspace BillboardGui TextButtons rarely receive input — dock [G] Like is the wired path.
-local function ensureLikeButton(bg: Instance, ownerUserId: number?, layoutOrder: number)
+-- Hint only — clickable Like is a client PlayerGui Billboard (Workspace BillboardGui buttons don't get input).
+local function ensureLikeHint(bg: Instance, ownerUserId: number?, layoutOrder: number)
 	local existing = bg:FindFirstChild("HoloLikeBtn")
 	if existing then
 		existing:Destroy()
@@ -93,7 +93,7 @@ local function ensureLikeButton(bg: Instance, ownerUserId: number?, layoutOrder:
 		hint.Parent = bg
 	end
 	hint.LayoutOrder = layoutOrder
-	hint.Text = if ownerUserId and ownerUserId > 0 then "Like from dock · [G]" else ""
+	hint.Text = if ownerUserId and ownerUserId > 0 then "♥ Like · tap button / [G]" else ""
 	hint.Visible = ownerUserId ~= nil and ownerUserId > 0
 end
 
@@ -171,7 +171,8 @@ function FeaturedLanes.EnsureHologram(
 			pbLbl.Visible = false
 		end
 		ensureVerifiedBadge(bgFrame, courseVerified)
-		ensureLikeButton(bgFrame, if showLike then ownerUserId else nil, 4)
+		ensureLikeHint(bgFrame, if showLike then ownerUserId else nil, 4)
+		existingGui:SetAttribute("OwnerUserId", if showLike then ownerUserId else 0)
 		if lbl then
 			return lbl
 		end
@@ -184,6 +185,7 @@ function FeaturedLanes.EnsureHologram(
 	gui.AlwaysOnTop = false
 	gui.MaxDistance = 70
 	gui.Active = true
+	gui:SetAttribute("OwnerUserId", if showLike then ownerUserId else 0)
 	gui.Parent = anchorPart
 
 	local bg = Instance.new("Frame")
@@ -259,7 +261,7 @@ function FeaturedLanes.EnsureHologram(
 	pb.Parent = bg
 
 	ensureVerifiedBadge(bg, courseVerified)
-	ensureLikeButton(bg, if showLike then ownerUserId else nil, 4)
+	ensureLikeHint(bg, if showLike then ownerUserId else nil, 4)
 
 	return stats
 end

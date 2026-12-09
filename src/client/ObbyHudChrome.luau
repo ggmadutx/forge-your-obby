@@ -11,6 +11,7 @@ local function createObbyHud(ctx: any): any
 	local playerGui = ctx.playerGui
 	local IS_TOUCH = ctx.IS_TOUCH
 	local TOUCH_ONLY = ctx.TOUCH_ONLY
+	local TOUCH_MIN_PX = math.max(36, math.floor(tonumber(ctx.TOUCH_MIN_PX) or 44))
 	local keyLabel = ctx.keyLabel
 	local likeFunc = ctx.likeFunc
 	local toastBus = ctx.toastBus
@@ -28,6 +29,12 @@ local function createObbyHud(ctx: any): any
 	local HUD_TOP = 54
 	local TOP_STACK_H = 78
 	local HUD_BELOW_TOP = HUD_TOP + TOP_STACK_H + 8 -- ~140
+	-- Mid-screen stack (shared with FtueGuide / Spectate / ServerShout): one band per job
+	local STACK_GUIDE_Y = HUD_BELOW_TOP + 4 -- FTUE / clutch spectate (~144)
+	local STACK_STATUS_Y = HUD_BELOW_TOP + 62 -- run timer / chaos / shout (~202)
+	local STACK_TOAST_Y = HUD_BELOW_TOP + 96 -- toast pool (~236)
+	local STACK_PROMO_Y = HUD_BELOW_TOP + 214 -- weekly gift / soft-launch publish (~354)
+	local STACK_OFFLINE_Y = HUD_BELOW_TOP + 270 -- welcome-back / rust (~410)
 	
 	local function styleCard(frame: GuiObject, strokeColor: Color3, radius: number?)
 		frame.BackgroundColor3 = Color3.fromRGB(16, 20, 28)
@@ -192,7 +199,7 @@ local function createObbyHud(ctx: any): any
 	-- 2. Live Speedrun Stopwatch & Arena Event Pill
 	local subStatusPill = Instance.new("TextLabel")
 	subStatusPill.Size = UDim2.fromOffset(300, 24)
-	subStatusPill.Position = UDim2.new(0.5, 0, 0, HUD_BELOW_TOP + 28)
+	subStatusPill.Position = UDim2.new(0.5, 0, 0, STACK_STATUS_Y)
 	subStatusPill.AnchorPoint = Vector2.new(0.5, 0)
 	subStatusPill.BackgroundColor3 = Color3.fromRGB(20, 26, 38)
 	subStatusPill.BackgroundTransparency = 0.28
@@ -209,7 +216,7 @@ local function createObbyHud(ctx: any): any
 	type ToastSlot = { Frame: Frame, Label: TextLabel, Token: number }
 	local toastPool: { ToastSlot } = {}
 	local toastCursor = 0
-	local TOAST_BASE_Y = HUD_BELOW_TOP + 56
+	local TOAST_BASE_Y = STACK_TOAST_Y
 	for i = 1, 3 do
 		local frame = Instance.new("Frame")
 		frame.Name = "Toast_" .. i
@@ -267,7 +274,7 @@ local function createObbyHud(ctx: any): any
 	local offlineBanner = Instance.new("Frame")
 	offlineBanner.Name = "OfflineRewardBanner"
 	offlineBanner.Size = UDim2.fromOffset(500, 72)
-	offlineBanner.Position = UDim2.new(0.5, -250, 0, HUD_BELOW_TOP + 90)
+	offlineBanner.Position = UDim2.new(0.5, -250, 0, STACK_OFFLINE_Y)
 	styleCard(offlineBanner, Color3.fromRGB(255, 215, 70), 10)
 	offlineBanner.Visible = false
 	offlineBanner.Parent = screenGui
@@ -310,7 +317,7 @@ local function createObbyHud(ctx: any): any
 	local rustBanner = Instance.new("Frame")
 	rustBanner.Name = "RustWarmupBanner"
 	rustBanner.Size = UDim2.fromOffset(500, 56)
-	rustBanner.Position = UDim2.new(0.5, -250, 0, HUD_BELOW_TOP + 186)
+	rustBanner.Position = UDim2.new(0.5, -250, 0, STACK_OFFLINE_Y + 82)
 	styleCard(rustBanner, Color3.fromRGB(160, 140, 100), 10)
 	rustBanner.Visible = false
 	rustBanner.Parent = screenGui
@@ -336,7 +343,7 @@ local function createObbyHud(ctx: any): any
 		end
 		-- Sit under offline banner when both show
 		local offlineUp = offlineBanner.Visible
-		rustBanner.Position = UDim2.new(0.5, -250, 0, if offlineUp then HUD_BELOW_TOP + 186 else HUD_BELOW_TOP + 90)
+		rustBanner.Position = UDim2.new(0.5, -250, 0, if offlineUp then STACK_OFFLINE_Y + 82 else STACK_OFFLINE_Y)
 		rustText.Text = ("You're rusty (x%d) — mining hits softer until you warm up.\nTrain %d gym rep%s or clear your own lane to shake it off."):format(
 			stacks,
 			math.max(1, repsLeft),
@@ -355,7 +362,7 @@ local function createObbyHud(ctx: any): any
 	local publishBanner = Instance.new("Frame")
 	publishBanner.Name = "SoftLaunchPublishBanner"
 	publishBanner.Size = UDim2.fromOffset(520, 36)
-	publishBanner.Position = UDim2.new(0.5, -260, 0, HUD_BELOW_TOP + 58)
+	publishBanner.Position = UDim2.new(0.5, -260, 0, STACK_PROMO_Y)
 	styleCard(publishBanner, Color3.fromRGB(255, 140, 70), 8)
 	publishBanner.Visible = false
 	publishBanner.Parent = screenGui
@@ -387,7 +394,7 @@ local function createObbyHud(ctx: any): any
 	local weeklyGiftBanner = Instance.new("Frame")
 	weeklyGiftBanner.Name = "WeeklyUpdateGiftBanner"
 	weeklyGiftBanner.Size = UDim2.fromOffset(460, 48)
-	weeklyGiftBanner.Position = UDim2.new(0.5, -230, 0, 190)
+	weeklyGiftBanner.Position = UDim2.new(0.5, -230, 0, STACK_PROMO_Y + 42)
 	styleCard(weeklyGiftBanner, Color3.fromRGB(120, 210, 255), 10)
 	weeklyGiftBanner.Visible = false
 	weeklyGiftBanner.Parent = screenGui
