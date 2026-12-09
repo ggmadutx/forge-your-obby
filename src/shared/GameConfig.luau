@@ -1060,7 +1060,7 @@ GameConfig.Assets = {
 		ChronoBootsRelic = "rbxassetid://111914742586706",
 	},
 	MapTextures = {
-		HazardCaution = "rbxassetid://137113713840399",
+		HazardCaution = "rbxassetid://0", -- was 137113713840399 (invalid / unpublished)
 		HubSandstoneTile = "rbxassetid://130623744938724",
 		MeadowStylizedGrass = "rbxassetid://111730978316777",
 		QuarryEmberRock = "rbxassetid://82620979101045",
@@ -1198,8 +1198,13 @@ GameConfig.Assets = {
 		Brace = "rbxassetid://0",
 		WallCling = "rbxassetid://0",
 	},
-	-- Alias accepted by AbilityPoseAnimator (AbilityAnims keys + AnimWallCling)
+	-- Optional Anim* paste slots (RblxaiQueue ids). AbilityPoseAnimator prefers live IDs here.
 	Anims = {
+		AnimHeavyPush = "rbxassetid://0",
+		AnimHighJump = "rbxassetid://0",
+		AnimAirDash = "rbxassetid://0",
+		AnimGroundPound = "rbxassetid://0",
+		AnimBrace = "rbxassetid://0",
 		AnimWallCling = "rbxassetid://0",
 	} :: { [string]: string },
 	-- Pasted Creator Hub Image / Mesh IDs for rblxai PlayVFX StringValue slots (numeric only)
@@ -1216,13 +1221,12 @@ GameConfig.Assets = {
 		},
 		TrailSummitPortal = {
 			["shockwave"] = "78065925770421",
-			["mesh-swirl"] = "103724309649729",
+			-- mesh-swirl / custom-portal-void cleared (invalid Output IDs)
 			["glow-core"] = "71193273724245",
 			["spark"] = "131159039659909",
 			["beam-core"] = "110074547098302",
 			["dot"] = "125157569011818",
-			-- Incomplete custom plates: Default + sensible reuse
-			["custom-portal-void"] = "88323171715191",
+			["custom-portal-void"] = "71193273724245", -- reuse glow-core
 			["custom-vortex-arms"] = "110074547098302", -- beam-core
 			["custom-energy-ribbon"] = "110074547098302", -- beam-core
 			["custom-rune-ring"] = "71193273724245", -- glow-core

@@ -203,6 +203,17 @@ local function courseHasHardPieces(segments: { any }): boolean
 end
 
 local function grantPrestigeChargesToast(player: Player, amount: number, reason: string)
+	if amount <= 0 then
+		return
+	end
+	-- Clear finish may still hold the profile busy briefly; wait then grant once.
+	local deadline = os.clock() + 8.0
+	while player.Parent and DataManager.IsProfileBusy(player) and os.clock() < deadline do
+		task.wait(0.05)
+	end
+	if not player.Parent then
+		return
+	end
 	local ok, msg, grantedRelic = DataManager.AddPrestigeCharges(player, amount, reason)
 	if ok and type(msg) == "string" then
 		feedbackEvent:FireClient(player, "Info", 0, msg)
@@ -818,29 +829,34 @@ local function tryCompleteRun(runner: Player)
 		refreshLaneHologram(ownerPlayer)
 	end
 
-	if newlyVerified then
-		feedbackEvent:FireClient(
-			runner,
-			"Info",
-			0,
-			("Course Verified! +%d Trophies — guests can trust this lane."):format(verifyBonus)
-		)
-		local progress = if type(GameConfig.PrestigeProgress) == "table" then GameConfig.PrestigeProgress else nil
-		local verifyCharges = if progress then math.max(0, math.floor(tonumber(progress.ChargesOnVerifiedClear) or 2)) else 2
-		if verifyCharges > 0 then
-			task.defer(function()
-				grantPrestigeChargesToast(runner, verifyCharges, "Course Verified")
-			end)
-		end
-	end
-
-	-- Hard-lane clears (chaos / mastery pieces) drip prestige charges toward Void Maul
+	-- Prestige drip: combine verified + hard into one grant so a busy profile can't drop the 2nd.
 	do
 		local progress = if type(GameConfig.PrestigeProgress) == "table" then GameConfig.PrestigeProgress else nil
+		local verifyCharges = if newlyVerified
+			then (if progress then math.max(0, math.floor(tonumber(progress.ChargesOnVerifiedClear) or 2)) else 2)
+			else 0
 		local hardCharges = if progress then math.max(0, math.floor(tonumber(progress.ChargesOnHardLaneClear) or 1)) else 1
-		if hardCharges > 0 and courseHasHardPieces(liveSegments) then
+		local hardEligible = hardCharges > 0 and courseHasHardPieces(liveSegments)
+		local totalCharges = verifyCharges + (if hardEligible then hardCharges else 0)
+		local reasonParts: { string } = {}
+		if verifyCharges > 0 then
+			table.insert(reasonParts, "Course Verified")
+		end
+		if hardEligible then
+			table.insert(reasonParts, "Hard lane clear")
+		end
+		if newlyVerified then
+			feedbackEvent:FireClient(
+				runner,
+				"Info",
+				0,
+				("Course Verified! +%d Trophies — guests can trust this lane."):format(verifyBonus)
+			)
+		end
+		if totalCharges > 0 then
+			local reason = if #reasonParts > 0 then table.concat(reasonParts, " + ") else "Lane clear"
 			task.defer(function()
-				grantPrestigeChargesToast(runner, hardCharges, "Hard lane clear")
+				grantPrestigeChargesToast(runner, totalCharges, reason)
 			end)
 		end
 	end

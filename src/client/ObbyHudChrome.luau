@@ -1,0 +1,749 @@
+--!strict
+-- Extracted from ObbyClient to stay under Luau's 200-local register limit.
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
+
+local function createObbyHud(ctx: any): any
+	local player = ctx.player
+	local playerGui = ctx.playerGui
+	local IS_TOUCH = ctx.IS_TOUCH
+	local TOUCH_ONLY = ctx.TOUCH_ONLY
+	local keyLabel = ctx.keyLabel
+	local likeFunc = ctx.likeFunc
+	local toastBus = ctx.toastBus
+	local claimOfflineFunc = ctx.claimOfflineFunc
+	local claimWeeklyGiftFunc = ctx.claimWeeklyGiftFunc
+
+	local screenGui = Instance.new("ScreenGui")
+	screenGui.Name = "ForgeUnifiedHud"
+	screenGui.ResetOnSpawn = false
+	screenGui.IgnoreGuiInset = true
+	screenGui.DisplayOrder = 20
+	screenGui.Parent = playerGui
+	
+	-- Stacked top chrome (IgnoreGuiInset): sit below Roblox core buttons
+	local HUD_TOP = 54
+	local TOP_STACK_H = 78
+	local HUD_BELOW_TOP = HUD_TOP + TOP_STACK_H + 8 -- ~140
+	
+	local function styleCard(frame: GuiObject, strokeColor: Color3, radius: number?)
+		frame.BackgroundColor3 = Color3.fromRGB(16, 20, 28)
+		frame.BackgroundTransparency = 0.12
+		frame.BorderSizePixel = 0
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0, radius or 10)
+		corner.Parent = frame
+		local stroke = Instance.new("UIStroke")
+		stroke.Color = strokeColor
+		stroke.Thickness = 1.25
+		stroke.Parent = frame
+	end
+	
+	local function makeActionBtn(parent: Instance, size: UDim2, pos: UDim2, text: string, bg: Color3, textColor: Color3?): TextButton
+		local btn = Instance.new("TextButton")
+		local width = size.X.Offset
+		local height = size.Y.Offset
+		if IS_TOUCH and height > 0 and height < TOUCH_MIN_PX then
+			height = TOUCH_MIN_PX
+		end
+		if IS_TOUCH and width > 0 and width < TOUCH_MIN_PX then
+			width = TOUCH_MIN_PX
+		end
+		btn.Size = if size.X.Scale == 0 and size.Y.Scale == 0
+			then UDim2.fromOffset(width, height)
+			else size
+		btn.Position = pos
+		btn.BackgroundColor3 = bg
+		btn.BorderSizePixel = 0
+		btn.Font = Enum.Font.GothamBold
+		btn.TextSize = if IS_TOUCH then 12 else 11
+		btn.TextColor3 = textColor or Color3.fromRGB(240, 246, 255)
+		btn.Text = text
+		btn.TextWrapped = IS_TOUCH
+		btn.AutoButtonColor = true
+		btn.Active = true
+		local c = Instance.new("UICorner")
+		c.CornerRadius = UDim.new(0, 6)
+		c.Parent = btn
+		btn.Parent = parent
+		return btn
+	end
+	
+	-- 1. Top Resource & Stat stack (2 rows — no single-line crush)
+	local topBar = Instance.new("Frame")
+	topBar.Name = "TopResourceBar"
+	topBar.Size = UDim2.new(0.94, 0, 0, TOP_STACK_H)
+	topBar.Position = UDim2.new(0.5, 0, 0, HUD_TOP)
+	topBar.AnchorPoint = Vector2.new(0.5, 0)
+	topBar.ClipsDescendants = true
+	styleCard(topBar, Color3.fromRGB(68, 82, 108), 10)
+	topBar.Parent = screenGui
+	
+	local topPad = Instance.new("UIPadding")
+	topPad.PaddingLeft = UDim.new(0, 10)
+	topPad.PaddingRight = UDim.new(0, 10)
+	topPad.PaddingTop = UDim.new(0, 6)
+	topPad.PaddingBottom = UDim.new(0, 6)
+	topPad.Parent = topBar
+	
+	local topCol = Instance.new("UIListLayout")
+	topCol.FillDirection = Enum.FillDirection.Vertical
+	topCol.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	topCol.VerticalAlignment = Enum.VerticalAlignment.Center
+	topCol.Padding = UDim.new(0, 4)
+	topCol.Parent = topBar
+	
+	local function makeTopRow(name: string): Frame
+		local row = Instance.new("Frame")
+		row.Name = name
+		row.Size = UDim2.new(1, 0, 0, 30)
+		row.BackgroundTransparency = 1
+		row.Parent = topBar
+		local lay = Instance.new("UIListLayout")
+		lay.FillDirection = Enum.FillDirection.Horizontal
+		lay.HorizontalAlignment = Enum.HorizontalAlignment.Center
+		lay.VerticalAlignment = Enum.VerticalAlignment.Center
+		lay.Padding = UDim.new(0, 12)
+		lay.Parent = row
+		return row
+	end
+	
+	local topRowPrimary = makeTopRow("TopRowPrimary")
+	local topRowSecondary = makeTopRow("TopRowSecondary")
+	
+	local function makeTopStat(parent: Instance, name: string, width: number, color: Color3, initialText: string?): TextLabel
+		local lbl = Instance.new("TextLabel")
+		lbl.Name = name
+		lbl.Size = UDim2.fromOffset(width, 26)
+		lbl.BackgroundTransparency = 1
+		lbl.Font = Enum.Font.GothamBold
+		lbl.TextSize = if IS_TOUCH then 12 else 13
+		lbl.TextColor3 = color
+		lbl.Text = initialText or ""
+		lbl.TextTruncate = Enum.TextTruncate.AtEnd
+		lbl.Parent = parent
+		return lbl
+	end
+	
+	local coursePill = makeTopStat(topRowPrimary, "CoursePill", 110, Color3.fromRGB(130, 235, 165), "OBBY: 0/20")
+	local trophiesPill = makeTopStat(topRowPrimary, "TrophiesPill", 150, Color3.fromRGB(255, 215, 70), "TROPHIES: 0 (R0)")
+	local statsPill = makeTopStat(topRowPrimary, "StatsPill", 210, Color3.fromRGB(255, 165, 95), "Up: 5 | Low: 5 | Cardio: 5")
+	local oresPill = makeTopStat(topRowSecondary, "OresPill", if IS_TOUCH then 520 else 620, Color3.fromRGB(175, 225, 255), "Loading mats…")
+	oresPill.TextXAlignment = Enum.TextXAlignment.Center
+	
+	-- Mutated ore bag (server syncs Mutated_Molten / Prismatic / VoidTouched)
+	local MUTATED_ORDER = { "Molten", "Prismatic", "VoidTouched" }
+	local MUTATED_SHORT: { [string]: string } = {
+		Molten = "Mo",
+		Prismatic = "Pr",
+		VoidTouched = "Vd",
+	}
+	local mutatedPill = Instance.new("TextLabel")
+	mutatedPill.Name = "MutatedOreBagPill"
+	mutatedPill.Size = UDim2.fromOffset(if IS_TOUCH then 340 else 300, 24)
+	mutatedPill.Position = UDim2.new(0.5, 0, 0, HUD_BELOW_TOP)
+	mutatedPill.AnchorPoint = Vector2.new(0.5, 0)
+	mutatedPill.BackgroundColor3 = Color3.fromRGB(28, 22, 40)
+	mutatedPill.BackgroundTransparency = 0.2
+	mutatedPill.Font = Enum.Font.GothamBold
+	mutatedPill.TextSize = 12
+	mutatedPill.TextColor3 = Color3.fromRGB(210, 170, 255)
+	mutatedPill.TextXAlignment = Enum.TextXAlignment.Center
+	mutatedPill.Text = "MUT BAG: Mo 0 · Pr 0 · Vd 0"
+	mutatedPill.Visible = true
+	local mutatedCorner = Instance.new("UICorner")
+	mutatedCorner.CornerRadius = UDim.new(0, 6)
+	mutatedCorner.Parent = mutatedPill
+	local mutatedPad = Instance.new("UIPadding")
+	mutatedPad.PaddingLeft = UDim.new(0, 10)
+	mutatedPad.PaddingRight = UDim.new(0, 10)
+	mutatedPad.Parent = mutatedPill
+	mutatedPill.Parent = screenGui
+	
+	local hudAssets = if type(GameConfig.Assets) == "table" then GameConfig.Assets.Hud else nil
+	local function makeHudBadge(name: string, assetId: string?): ImageLabel
+		local badge = Instance.new("ImageLabel")
+		badge.Name = name
+		badge.Size = UDim2.fromOffset(22, 22)
+		badge.BackgroundTransparency = 1
+		badge.Visible = false
+		badge.ScaleType = Enum.ScaleType.Fit
+		if GameConfig.IsLiveAssetId(assetId) then
+			badge.Image = assetId :: string
+		end
+		badge.Parent = topRowPrimary
+		return badge
+	end
+	local trophyBadge = makeHudBadge("TrophyBadge", if type(hudAssets) == "table" then hudAssets.TrophyBadge else nil)
+	local verifiedBadge = makeHudBadge("VerifiedArchitectBadge", if type(hudAssets) == "table" then hudAssets.VerifiedArchitectBadge else nil)
+	
+	local shopToggleBtn = makeActionBtn(
+		topRowPrimary,
+		UDim2.fromOffset(if IS_TOUCH then 128 else 120, if IS_TOUCH then 32 else 28),
+		UDim2.new(),
+		keyLabel("B", "SHOP"),
+		Color3.fromRGB(235, 165, 45),
+		Color3.fromRGB(20, 24, 32)
+	)
+	
+	-- 2. Live Speedrun Stopwatch & Arena Event Pill
+	local subStatusPill = Instance.new("TextLabel")
+	subStatusPill.Size = UDim2.fromOffset(300, 24)
+	subStatusPill.Position = UDim2.new(0.5, 0, 0, HUD_BELOW_TOP + 28)
+	subStatusPill.AnchorPoint = Vector2.new(0.5, 0)
+	subStatusPill.BackgroundColor3 = Color3.fromRGB(20, 26, 38)
+	subStatusPill.BackgroundTransparency = 0.28
+	subStatusPill.Font = Enum.Font.GothamBold
+	subStatusPill.TextSize = 12
+	subStatusPill.TextColor3 = Color3.fromRGB(255, 220, 95)
+	subStatusPill.Visible = false
+	local subCorner = Instance.new("UICorner")
+	subCorner.CornerRadius = UDim.new(0, 6)
+	subCorner.Parent = subStatusPill
+	subStatusPill.Parent = screenGui
+	
+	-- 3. Toast Banner pool (Phase 14: reuse up to 3 stacked slots)
+	type ToastSlot = { Frame: Frame, Label: TextLabel, Token: number }
+	local toastPool: { ToastSlot } = {}
+	local toastCursor = 0
+	local TOAST_BASE_Y = HUD_BELOW_TOP + 56
+	for i = 1, 3 do
+		local frame = Instance.new("Frame")
+		frame.Name = "Toast_" .. i
+		frame.Size = UDim2.fromOffset(520, 34)
+		frame.Position = UDim2.new(0.5, -260, 0, TOAST_BASE_Y + (i - 1) * 38)
+		frame.BackgroundColor3 = Color3.fromRGB(16, 20, 28)
+		frame.BackgroundTransparency = 1
+		frame.Visible = false
+		frame.Parent = screenGui
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0, 8)
+		corner.Parent = frame
+		local label = Instance.new("TextLabel")
+		label.Size = UDim2.fromScale(1, 1)
+		label.BackgroundTransparency = 1
+		label.Font = Enum.Font.GothamBold
+		label.TextSize = 13
+		label.TextColor3 = Color3.fromRGB(255, 255, 255)
+		label.TextTransparency = 1
+		label.Parent = frame
+		toastPool[i] = { Frame = frame, Label = label, Token = 0 }
+	end
+	
+	local function showToast(message: string, accentColor: Color3?)
+		toastCursor = (toastCursor % #toastPool) + 1
+		local slot = toastPool[toastCursor]
+		slot.Token += 1
+		local currentToken = slot.Token
+		slot.Label.Text = message
+		slot.Label.TextColor3 = accentColor or Color3.fromRGB(255, 255, 255)
+		slot.Frame.Visible = true
+		slot.Frame.BackgroundTransparency = 0.14
+		slot.Label.TextTransparency = 0
+		task.delay(2.8, function()
+			if slot.Token ~= currentToken then
+				return
+			end
+			local fadeBg = TweenService:Create(slot.Frame, TweenInfo.new(0.3), { BackgroundTransparency = 1 })
+			local fadeTxt = TweenService:Create(slot.Label, TweenInfo.new(0.3), { TextTransparency = 1 })
+			fadeBg:Play()
+			fadeTxt:Play()
+			fadeTxt.Completed:Connect(function()
+				if slot.Token == currentToken then
+					slot.Frame.Visible = false
+				end
+			end)
+		end)
+	end
+	
+	toastBus.Event:Connect(function(msg: any, col: any)
+		showToast(tostring(msg), if typeof(col) == "Color3" then col else nil)
+	end)
+	
+	-- 4. Welcome-Back Offline Progress Banner (hero when lane grew)
+	local offlineBanner = Instance.new("Frame")
+	offlineBanner.Name = "OfflineRewardBanner"
+	offlineBanner.Size = UDim2.fromOffset(500, 72)
+	offlineBanner.Position = UDim2.new(0.5, -250, 0, HUD_BELOW_TOP + 90)
+	styleCard(offlineBanner, Color3.fromRGB(255, 215, 70), 10)
+	offlineBanner.Visible = false
+	offlineBanner.Parent = screenGui
+	
+	local offlineTitle = Instance.new("TextLabel")
+	offlineTitle.Name = "OfflineTitle"
+	offlineTitle.Size = UDim2.new(1, -140, 0, 20)
+	offlineTitle.Position = UDim2.fromOffset(12, 6)
+	offlineTitle.BackgroundTransparency = 1
+	offlineTitle.Font = Enum.Font.GothamBlack
+	offlineTitle.TextSize = 14
+	offlineTitle.TextXAlignment = Enum.TextXAlignment.Left
+	offlineTitle.TextColor3 = Color3.fromRGB(255, 230, 120)
+	offlineTitle.Text = "WELCOME BACK"
+	offlineTitle.Parent = offlineBanner
+	
+	local offlineText = Instance.new("TextLabel")
+	offlineText.Size = UDim2.new(1, -140, 1, -28)
+	offlineText.Position = UDim2.fromOffset(12, 26)
+	offlineText.BackgroundTransparency = 1
+	offlineText.Font = Enum.Font.GothamBold
+	offlineText.TextSize = 12
+	offlineText.TextWrapped = true
+	offlineText.TextXAlignment = Enum.TextXAlignment.Left
+	offlineText.TextYAlignment = Enum.TextYAlignment.Top
+	offlineText.TextColor3 = Color3.fromRGB(245, 248, 255)
+	offlineText.Parent = offlineBanner
+	
+	local claimOfflineBtn = makeActionBtn(offlineBanner, UDim2.fromOffset(118, 44), UDim2.new(1, -128, 0.5, -22), "CLAIM", Color3.fromRGB(70, 200, 115), Color3.fromRGB(16, 24, 18))
+	claimOfflineBtn.MouseButton1Click:Connect(function()
+		local ok, msg = claimOfflineFunc:InvokeServer()
+		showToast(tostring(msg), if ok then Color3.fromRGB(255, 220, 80) else Color3.fromRGB(255, 120, 120))
+		if ok then
+			offlineBanner.Visible = false
+			-- Mutation claims also fire FirstLaneGrew / LaneGrewClaimed → teleport + juice
+		end
+	end)
+	
+	-- Warm-up rust: temporary sluggish mine/train after long absence (stats never deleted)
+	local rustBanner = Instance.new("Frame")
+	rustBanner.Name = "RustWarmupBanner"
+	rustBanner.Size = UDim2.fromOffset(500, 56)
+	rustBanner.Position = UDim2.new(0.5, -250, 0, HUD_BELOW_TOP + 186)
+	styleCard(rustBanner, Color3.fromRGB(160, 140, 100), 10)
+	rustBanner.Visible = false
+	rustBanner.Parent = screenGui
+	
+	local rustText = Instance.new("TextLabel")
+	rustText.Size = UDim2.new(1, -16, 1, -8)
+	rustText.Position = UDim2.fromOffset(8, 4)
+	rustText.BackgroundTransparency = 1
+	rustText.Font = Enum.Font.GothamBold
+	rustText.TextSize = 12
+	rustText.TextWrapped = true
+	rustText.TextXAlignment = Enum.TextXAlignment.Left
+	rustText.TextColor3 = Color3.fromRGB(255, 240, 210)
+	rustText.Text = ""
+	rustText.Parent = rustBanner
+	
+	local function refreshRustBanner()
+		local stacks = math.max(0, math.floor(tonumber(player:GetAttribute("RustStacks")) or 0))
+		local repsLeft = math.max(0, math.floor(tonumber(player:GetAttribute("RustRepsLeft")) or 0))
+		if stacks <= 0 then
+			rustBanner.Visible = false
+			return
+		end
+		-- Sit under offline banner when both show
+		local offlineUp = offlineBanner.Visible
+		rustBanner.Position = UDim2.new(0.5, -250, 0, if offlineUp then HUD_BELOW_TOP + 186 else HUD_BELOW_TOP + 90)
+		rustText.Text = ("You're rusty (x%d) — mining hits softer until you warm up.\nTrain %d gym rep%s or clear your own lane to shake it off."):format(
+			stacks,
+			math.max(1, repsLeft),
+			if repsLeft == 1 then "" else "s"
+		)
+		rustBanner.Visible = true
+	end
+	
+	player:GetAttributeChangedSignal("RustStacks"):Connect(refreshRustBanner)
+	player:GetAttributeChangedSignal("RustRepsLeft"):Connect(refreshRustBanner)
+	player:GetAttributeChangedSignal("PendingOfflineTrophies"):Connect(function()
+		task.defer(refreshRustBanner)
+	end)
+	
+	-- Soft-launch: Studio-only style publish reminder when catalog Ids are still placeholders
+	local publishBanner = Instance.new("Frame")
+	publishBanner.Name = "SoftLaunchPublishBanner"
+	publishBanner.Size = UDim2.fromOffset(520, 36)
+	publishBanner.Position = UDim2.new(0.5, -260, 0, HUD_BELOW_TOP + 58)
+	styleCard(publishBanner, Color3.fromRGB(255, 140, 70), 8)
+	publishBanner.Visible = false
+	publishBanner.Parent = screenGui
+	
+	local publishText = Instance.new("TextLabel")
+	publishText.Size = UDim2.new(1, -16, 1, -4)
+	publishText.Position = UDim2.fromOffset(8, 2)
+	publishText.BackgroundTransparency = 1
+	publishText.Font = Enum.Font.GothamBold
+	publishText.TextSize = 12
+	publishText.TextXAlignment = Enum.TextXAlignment.Left
+	publishText.TextColor3 = Color3.fromRGB(255, 245, 230)
+	publishText.Text = "SOFT LAUNCH: paste live Creator Hub Ids for TrophyFrenzy / LowG products"
+	publishText.Parent = publishBanner
+	
+	local function refreshPublishBanner()
+		local missing = tostring(ReplicatedStorage:GetAttribute("SoftLaunchMissingProducts") or "")
+		local soft = if type(GameConfig.SoftLaunch) == "table" then GameConfig.SoftLaunch else nil
+		local show = soft ~= nil and soft.Enabled ~= false and missing ~= ""
+		if show then
+			publishText.Text = ("SOFT LAUNCH — set live product Ids: %s"):format(missing)
+		end
+		publishBanner.Visible = show
+	end
+	refreshPublishBanner()
+	ReplicatedStorage:GetAttributeChangedSignal("SoftLaunchMissingProducts"):Connect(refreshPublishBanner)
+	
+	-- Saturday Update Gift banner (once / UTC week)
+	local weeklyGiftBanner = Instance.new("Frame")
+	weeklyGiftBanner.Name = "WeeklyUpdateGiftBanner"
+	weeklyGiftBanner.Size = UDim2.fromOffset(460, 48)
+	weeklyGiftBanner.Position = UDim2.new(0.5, -230, 0, 190)
+	styleCard(weeklyGiftBanner, Color3.fromRGB(120, 210, 255), 10)
+	weeklyGiftBanner.Visible = false
+	weeklyGiftBanner.Parent = screenGui
+	
+	local weeklyGiftText = Instance.new("TextLabel")
+	weeklyGiftText.Size = UDim2.new(1, -130, 1, -8)
+	weeklyGiftText.Position = UDim2.fromOffset(12, 4)
+	weeklyGiftText.BackgroundTransparency = 1
+	weeklyGiftText.Font = Enum.Font.GothamBold
+	weeklyGiftText.TextSize = 12
+	weeklyGiftText.TextWrapped = true
+	weeklyGiftText.TextXAlignment = Enum.TextXAlignment.Left
+	weeklyGiftText.TextColor3 = Color3.fromRGB(245, 250, 255)
+	weeklyGiftText.Text = "SATURDAY UPDATE GIFT ready"
+	weeklyGiftText.Parent = weeklyGiftBanner
+	
+	local claimWeeklyGiftBtn = makeActionBtn(
+		weeklyGiftBanner,
+		UDim2.fromOffset(110, 34),
+		UDim2.new(1, -120, 0.5, -17),
+		"CLAIM GIFT",
+		Color3.fromRGB(70, 170, 220),
+		Color3.fromRGB(16, 24, 28)
+	)
+	claimWeeklyGiftBtn.MouseButton1Click:Connect(function()
+		local ok, msg = claimWeeklyGiftFunc:InvokeServer()
+		showToast(tostring(msg), if ok then Color3.fromRGB(120, 230, 255) else Color3.fromRGB(255, 120, 120))
+		if ok then
+			weeklyGiftBanner.Visible = false
+		end
+	end)
+	
+	local function refreshWeeklyGiftBanner()
+		local available = player:GetAttribute("WeeklyGiftAvailable") == true
+		local label = tostring(player:GetAttribute("WeeklyGiftLabel") or "Weekly Gift")
+		weeklyGiftText.Text = ("SATURDAY UPDATE GIFT — %s"):format(label)
+		weeklyGiftBanner.Visible = available
+	end
+	refreshWeeklyGiftBanner()
+	player:GetAttributeChangedSignal("WeeklyGiftAvailable"):Connect(refreshWeeklyGiftBanner)
+	player:GetAttributeChangedSignal("WeeklyGiftLabel"):Connect(refreshWeeklyGiftBanner)
+	
+	-- Phase 12: End-of-run card + featured lane browser
+	local lastRunOwnerId: number? = nil
+	local lastRunOwnerName: string? = nil
+	local lastRunPb: number? = nil
+	
+	local runCard = Instance.new("Frame")
+	runCard.Name = "EndOfRunCard"
+	runCard.Size = UDim2.fromOffset(360, 188)
+	runCard.Position = UDim2.new(0.5, -180, 0.5, -94)
+	styleCard(runCard, Color3.fromRGB(255, 210, 80), 12)
+	runCard.Visible = false
+	runCard.Parent = screenGui
+	
+	local runCardTitle = Instance.new("TextLabel")
+	runCardTitle.Size = UDim2.new(1, -24, 0, 28)
+	runCardTitle.Position = UDim2.fromOffset(12, 10)
+	runCardTitle.BackgroundTransparency = 1
+	runCardTitle.Font = Enum.Font.GothamBlack
+	runCardTitle.TextSize = 18
+	runCardTitle.TextXAlignment = Enum.TextXAlignment.Left
+	runCardTitle.TextColor3 = Color3.fromRGB(255, 230, 120)
+	runCardTitle.Text = "COURSE CLEAR"
+	runCardTitle.Parent = runCard
+	
+	local runCardBody = Instance.new("TextLabel")
+	runCardBody.Size = UDim2.new(1, -24, 0, 84)
+	runCardBody.Position = UDim2.fromOffset(12, 42)
+	runCardBody.BackgroundTransparency = 1
+	runCardBody.Font = Enum.Font.GothamBold
+	runCardBody.TextSize = 13
+	runCardBody.TextWrapped = true
+	runCardBody.TextXAlignment = Enum.TextXAlignment.Left
+	runCardBody.TextYAlignment = Enum.TextYAlignment.Top
+	runCardBody.TextColor3 = Color3.fromRGB(230, 236, 248)
+	runCardBody.Text = ""
+	runCardBody.Parent = runCard
+	
+	local runCardFirstClear = false
+	local runCardRetry = makeActionBtn(runCard, UDim2.fromOffset(160, 36), UDim2.new(0, 12, 1, -48), "RETRY", Color3.fromRGB(70, 200, 115), Color3.fromRGB(16, 24, 18))
+	local runCardClose = makeActionBtn(runCard, UDim2.fromOffset(160, 36), UDim2.new(1, -172, 1, -48), "CLOSE", Color3.fromRGB(60, 70, 90), Color3.fromRGB(230, 236, 248))
+	runCardClose.MouseButton1Click:Connect(function()
+		if runCardFirstClear then
+			runCard.Visible = false
+			local quarry = GameConfig.ObbyLayout and GameConfig.ObbyLayout.QuarryCenter
+			local char = player.Character
+			local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+			if root and typeof(quarry) == "Vector3" then
+				root.CFrame = CFrame.new(quarry + Vector3.new(0, 8, 0))
+				showToast("Ember Quarry — mine a glowing vein!", Color3.fromRGB(255, 170, 90))
+			end
+			return
+		end
+		runCard.Visible = false
+	end)
+	
+	local browseModal = Instance.new("Frame")
+	browseModal.Name = "LaneBrowserModal"
+	browseModal.Size = UDim2.fromOffset(380, 320)
+	browseModal.Position = UDim2.new(0.5, -190, 0.5, -160)
+	styleCard(browseModal, Color3.fromRGB(90, 160, 220), 12)
+	browseModal.Visible = false
+	browseModal.Parent = screenGui
+	
+	local browseTitle = Instance.new("TextLabel")
+	browseTitle.Size = UDim2.new(1, -24, 0, 28)
+	browseTitle.Position = UDim2.fromOffset(12, 10)
+	browseTitle.BackgroundTransparency = 1
+	browseTitle.Font = Enum.Font.GothamBlack
+	browseTitle.TextSize = 16
+	browseTitle.TextXAlignment = Enum.TextXAlignment.Left
+	browseTitle.TextColor3 = Color3.fromRGB(170, 220, 255)
+	browseTitle.Text = "VISIT A LANE"
+	browseTitle.Parent = browseModal
+	
+	local browseClose = makeActionBtn(browseModal, UDim2.fromOffset(72, 28), UDim2.new(1, -84, 0, 10), "CLOSE", Color3.fromRGB(60, 70, 90), Color3.fromRGB(230, 236, 248))
+	browseClose.MouseButton1Click:Connect(function()
+		browseModal.Visible = false
+	end)
+	
+	local browseScroll = Instance.new("ScrollingFrame")
+	browseScroll.Size = UDim2.new(1, -24, 1, -56)
+	browseScroll.Position = UDim2.fromOffset(12, 44)
+	browseScroll.BackgroundTransparency = 1
+	browseScroll.BorderSizePixel = 0
+	browseScroll.ScrollBarThickness = 5
+	browseScroll.CanvasSize = UDim2.fromOffset(0, 0)
+	browseScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	browseScroll.Parent = browseModal
+	
+	local browseLayout = Instance.new("UIListLayout")
+	browseLayout.Padding = UDim.new(0, 6)
+	browseLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	browseLayout.Parent = browseScroll
+	
+	local function findStartPadForUser(userId: number): BasePart?
+		local root = workspace:FindFirstChild("PlayerObbies")
+		local folder = root and root:FindFirstChild("Obby_" .. tostring(userId))
+		local pad = folder and folder:FindFirstChild("StartPad")
+		if pad and pad:IsA("BasePart") then
+			return pad
+		end
+		return nil
+	end
+	
+	local function teleportToStartPad(pad: BasePart)
+		local char = player.Character
+		local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if not root then
+			return
+		end
+		root.CFrame = pad.CFrame + Vector3.new(0, 4, 0)
+	end
+	
+	local function retryLastRun()
+		runCard.Visible = false
+		local ownerId = lastRunOwnerId or player.UserId
+		local pad = findStartPadForUser(ownerId)
+		if not pad then
+			showToast("Could not find that lane's Start Pad.", Color3.fromRGB(255, 140, 120))
+			return
+		end
+		teleportToStartPad(pad)
+		showToast("Retry — touch the Start Pad to begin!", Color3.fromRGB(110, 235, 145))
+	end
+	
+	runCardRetry.MouseButton1Click:Connect(retryLastRun)
+	
+	local function refreshLaneBrowser()
+		for _, child in ipairs(browseScroll:GetChildren()) do
+			if child:IsA("TextButton") then
+				child:Destroy()
+			end
+		end
+		local order = 0
+		local function addRow(label: string, userId: number)
+			order += 1
+			local btn = Instance.new("TextButton")
+			btn.Size = UDim2.new(1, -4, 0, 40)
+			btn.BackgroundColor3 = Color3.fromRGB(36, 44, 58)
+			btn.Font = Enum.Font.GothamBold
+			btn.TextSize = 13
+			btn.TextColor3 = Color3.fromRGB(230, 236, 248)
+			btn.TextXAlignment = Enum.TextXAlignment.Left
+			btn.Text = "  " .. label
+			btn.LayoutOrder = order
+			btn.Parent = browseScroll
+			local c = Instance.new("UICorner")
+			c.CornerRadius = UDim.new(0, 6)
+			c.Parent = btn
+			btn.MouseButton1Click:Connect(function()
+				local pad = findStartPadForUser(userId)
+				if not pad then
+					showToast("Lane pad not ready yet.", Color3.fromRGB(255, 140, 120))
+					return
+				end
+				browseModal.Visible = false
+				teleportToStartPad(pad)
+				showToast(("Visiting %s — touch Start Pad to run!"):format(label), Color3.fromRGB(135, 215, 255))
+			end)
+		end
+		addRow(("Your Lane (%s)"):format(player.DisplayName), player.UserId)
+		-- Phase 13 popular board: sort others by likes desc
+		local others = {}
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr ~= player then
+				table.insert(others, plr)
+			end
+		end
+		table.sort(others, function(a, b)
+			local la = tonumber(a:GetAttribute("ObbyLikes")) or 0
+			local lb = tonumber(b:GetAttribute("ObbyLikes")) or 0
+			if la == lb then
+				return (tonumber(a:GetAttribute("ObbyCount")) or 0) > (tonumber(b:GetAttribute("ObbyCount")) or 0)
+			end
+			return la > lb
+		end)
+		for rank, plr in ipairs(others) do
+			local likes = tonumber(plr:GetAttribute("ObbyLikes")) or 0
+			local pieces = tonumber(plr:GetAttribute("ObbyCount")) or 0
+			local verified = plr:GetAttribute("CourseVerified") == true
+			local hot = if rank <= 3 and likes > 0 then "🔥 " else ""
+			local tag = if verified then " ★" else ""
+			addRow(("%s#%d %s · %d pcs · %d likes%s"):format(hot, rank, plr.DisplayName, pieces, likes, tag), plr.UserId)
+		end
+	end
+	
+	local function setLastRunMeta(ownerId: number?, ownerName: string?, pb: number?)
+		lastRunOwnerId = ownerId
+		if ownerName ~= nil then
+			lastRunOwnerName = ownerName
+		end
+		lastRunPb = pb
+	end
+
+	local function showEndOfRunCard(
+		runTime: number,
+		reward: number,
+		totalTrophies: number,
+		isRecord: boolean,
+		ownerLabel: string?,
+		firstClearBonus: number?
+	)
+		local starter = math.max(0, math.floor(tonumber(firstClearBonus) or 0))
+		runCardFirstClear = starter > 0
+		local pbLine = ""
+		local prevPb = lastRunPb
+		if isRecord then
+			pbLine = "\nNEW PERSONAL / VERIFIED RECORD!"
+		elseif prevPb and prevPb > 0 and not runCardFirstClear then
+			local delta = runTime - prevPb
+			pbLine = ("\nPB delta: %+.2fs (best %.2fs)"):format(delta, prevPb)
+		end
+		local courseLine = if ownerLabel and ownerLabel ~= "" then ("\nCourse: %s"):format(ownerLabel) else ""
+		if runCardFirstClear then
+			runCardTitle.Text = "FIRST CLEAR!"
+			runCardTitle.TextColor3 = Color3.fromRGB(255, 235, 120)
+			runCardBody.Text = ("Time: %.2fs\nClear reward: +%d Trophies\nSTARTER BONUS: +%d Trophies\nBag: %d Trophies\nNext: mine ore at Ember Quarry!"):format(
+				runTime,
+				reward,
+				starter,
+				totalTrophies
+			)
+			runCardClose.Text = "GO MINE"
+			runCardClose.BackgroundColor3 = Color3.fromRGB(255, 155, 70)
+			runCardClose.TextColor3 = Color3.fromRGB(24, 18, 12)
+			runCardRetry.Text = "RUN AGAIN"
+		else
+			runCardTitle.Text = if isRecord then "NEW RECORD!" else "COURSE CLEAR"
+			runCardTitle.TextColor3 = Color3.fromRGB(255, 230, 120)
+			runCardBody.Text = ("Time: %.2fs\nReward: +%d Trophies (bag %d)%s%s\nTap Retry to race again."):format(
+				runTime,
+				reward,
+				totalTrophies,
+				pbLine,
+				courseLine
+			)
+			runCardClose.Text = "CLOSE"
+			runCardClose.BackgroundColor3 = Color3.fromRGB(60, 70, 90)
+			runCardClose.TextColor3 = Color3.fromRGB(230, 236, 248)
+			runCardRetry.Text = "RETRY"
+		end
+		runCard.Visible = true
+	end
+	
+
+	return {
+		screenGui = screenGui,
+		HUD_TOP = HUD_TOP,
+		TOP_STACK_H = TOP_STACK_H,
+		HUD_BELOW_TOP = HUD_BELOW_TOP,
+		styleCard = styleCard,
+		makeActionBtn = makeActionBtn,
+		topBar = topBar,
+		topPad = topPad,
+		topCol = topCol,
+		makeTopRow = makeTopRow,
+		topRowPrimary = topRowPrimary,
+		topRowSecondary = topRowSecondary,
+		makeTopStat = makeTopStat,
+		coursePill = coursePill,
+		trophiesPill = trophiesPill,
+		statsPill = statsPill,
+		oresPill = oresPill,
+		MUTATED_ORDER = MUTATED_ORDER,
+		MUTATED_SHORT = MUTATED_SHORT,
+		mutatedPill = mutatedPill,
+		mutatedCorner = mutatedCorner,
+		mutatedPad = mutatedPad,
+		hudAssets = hudAssets,
+		makeHudBadge = makeHudBadge,
+		trophyBadge = trophyBadge,
+		verifiedBadge = verifiedBadge,
+		shopToggleBtn = shopToggleBtn,
+		subStatusPill = subStatusPill,
+		subCorner = subCorner,
+		toastPool = toastPool,
+		toastCursor = toastCursor,
+		TOAST_BASE_Y = TOAST_BASE_Y,
+		showToast = showToast,
+		offlineBanner = offlineBanner,
+		offlineTitle = offlineTitle,
+		offlineText = offlineText,
+		claimOfflineBtn = claimOfflineBtn,
+		rustBanner = rustBanner,
+		rustText = rustText,
+		refreshRustBanner = refreshRustBanner,
+		publishBanner = publishBanner,
+		publishText = publishText,
+		refreshPublishBanner = refreshPublishBanner,
+		weeklyGiftBanner = weeklyGiftBanner,
+		weeklyGiftText = weeklyGiftText,
+		claimWeeklyGiftBtn = claimWeeklyGiftBtn,
+		refreshWeeklyGiftBanner = refreshWeeklyGiftBanner,
+		lastRunOwnerId = lastRunOwnerId,
+		lastRunOwnerName = lastRunOwnerName,
+		lastRunPb = lastRunPb,
+		setLastRunMeta = setLastRunMeta,
+		runCard = runCard,
+		runCardTitle = runCardTitle,
+		runCardBody = runCardBody,
+		runCardFirstClear = runCardFirstClear,
+		runCardRetry = runCardRetry,
+		runCardClose = runCardClose,
+		browseModal = browseModal,
+		browseTitle = browseTitle,
+		browseClose = browseClose,
+		browseScroll = browseScroll,
+		browseLayout = browseLayout,
+		findStartPadForUser = findStartPadForUser,
+		teleportToStartPad = teleportToStartPad,
+		retryLastRun = retryLastRun,
+		refreshLaneBrowser = refreshLaneBrowser,
+		showEndOfRunCard = showEndOfRunCard,
+	}
+end
+
+return createObbyHud

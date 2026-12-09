@@ -160,7 +160,13 @@ local JUICE_TO_POSE: { [string]: string } = {
 	AbilityCling = "WallCling",
 }
 
+-- Pose id → AbilityAnims keys and optional Anims.Anim* paste slots from RblxaiQueue.
 local ALIAS_ANIM_KEYS: { [string]: { string } } = {
+	HeavyPush = { "HeavyPush", "AnimHeavyPush" },
+	HighJump = { "HighJump", "AnimHighJump" },
+	AirDash = { "AirDash", "AnimAirDash" },
+	GroundPound = { "GroundPound", "AnimGroundPound" },
+	Brace = { "Brace", "AnimBrace" },
 	WallCling = { "WallCling", "AnimWallCling" },
 }
 
