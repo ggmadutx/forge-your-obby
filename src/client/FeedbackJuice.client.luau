@@ -9,6 +9,7 @@ local Workspace = game:GetService("Workspace")
 
 local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
+local AbilityPoseAnimator = require(script.Parent.AbilityPoseAnimator)
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
@@ -21,6 +22,7 @@ if not juiceBus then
 	juiceBus.Name = "ForgeJuiceBus"
 	juiceBus.Parent = PlayerGui
 end
+AbilityPoseAnimator.BindJuiceBus(juiceBus)
 
 local assetSfx = if type(GameConfig.Assets) == "table" and type(GameConfig.Assets.SFX) == "table"
 	then GameConfig.Assets.SFX

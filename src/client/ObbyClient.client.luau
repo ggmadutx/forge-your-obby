@@ -2412,6 +2412,13 @@ local function markAbilityUsed(abilityName: string)
 	lastAbilityUse[abilityName] = os.clock()
 end
 
+-- Procedural R15 poses by default; live AbilityAnims rbxassetid:// overrides when set
+local AbilityPoseAnimator = require(script.Parent.AbilityPoseAnimator)
+
+local function playAbilityAnim(abilityName: string)
+	AbilityPoseAnimator.Play(abilityName)
+end
+
 local function triggerHighJump()
 	if player:GetAttribute("Ability_HighJump") ~= true then
 		local def = getAbilityDef("HighJump")
@@ -2436,6 +2443,7 @@ local function triggerHighJump()
 	local maxY = if def then (tonumber(def.MaxImpulseY) or 96) else 96
 	local impulseY = math.clamp(baseY + math.max(0, lower - 5) * perStat, baseY, maxY)
 	markAbilityUsed("HighJump")
+	playAbilityAnim("HighJump")
 	hum:ChangeState(Enum.HumanoidStateType.Jumping)
 	local v = root.AssemblyLinearVelocity
 	root.AssemblyLinearVelocity = Vector3.new(v.X, impulseY, v.Z)
@@ -2496,6 +2504,7 @@ local function triggerAirDash()
 	local look = root.CFrame.LookVector
 	local dir = Vector3.new(look.X, 0, look.Z)
 	dir = if dir.Magnitude > 0.01 then dir.Unit else Vector3.new(0, 0, -1)
+	playAbilityAnim("AirDash")
 	root.AssemblyLinearVelocity = dir * dashSpeed + Vector3.new(0, dashLift, 0)
 	if hasChrono then
 		local trail = root:FindFirstChild("ChronoDashTrail") :: Trail?
@@ -2529,6 +2538,7 @@ local function triggerHeavyPush()
 		showToast("Start a lane run, then push the next gate", Color3.fromRGB(255, 185, 95))
 		return
 	end
+	playAbilityAnim("HeavyPush")
 	abilityEvent:FireServer("HeavyPush")
 end
 
@@ -2544,6 +2554,7 @@ local function triggerBrace()
 		return
 	end
 	markAbilityUsed("Brace")
+	playAbilityAnim("Brace")
 	abilityEvent:FireServer("Brace")
 	if juiceBus then
 		juiceBus:Fire("AbilityBrace")
@@ -2570,6 +2581,7 @@ local function triggerGroundPound()
 	local def = getAbilityDef("GroundPound")
 	local diveY = if def then (tonumber(def.DiveImpulseY) or -130) else -130
 	markAbilityUsed("GroundPound")
+	playAbilityAnim("GroundPound")
 	local v = root.AssemblyLinearVelocity
 	root.AssemblyLinearVelocity = Vector3.new(v.X * 0.35, diveY, v.Z * 0.35)
 	abilityEvent:FireServer("GroundPound")
@@ -2604,6 +2616,7 @@ local function tryWallCling()
 		return
 	end
 	markAbilityUsed("WallCling")
+	playAbilityAnim("WallCling")
 	local clingDef = getAbilityDef("WallCling")
 	local clingSec = if clingDef then (tonumber(clingDef.ClingSeconds) or 1.1) else 1.1
 	wallClingUntil = os.clock() + clingSec

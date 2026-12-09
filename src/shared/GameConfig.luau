@@ -1168,12 +1168,13 @@ GameConfig.Assets = {
 		{ Priority = 2, Kind = "VFX", Id = "PieceSweeperHit", Prompt = "Red impact sparks when sweeper knocks player, 0.3s" },
 		{ Priority = 2, Kind = "VFX", Id = "PieceGlacierTraction", Prompt = "Ice grip frost bloom under feet on glacier, 0.4s" },
 		{ Priority = 2, Kind = "VFX", Id = "PieceGravityInvert", Prompt = "Violet gravity invert swirl above pad, 0.7s" },
-		{ Priority = 1, Kind = "Anim", Id = "AnimHeavyPush", Prompt = "R15 shove / shoulder-check, 0.4s" },
-		{ Priority = 1, Kind = "Anim", Id = "AnimHighJump", Prompt = "R15 crouch-to-launch jump, 0.45s" },
-		{ Priority = 1, Kind = "Anim", Id = "AnimAirDash", Prompt = "R15 lean-forward dash pose, 0.3s" },
-		{ Priority = 1, Kind = "Anim", Id = "AnimGroundPound", Prompt = "R15 midair dive then land stomp, 0.55s" },
-		{ Priority = 1, Kind = "Anim", Id = "AnimBrace", Prompt = "R15 crossed-arm brace / flex hold, 0.5s" },
-		{ Priority = 2, Kind = "Anim", Id = "AnimWallCling", Prompt = "R15 wall cling hang, loopable 1s" },
+		-- Anims default to procedural AbilityPoseAnimator (skip rblxai unless you want asset overrides)
+		{ Priority = 3, Kind = "Anim", Id = "AnimHeavyPush", Prompt = "OPTIONAL override — procedural default. R15 shove 0.4s" },
+		{ Priority = 3, Kind = "Anim", Id = "AnimHighJump", Prompt = "OPTIONAL override — procedural default. R15 jump 0.35s" },
+		{ Priority = 3, Kind = "Anim", Id = "AnimAirDash", Prompt = "OPTIONAL override — procedural default. R15 dash 0.3s" },
+		{ Priority = 3, Kind = "Anim", Id = "AnimGroundPound", Prompt = "OPTIONAL override — procedural default. R15 pound 0.5s" },
+		{ Priority = 3, Kind = "Anim", Id = "AnimBrace", Prompt = "OPTIONAL override — procedural default. R15 brace 0.45s" },
+		{ Priority = 3, Kind = "Anim", Id = "AnimWallCling", Prompt = "OPTIONAL override — procedural default. R15 cling loop" },
 		{ Priority = 2, Kind = "Mesh", Id = "PieceKit_HeavyPushGate", Prompt = "Iron forge gate 10x10x3 studs, Anchored kit" },
 		{ Priority = 2, Kind = "Mesh", Id = "PieceKit_SweeperBeam", Prompt = "Neon spinner hazard hub matching 12x1.5x3 footprint" },
 		{ Priority = 2, Kind = "Mesh", Id = "PieceKit_CollapsingMagma", Prompt = "Cracked lava platform 10x1.2x10" },
@@ -1184,6 +1185,20 @@ GameConfig.Assets = {
 		{ Priority = 3, Kind = "Mesh", Id = "PieceKit_WindUpdraft", Prompt = "Wind grate pad 8x1x8" },
 		{ Priority = 3, Kind = "Mesh", Id = "GymKit_CoreCrucible", Prompt = "Core crucible gym prop, glowing bowl + ring" },
 	},
+	--[[
+		Optional uploaded Animation overrides. Default is procedural poses in
+		AbilityPoseAnimator.luau (no uploads). Set a live rbxassetid:// to prefer assets.
+	]]
+	AbilityAnims = {
+		HeavyPush = "rbxassetid://0",
+		HighJump = "rbxassetid://0",
+		AirDash = "rbxassetid://0",
+		GroundPound = "rbxassetid://0",
+		Brace = "rbxassetid://0",
+		WallCling = "rbxassetid://0",
+	},
+	-- Alias accepted by AbilityPoseAnimator (same keys as AbilityAnims)
+	Anims = {} :: { [string]: string },
 	-- Pasted Creator Hub Image / Mesh IDs for rblxai PlayVFX StringValue slots (numeric only)
 	VFXAssetIds = {
 		WindUpdraftVortex = {
