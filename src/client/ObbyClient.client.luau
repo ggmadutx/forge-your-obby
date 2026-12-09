@@ -10,6 +10,8 @@ local PieceSpecs = require(ReplicatedStorage.Shared.PieceSpecs)
 local LanePath = require(ReplicatedStorage.Shared.LanePath)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 local AbilityPoseAnimator = require(script.Parent.AbilityPoseAnimator)
+-- Split HUD/dock modules (ObbyHudChrome / ObbySmartDock / ObbyDockActions / ObbySmartDockWidgets)
+-- keep this file well under Luau's 200-local main-chunk limit.
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
@@ -175,6 +177,8 @@ ctx.showToast = Hud.showToast
 ctx.shopToggleBtn = Hud.shopToggleBtn
 ctx.topRowSecondary = Hud.topRowSecondary
 ctx.makeTopStat = Hud.makeTopStat
+ctx.browseModal = Hud.browseModal
+ctx.refreshLaneBrowser = Hud.refreshLaneBrowser
 
 local DockUi = createObbySmartDockUi(ctx)
 local Dock = wireObbySmartDock(ctx, DockUi)
@@ -887,8 +891,8 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 	elseif input.KeyCode == Enum.KeyCode.Backspace then
 		local ok, msg = clearFunc:InvokeServer()
 		showToast(tostring(msg), if ok then Color3.fromRGB(255, 210, 120) else Color3.fromRGB(255, 120, 120))
-		previewPieceType = nil
-		buildPreviewMode = false
+		Dock.previewPieceType = nil
+		Dock.buildPreviewMode = false
 		btnPreview.Text = "Preview Off"
 		btnPreview.BackgroundColor3 = Color3.fromRGB(70, 88, 120)
 		destroyGhost()

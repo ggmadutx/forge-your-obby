@@ -763,10 +763,8 @@ local function wireObbySmartDock(ctx: any, W: any): any
 		ctx.setSelectedTurn = W.setSelectedTurn
 	end
 
-	local out: any = {}
-	for k, v in pairs(W) do
-		out[k] = v
-	end
+	-- Preserve DockUi metatable so preview/zone mutables stay live
+	local out: any = W
 	out.shoutBanner = shoutBanner
 	out.refreshSmartDockLabels = refreshSmartDockLabels
 	out.applyDockContext = applyDockContext
