@@ -173,6 +173,26 @@ local function onJuice(category: string, combo: number?)
 		playOneShot(SFX_IDS.BounceSpring, 0.55, 0.95, 1.08)
 	elseif category == "Anvil" then
 		playOneShot(SFX_IDS.AnvilHammer, 0.55, 0.94, 1.04)
+	elseif category == "AbilityJump" then
+		playOneShot(SFX_IDS.BounceSpring, 0.4, 1.05, 1.15)
+		pulseCameraFov(74, 0.16)
+	elseif category == "AbilityDash" then
+		playOneShot(SFX_IDS.ObbyPlacement, 0.45, 1.1, 1.2)
+		pulseCameraFov(76, 0.14)
+	elseif category == "AbilityPush" then
+		playOneShot(SFX_IDS.AnvilHammer, 0.5, 0.9, 1.02)
+		pulseCameraFov(73, 0.12)
+	elseif category == "AbilityBrace" then
+		playOneShot(SFX_IDS.AnvilHammer, 0.45, 0.75, 0.9)
+		pulseCameraFov(70, 0.18)
+	elseif category == "AbilityPound" then
+		playOneShot(SFX_IDS.Fail, 0.45, 0.7, 0.85)
+		pulseCameraFov(78, 0.2)
+	elseif category == "AbilityCling" then
+		playOneShot(SFX_IDS.ObbyPlacement, 0.35, 0.85, 0.95)
+	elseif category == "AbilitySecondWind" then
+		playOneShot(SFX_IDS.BounceSpring, 0.5, 1.15, 1.25)
+		pulseCameraFov(77, 0.16)
 	end
 end
 

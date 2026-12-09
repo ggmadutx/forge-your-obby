@@ -53,6 +53,14 @@ local catalog = if type(GameConfig.Assets) == "table" and type(GameConfig.Assets
 	then GameConfig.Assets.VFX
 	else {}
 
+local fallbacks = if type(GameConfig.Assets) == "table" and type(GameConfig.Assets.VFXFallbacks) == "table"
+	then GameConfig.Assets.VFXFallbacks
+	else {}
+
+local abilityVfxMap = if type(GameConfig.Assets) == "table" and type(GameConfig.Assets.AbilityVfxMap) == "table"
+	then GameConfig.Assets.AbilityVfxMap
+	else {}
+
 local assetIdTables = if type(GameConfig.Assets) == "table" and type(GameConfig.Assets.VFXAssetIds) == "table"
 	then GameConfig.Assets.VFXAssetIds
 	else {}
@@ -259,6 +267,33 @@ local function playPack(packKey: string, anchor: Instance?, opts: { [string]: an
 	return true
 end
 
+local function playPackOrFallback(packKey: string, anchor: Instance?, opts: { [string]: any }?, loopKey: string?): boolean
+	if playPack(packKey, anchor, opts, loopKey) then
+		return true
+	end
+	local fb = fallbacks[packKey]
+	if type(fb) == "string" and fb ~= "" and fb ~= packKey then
+		return playPack(fb, anchor, opts, loopKey)
+	end
+	return false
+end
+
+local function playAbilityJuice(category: string)
+	local map = abilityVfxMap[category]
+	if type(map) ~= "table" then
+		return
+	end
+	local packKey = tostring(map.Pack or "")
+	if packKey == "" then
+		return
+	end
+	local opts = {
+		scale = tonumber(map.Scale) or 1,
+		speed = tonumber(map.Speed) or 1,
+	}
+	playPackOrFallback(packKey, nil, opts, nil)
+end
+
 local function playAtWorld(packKey: string, worldPos: Vector3, opts: { [string]: any }?)
 	local char = LocalPlayer.Character
 	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
@@ -332,27 +367,58 @@ obbyFeedback.OnClientEvent:Connect(function(kind: any, ...: any)
 		playPack("TrailSummitPortal", nil, { scale = 1.15 }, nil)
 	elseif kind == "BouncePad" then
 		-- light accent; Wind pack is looping so use one-shot scale burst if present
-		playPack("WindUpdraftVortex", nil, { scale = 0.85, speed = 1.3 }, "bouncePulse")
+		playPackOrFallback("WindUpdraftVortex", nil, { scale = 0.85, speed = 1.3 }, "bouncePulse")
 		task.delay(1.2, function()
 			stopLoop("bouncePulse")
+		end)
+	elseif kind == "BraceStarted" then
+		playAbilityJuice("AbilityBrace")
+	elseif kind == "BraceHold" then
+		playPackOrFallback("AbilityBrace", nil, { scale = 0.65, speed = 1.2 }, nil)
+	elseif kind == "GroundPoundDive" then
+		playAbilityJuice("AbilityPound")
+	elseif kind == "MagmaTempered" then
+		playPackOrFallback("PieceMagmaTemper", nil, { scale = 1.1, speed = 1 }, nil)
+	elseif kind == "SweeperKnock" then
+		playPackOrFallback("PieceSweeperHit", nil, { scale = 0.95, speed = 1.15 }, nil)
+	elseif kind == "WallClingStart" then
+		playAbilityJuice("AbilityCling")
+	elseif kind == "GravityInvert" then
+		playPackOrFallback("PieceGravityInvert", nil, { scale = 1.05, speed = 0.95 }, "gravityInvert")
+		task.delay(math.clamp(tonumber(args[1]) or 3.5, 0.5, 8), function()
+			stopLoop("gravityInvert")
 		end)
 	elseif kind == "EasterEgg" then
 		playPack("TrailSummitPortal", nil, { scale = 1.2 }, nil)
 	elseif kind == "PiecePlaced" then
-		local pieceType = tostring((...) or "")
+		local pieceType = tostring(args[1] or "")
 		if pieceType == "WindUpdraft" then
-			playPack("WindUpdraftVortex", nil, { scale = 1 }, "placeWind")
+			playPackOrFallback("WindUpdraftVortex", nil, { scale = 1 }, "placeWind")
 			task.delay(2.2, function()
 				stopLoop("placeWind")
 			end)
+		elseif pieceType == "CollapsingMagma" then
+			playPackOrFallback("PieceMagmaTemper", nil, { scale = 0.85, speed = 1.1 }, nil)
+		elseif pieceType == "GlacierSlalom" then
+			playPackOrFallback("PieceGlacierTraction", nil, { scale = 0.8, speed = 1 }, nil)
+		elseif pieceType == "GravityInverter" then
+			playPackOrFallback("PieceGravityInvert", nil, { scale = 0.9, speed = 1 }, nil)
+		elseif pieceType == "SweeperBeam" then
+			playPackOrFallback("PieceSweeperHit", nil, { scale = 0.7, speed = 0.9 }, nil)
+		elseif pieceType == "HeavyPushGate" or pieceType == "BoulderPushGate" then
+			playPackOrFallback("AbilityHeavyPush", nil, { scale = 0.7, speed = 0.95 }, nil)
 		end
 	end
 end)
 
--- Juice bus bridge (other clients can request named packs)
+-- Juice bus bridge (abilities + named packs)
 if juiceBus then
 	juiceBus.Event:Connect(function(category: any, arg2: any)
 		if type(category) ~= "string" then
+			return
+		end
+		if string.sub(category, 1, 7) == "Ability" then
+			playAbilityJuice(category)
 			return
 		end
 		if category == "VFX_MoltenOreBurst" then
@@ -375,7 +441,8 @@ end
 local function syncArenaVfx()
 	local active = tostring(Workspace:GetAttribute("ActiveArenaEvent") or "None")
 	local chaos = tostring(ReplicatedStorage:GetAttribute("ChaosEvent") or "")
-	local meteorActive = active == "LowGravityMeteor" or chaos == "LowGravityMeteor"
+	local mood = tostring(ReplicatedStorage:GetAttribute("ActiveSkyMood") or "")
+	local meteorActive = active == "LowGravityMeteor" or chaos == "LowGravityMeteor" or mood == "MeteorChaos"
 	if meteorActive then
 		if not activeLoops["arenaMeteor"] then
 			playPack("SkyfallMeteor", nil, { scale = 1.25 }, "arenaMeteor")
@@ -387,6 +454,7 @@ end
 
 Workspace:GetAttributeChangedSignal("ActiveArenaEvent"):Connect(syncArenaVfx)
 ReplicatedStorage:GetAttributeChangedSignal("ChaosEvent"):Connect(syncArenaVfx)
+ReplicatedStorage:GetAttributeChangedSignal("ActiveSkyMood"):Connect(syncArenaVfx)
 syncArenaVfx()
 
 -- WindUpdraft obstacles: play vortex while local player overlaps tagged parts

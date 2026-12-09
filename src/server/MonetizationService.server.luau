@@ -14,13 +14,24 @@ local DataManager = require(script.Parent:WaitForChild("DataManager"))
 
 local feedbackEvent = Remotes.GetEvent("ObbyFeedback")
 
-local function fireChaos(eventName: string, triggeredBy: string)
+local function fireChaos(eventName: string, triggeredBy: string): boolean
 	local chaos = GameConfig.ChaosEvents[eventName]
 	local duration = if type(chaos) == "table" then (tonumber(chaos.DurationSeconds) or 90) else 90
 	local bindable = ServerScriptService:FindFirstChild("TriggerChaosBindable") :: BindableEvent?
-	if bindable then
-		bindable:Fire(eventName, duration, triggeredBy)
+	if not bindable then
+		local ok, waited = pcall(function()
+			return ServerScriptService:WaitForChild("TriggerChaosBindable", 5)
+		end)
+		if ok and waited and waited:IsA("BindableEvent") then
+			bindable = waited
+		end
 	end
+	if not bindable then
+		warn("[Monetization] TriggerChaosBindable missing — chaos product could not start:", eventName)
+		return false
+	end
+	bindable:Fire(eventName, duration, triggeredBy)
+	return true
 end
 
 local GAMEPASSES = GameConfig.Monetization.Gamepasses
@@ -235,22 +246,32 @@ MarketplaceService.ProcessReceipt = function(receiptInfo)
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 
 	elseif matchesProduct("TrophyFrenzyWindow") then
+		if DataManager.HasProcessedReceipt(player, purchaseId) then
+			return Enum.ProductPurchaseDecision.PurchaseGranted
+		end
+		if not fireChaos("TrophyFrenzy", player.Name) then
+			return Enum.ProductPurchaseDecision.NotProcessedYet
+		end
 		local ok = DataManager.ApplyDevProductGrant(player, purchaseId, function(_profile)
 			return true
 		end)
 		if ok then
-			fireChaos("TrophyFrenzy", player.Name)
 			feedbackEvent:FireClient(player, "Info", 0, "Trophy Frenzy ignited for the server!")
 			return Enum.ProductPurchaseDecision.PurchaseGranted
 		end
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 
 	elseif matchesProduct("LowGravityMeteorWindow") then
+		if DataManager.HasProcessedReceipt(player, purchaseId) then
+			return Enum.ProductPurchaseDecision.PurchaseGranted
+		end
+		if not fireChaos("LowGravityMeteor", player.Name) then
+			return Enum.ProductPurchaseDecision.NotProcessedYet
+		end
 		local ok = DataManager.ApplyDevProductGrant(player, purchaseId, function(_profile)
 			return true
 		end)
 		if ok then
-			fireChaos("LowGravityMeteor", player.Name)
 			feedbackEvent:FireClient(player, "Info", 0, "Low-G Meteor chaos started!")
 			return Enum.ProductPurchaseDecision.PurchaseGranted
 		end

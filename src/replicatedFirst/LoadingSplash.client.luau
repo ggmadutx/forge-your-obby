@@ -184,15 +184,18 @@ local function resolveLogo(): string
 	local mod = shared and shared:FindFirstChild("GameConfig")
 	if mod and mod:IsA("ModuleScript") then
 		local ok, cfg = pcall(require, mod)
-		if ok and type(cfg) == "table" and type(cfg.Branding) == "table" then
-			local logoId = cfg.Branding.GameLogo
-			if type(cfg.IsLiveAssetId) == "function" and cfg.IsLiveAssetId(logoId) then
-				return logoId :: string
-			end
-			if type(logoId) == "string" and string.find(logoId, "rbxassetid://", 1, true) == 1 then
-				local num = tonumber(string.match(logoId, "%d+"))
-				if num and num > 1000 then
-					return logoId
+		if ok and type(cfg) == "table" then
+			local branding = if type(cfg.Assets) == "table" then cfg.Assets.Branding else cfg.Branding
+			if type(branding) == "table" then
+				local logoId = branding.GameLogo
+				if type(cfg.IsLiveAssetId) == "function" and cfg.IsLiveAssetId(logoId) then
+					return logoId :: string
+				end
+				if type(logoId) == "string" and string.find(logoId, "rbxassetid://", 1, true) == 1 then
+					local num = tonumber(string.match(logoId, "%d+"))
+					if num and num > 1000 then
+						return logoId
+					end
 				end
 			end
 		end

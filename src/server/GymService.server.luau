@@ -20,11 +20,11 @@ if not rebirthBindable then
 	rebirthBindable.Parent = ServerScriptService
 end
 
-local REP_COOLDOWN = 0.55
-local XP_PER_STAT_POINT = 10
+local gymTrain = if type(GameConfig.GymTraining) == "table" then GameConfig.GymTraining else nil
+local REP_COOLDOWN = if gymTrain then (tonumber(gymTrain.RepCooldown) or 0.4) else 0.4
+local XP_PER_STAT_POINT = if gymTrain then (tonumber(gymTrain.XPPerStatPoint) or 10) else 10
 
 local lastRepByUserId: { [number]: number } = {}
-local statProgressByUserId: { [number]: { [string]: number } } = {}
 
 local craftFunc = Remotes.GetFunction("CraftEquip")
 local trainEvent = Remotes.GetEvent("TrainRep")
@@ -47,7 +47,7 @@ local function ownsEquipment(profile: any, equipName: string): boolean
 	return false
 end
 
-local function applyMuscleScaling(player: Player, stats: { Upper: number, Lower: number, Cardio: number, Core: number })
+local function applyMuscleScaling(player: Player, stats: { Upper: number, Lower: number, Cardio: number, Core: number? })
 	local character = player.Character
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 	if not humanoid then
@@ -58,6 +58,8 @@ local function applyMuscleScaling(player: Player, stats: { Upper: number, Lower:
 	local upperScale = math.clamp(1 + (stats.Upper - 5) * 0.008, 1, 2.1)
 	local lowerScale = math.clamp(1 + (stats.Lower - 5) * 0.007, 1, 1.9)
 	local speedBonus = math.clamp((stats.Cardio - 5) * 0.12, 0, 14)
+	-- Passive jump scales with Lower so training feels useful before HighJump unlocks
+	local jumpHeight = math.clamp(7.2 + (stats.Lower - 5) * 0.085, 7.2, 14.5)
 
 	local widthVal = humanoid:FindFirstChild("BodyWidthScale") :: NumberValue?
 	local depthVal = humanoid:FindFirstChild("BodyDepthScale") :: NumberValue?
@@ -74,6 +76,13 @@ local function applyMuscleScaling(player: Player, stats: { Upper: number, Lower:
 	end
 
 	humanoid.WalkSpeed = 16 + speedBonus
+	pcall(function()
+		humanoid.JumpHeight = jumpHeight
+	end)
+	-- Legacy JumpPower places still respond
+	pcall(function()
+		humanoid.JumpPower = math.clamp(50 + (stats.Lower - 5) * 0.65, 50, 95)
+	end)
 end
 
 local function syncCharacterScaling(player: Player)
@@ -93,7 +102,16 @@ local function bindPlayer(player: Player)
 	end
 
 	-- Trigger scaling as soon as DataManager.SyncAttributes finishes async profile load
-	for _, statName in ipairs({ "Upper", "Lower", "Cardio", "Core" }) do
+	for _, statName in ipairs({
+		"Upper",
+		"Lower",
+		"Cardio",
+		"Core",
+		"Stat_Upper",
+		"Stat_Lower",
+		"Stat_Cardio",
+		"Stat_Core",
+	}) do
 		player:GetAttributeChangedSignal(statName):Connect(function()
 			syncCharacterScaling(player)
 		end)
@@ -108,7 +126,6 @@ Players.PlayerAdded:Connect(bindPlayer)
 
 Players.PlayerRemoving:Connect(function(player)
 	lastRepByUserId[player.UserId] = nil
-	statProgressByUserId[player.UserId] = nil
 end)
 
 rebirthBindable.Event:Connect(function(player: any)
@@ -116,7 +133,6 @@ rebirthBindable.Event:Connect(function(player: any)
 		return
 	end
 	lastRepByUserId[player.UserId] = nil
-	statProgressByUserId[player.UserId] = nil
 	task.defer(syncCharacterScaling, player)
 end)
 
@@ -252,10 +268,14 @@ trainEvent.OnServerEvent:Connect(function(player: Player, equipName: any)
 	lastRepByUserId[player.UserId] = now
 
 	local statName = equipDef.Stat :: "Upper" | "Lower" | "Cardio" | "Core"
-	local userProgress = statProgressByUserId[player.UserId]
-	if not userProgress then
-		userProgress = {}
-		statProgressByUserId[player.UserId] = userProgress
+	if type(profile.StatProgress) ~= "table" then
+		profile.StatProgress = { Upper = 0, Lower = 0, Cardio = 0, Core = 0 }
+	end
+	if profile.Stats[statName] == nil then
+		profile.Stats[statName] = 5
+	end
+	if profile.StatProgress[statName] == nil then
+		profile.StatProgress[statName] = 0
 	end
 
 	local baseGain = tonumber(equipDef.XPPerRep) or tonumber(equipDef.GainPerRep) or 1
@@ -264,22 +284,30 @@ trainEvent.OnServerEvent:Connect(function(player: Player, equipName: any)
 	local rustMult = DataManager.GetTrainGainMultiplier(player)
 	local awardedGain = math.max(1, math.floor(baseGain * gymMult * rustMult + 0.5))
 
-	local totalXP = (userProgress[statName] or 0) + awardedGain
+	local totalXP = math.max(0, math.floor(tonumber(profile.StatProgress[statName]) or 0)) + awardedGain
 	local gainedPoints = math.floor(totalXP / XP_PER_STAT_POINT)
-	userProgress[statName] = totalXP % XP_PER_STAT_POINT
+	profile.StatProgress[statName] = totalXP % XP_PER_STAT_POINT
 
-	if gainedPoints > 0 then
+	if gainedPoints > 0 and type(profile.Stats[statName]) == "number" then
 		profile.Stats[statName] += gainedPoints
 	end
 
 	local unlockedNow: string? = nil
-	local unlockRule = equipDef.AbilityUnlock
-	local required = if unlockRule then (tonumber(unlockRule.RequiredStat) or tonumber(unlockRule.Required) or 0) else 0
-	local abilityName = if unlockRule then (unlockRule.Ability or unlockRule.Name) else nil
-	if unlockRule and type(abilityName) == "string" and profile.Stats[statName] >= required then
-		if not profile.UnlockedAbilities[abilityName] then
-			profile.UnlockedAbilities[abilityName] = true
-			unlockedNow = abilityName
+	local unlockRules: { any } = {}
+	if type(equipDef.AbilityUnlocks) == "table" then
+		for _, rule in ipairs(equipDef.AbilityUnlocks) do
+			table.insert(unlockRules, rule)
+		end
+	elseif type(equipDef.AbilityUnlock) == "table" then
+		table.insert(unlockRules, equipDef.AbilityUnlock)
+	end
+	for _, unlockRule in ipairs(unlockRules) do
+		local abilityName = unlockRule.Ability or unlockRule.Name
+		if type(abilityName) == "string" and not profile.UnlockedAbilities[abilityName] then
+			if GameConfig.CanUnlockAbility(profile, abilityName) then
+				profile.UnlockedAbilities[abilityName] = true
+				unlockedNow = abilityName
+			end
 		end
 	end
 

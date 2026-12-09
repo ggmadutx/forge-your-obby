@@ -2,11 +2,23 @@
 -- Guides new players through CoreOnboardingLoop steps 1–6 (Place → Lane → Mine → Craft → Ability).
 
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
+
+local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 local TOUCH_ONLY = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+
+local pushReq = 26
+do
+	local abilities = GameConfig.Abilities
+	local heavy = if type(abilities) == "table" then abilities.HeavyPush else nil
+	if type(heavy) == "table" then
+		pushReq = math.max(1, math.floor(tonumber(heavy.Required) or 26))
+	end
+end
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "FtueGuideGui"
@@ -70,8 +82,8 @@ local function refreshFtue()
 	elseif step == 4 then
 		banner.Visible = true
 		label.Text = if TOUCH_ONLY
-			then "5/5: Train Upper at the dumbbell pad until Heavy Push unlocks!"
-			else "5/5: Press [2] at the dumbbells — train until Heavy Push unlocks!"
+			then ("5/5: Hold Train Upper at the dumbbells until Heavy Push unlocks (Upper %d)!"):format(pushReq)
+			else ("5/5: Hold [2] at the dumbbells — Heavy Push unlocks at Upper %d!"):format(pushReq)
 	else
 		banner.Visible = false
 	end

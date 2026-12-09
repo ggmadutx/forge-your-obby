@@ -620,6 +620,7 @@ rebirthFunc.OnServerInvoke = function(player: Player): (boolean, string)
 	local totalStats = (tonumber(profile.Stats.Upper) or 0)
 		+ (tonumber(profile.Stats.Lower) or 0)
 		+ (tonumber(profile.Stats.Cardio) or 0)
+		+ (tonumber(profile.Stats.Core) or 0)
 	local required = GameConfig.Rebirth.RequiredTotalStats
 	if totalStats < required then
 		return false, ("Need %d total stats (have %d)."):format(required, totalStats)
@@ -649,6 +650,14 @@ rebirthFunc.OnServerInvoke = function(player: Player): (boolean, string)
 	profile.Stats.Upper = 5
 	profile.Stats.Lower = 5
 	profile.Stats.Cardio = 5
+	profile.Stats.Core = 5
+	if type(profile.StatProgress) == "table" then
+		profile.StatProgress.Upper = 0
+		profile.StatProgress.Lower = 0
+		profile.StatProgress.Cardio = 0
+		profile.StatProgress.Core = 0
+	end
+	profile.StatProgress = { Upper = 0, Lower = 0, Cardio = 0, Core = 0 }
 	for matKey, _ in pairs(GameConfig.Materials) do
 		DataManager.SetMaterial(profile, matKey, 0)
 	end
@@ -660,15 +669,30 @@ rebirthFunc.OnServerInvoke = function(player: Player): (boolean, string)
 	table.clear(profile.OwnedEquipment)
 	table.clear(profile.GymEquipment)
 	table.clear(profile.UnlockedAbilities)
-	-- Phase 12: keep first N pieces so lane identity survives soft rebirth
+	-- Phase 12: keep first N pieces so lane identity survives soft rebirth.
+	-- Ability-gated pieces softlock after abilities clear — downgrade those to StoneBlock.
 	local keepN = math.max(0, math.floor(tonumber(GameConfig.Rebirth.KeepFirstPieces) or 5))
 	local keptSegments = {}
 	for i = 1, math.min(keepN, #prevSegments) do
 		local seg = prevSegments[i]
 		if type(seg) == "table" then
-			table.insert(keptSegments, table.clone(seg))
+			local cloned = table.clone(seg)
+			local rawType = tostring(cloned.Type or "")
+			local resolved = GameConfig.ResolveObstacleId(rawType) or rawType
+			local pieceDef = GameConfig.ObbyPieces[resolved]
+			if type(pieceDef) == "table" and type(pieceDef.RequiredAbility) == "string" and pieceDef.RequiredAbility ~= "" then
+				cloned.Type = "StoneBlock"
+				cloned.Mutation = if type(cloned.Mutation) == "string" then cloned.Mutation else "Standard"
+			end
+			table.insert(keptSegments, cloned)
 		elseif type(seg) == "string" then
-			table.insert(keptSegments, seg)
+			local resolved = GameConfig.ResolveObstacleId(seg) or seg
+			local pieceDef = GameConfig.ObbyPieces[resolved]
+			if type(pieceDef) == "table" and type(pieceDef.RequiredAbility) == "string" and pieceDef.RequiredAbility ~= "" then
+				table.insert(keptSegments, "StoneBlock")
+			else
+				table.insert(keptSegments, seg)
+			end
 		end
 	end
 	profile.ObbySegments = keptSegments
@@ -913,12 +937,81 @@ local function startMeteorRainForWave(eventUntil: number)
 	end)
 end
 
+local function grantChaosParticipationRewards(eventName: string)
+	local loot = if type(GameConfig.ChaosParticipation) == "table" then GameConfig.ChaosParticipation else nil
+	if not loot then
+		return
+	end
+	local trophyGrant = math.max(0, math.floor(tonumber(loot.Trophies) or 0))
+	local chargeGrant = math.max(0, math.floor(tonumber(loot.PrestigeCharges) or 0))
+	local progress = if type(GameConfig.PrestigeProgress) == "table" then GameConfig.PrestigeProgress else nil
+	if chargeGrant <= 0 and progress then
+		chargeGrant = math.max(0, math.floor(tonumber(progress.ChargesOnChaosWindow) or 0))
+	end
+	local mats = if type(loot.Materials) == "table" then loot.Materials else nil
+	local chaosDef = GameConfig.ChaosEvents[eventName]
+	local eventLabel = if chaosDef then tostring(chaosDef.Name or eventName) else eventName
+
+	for _, plr in ipairs(Players:GetPlayers()) do
+		task.spawn(function()
+			local deadline = os.clock() + 8
+			while os.clock() < deadline do
+				local profile = DataManager.GetProfile(plr)
+				if profile and not DataManager.IsProfileBusy(plr) then
+					DataManager.SetProfileBusy(plr, true)
+					local prevTrophies = profile.Currency.Trophies or 0
+					local prevMats = if mats then DataManager.SnapshotMaterials(profile, mats) else nil
+					if trophyGrant > 0 then
+						profile.Currency.Trophies = prevTrophies + trophyGrant
+					end
+					if mats then
+						for matId, qty in pairs(mats) do
+							DataManager.AddMaterial(profile, tostring(matId), math.max(0, math.floor(tonumber(qty) or 0)))
+						end
+					end
+					local saved = DataManager.SaveProfileNow(plr)
+					if not saved then
+						profile.Currency.Trophies = prevTrophies
+						if prevMats then
+							DataManager.RestoreMaterials(profile, prevMats)
+						end
+						DataManager.SetProfileBusy(plr, false)
+						DataManager.SyncAttributes(plr)
+						return
+					end
+					DataManager.SetProfileBusy(plr, false)
+					DataManager.SyncAttributes(plr)
+					local bits = { eventLabel }
+					if trophyGrant > 0 then
+						table.insert(bits, ("+%d Trophies"):format(trophyGrant))
+					end
+					feedbackEvent:FireClient(plr, "Info", 0, ("Chaos loot: %s"):format(table.concat(bits, " · ")))
+					if chargeGrant > 0 then
+						local ok, msg, grantedRelic = DataManager.AddPrestigeCharges(plr, chargeGrant, "Chaos window")
+						if ok and type(msg) == "string" then
+							feedbackEvent:FireClient(plr, "Info", 0, msg)
+							if type(grantedRelic) == "string" and grantedRelic ~= "" then
+								local relicDef = if type(GameConfig.PrestigeRelics) == "table" then GameConfig.PrestigeRelics[grantedRelic] else nil
+								local rLabel = if type(relicDef) == "table" and type(relicDef.Label) == "string" then relicDef.Label else grantedRelic
+								feedbackEvent:FireClient(plr, "Info", 0, ("Relic forged: %s"):format(rLabel))
+							end
+						end
+					end
+					return
+				end
+				task.wait(0.2)
+			end
+		end)
+	end
+end
+
 local function activateChaosEvent(eventName: string, durationSeconds: number, triggeredBy: string)
 	local duration = math.max(1, math.floor(tonumber(durationSeconds) or 1))
 	chaosGeneration += 1
 
 	local newUntil = os.clock() + duration
 	local prevUntil = chaosEndsByName[eventName] or 0
+	local wasFresh = prevUntil <= os.clock()
 	-- Extend this event's own deadline; never shorten an already-longer wave of the same type
 	if newUntil > prevUntil then
 		chaosEndsByName[eventName] = newUntil
@@ -930,14 +1023,22 @@ local function activateChaosEvent(eventName: string, durationSeconds: number, tr
 
 	if eventName == "LowGravityMeteor" then
 		startMeteorRainForWave(eventUntil)
-		SkyController.ApplyMeteorChaos()
 	end
+
+	-- Visual mood for every chaos type (day cycle pauses while hold is active)
+	SkyController.BeginChaosMood(eventName)
 
 	for _, plr in ipairs(Players:GetPlayers()) do
 		local chaosDef = GameConfig.ChaosEvents[eventName]
 		local label = if chaosDef then tostring(chaosDef.Name or eventName) else eventName
 		local desc = if chaosDef then tostring(chaosDef.Desc or "") else ""
-		feedbackEvent:FireClient(plr, "ArenaEventStarted", label, desc ~= "" and desc or ("Triggered by " .. triggeredBy))
+		local sourceBit = if triggeredBy ~= "" then (" · " .. triggeredBy) else ""
+		feedbackEvent:FireClient(plr, "ArenaEventStarted", label, (desc ~= "" and desc or "Chaos window") .. sourceBit)
+	end
+
+	-- Participation loot only on a fresh open (not paid re-extend mid-wave)
+	if wasFresh then
+		grantChaosParticipationRewards(eventName)
 	end
 
 	-- Per-event expiry so a short LowGravity cannot ride a longer TrophyFrenzy timer
@@ -948,9 +1049,11 @@ local function activateChaosEvent(eventName: string, durationSeconds: number, tr
 			chaosEndsByName[eventName] = nil
 		end
 		pruneExpiredChaosEvents()
-		-- Restore daylight sky once LowGravityMeteor fully expires
-		if eventName == "LowGravityMeteor" and not isChaosLowGActive() then
-			SkyController.ApplyVibrantDay()
+		-- Restore day/night cycle mood only when no chaos remains
+		if activeChaosName == "" then
+			SkyController.EndChaosMood()
+		else
+			SkyController.BeginChaosMood(activeChaosName)
 		end
 	end)
 end
@@ -1114,6 +1217,7 @@ task.spawn(function()
 		workspace:SetAttribute("ArenaEventEndsAt", endsAt)
 
 		local zeroGConn: RBXScriptConnection? = nil
+		local arenaHeldSky = false
 		if chosen.Id == "ZeroGravity" then
 			arenaZeroGActive = true
 			clearAllChaosForces() -- never stack arena ZeroG with chaos LowGravity lifts
@@ -1129,10 +1233,10 @@ task.spawn(function()
 					end
 				end
 			end)
-		elseif chosen.Id == "LowGravityMeteor" then
-			local chaosDef = GameConfig.ChaosEvents.LowGravityMeteor
-			local chaosDuration = if chaosDef then (tonumber(chaosDef.DurationSeconds) or GameConfig.ArenaEvents.DurationSeconds) else GameConfig.ArenaEvents.DurationSeconds
-			activateChaosEvent("LowGravityMeteor", chaosDuration, "ArenaSurge")
+		elseif chosen.Id == "SolarFlare" and activeChaosName == "" then
+			-- Warm flare look without starting a chaos payout window
+			SkyController.BeginChaosMood("SolarFlare")
+			arenaHeldSky = true
 		end
 
 		for _, plr in ipairs(Players:GetPlayers()) do
@@ -1149,9 +1253,47 @@ task.spawn(function()
 		clearAllArenaZeroG()
 		refreshChaosLowGLoop() -- resume chaos low-g if a paid LowGravityMeteor is still active
 
+		if arenaHeldSky and activeChaosName == "" then
+			SkyController.EndChaosMood()
+		end
+
 		workspace:SetAttribute("ActiveArenaEvent", "None")
 		workspace:SetAttribute("ActiveArenaEventDesc", "")
 		workspace:SetAttribute("ArenaEventEndsAt", 0)
+	end
+end)
+
+-- Free server chaos windows (see GameConfig.ChaosSchedule). Paid shop still fires immediately.
+task.spawn(function()
+	local schedule = if type(GameConfig.ChaosSchedule) == "table" then GameConfig.ChaosSchedule else nil
+	if not schedule or schedule.Enabled ~= true then
+		return
+	end
+	local firstDelay = math.max(30, tonumber(schedule.FirstDelaySeconds) or 180)
+	local interval = math.max(60, tonumber(schedule.IntervalSeconds) or 540)
+	local minPlayers = math.max(1, math.floor(tonumber(schedule.MinPlayers) or 1))
+	local nightMeteorChance = math.clamp(tonumber(schedule.NightMeteorChance) or 0.7, 0, 1)
+	local dayFrenzyChance = math.clamp(tonumber(schedule.DayFrenzyChance) or 0.75, 0, 1)
+
+	task.wait(firstDelay)
+	while true do
+		if #Players:GetPlayers() >= minPlayers and activeChaosName == "" then
+			local phase = SkyController.GetCyclePhase()
+			local eventName = "TrophyFrenzy"
+			if phase == "Night" then
+				eventName = if math.random() < nightMeteorChance then "LowGravityMeteor" else "TrophyFrenzy"
+			else
+				eventName = if math.random() < dayFrenzyChance then "TrophyFrenzy" else "LowGravityMeteor"
+			end
+
+			local chaosDef = GameConfig.ChaosEvents[eventName]
+			local duration = if chaosDef then (tonumber(chaosDef.DurationSeconds) or 90) else 90
+			if eventName == "TrophyFrenzy" and chaosDef then
+				duration = tonumber(chaosDef.ScheduleDurationSeconds) or duration
+			end
+			activateChaosEvent(eventName, duration, "ServerSchedule")
+		end
+		task.wait(interval)
 	end
 end)
 
@@ -1176,27 +1318,14 @@ verifyCourseFunc.OnServerInvoke = function(player: Player): (boolean, string)
 		return true, "Course already verified."
 	end
 
-	DataManager.SetProfileBusy(player, true)
-	local prevVerified = profile.CourseVerified == true
-	local prevTrophies = profile.Currency.Trophies or 0
-	local bonus = math.max(0, math.floor(tonumber(GameConfig.CourseVerification.TrophyBonus) or 0))
-
-	profile.CourseVerified = true
-	profile.Currency.Trophies = prevTrophies + bonus
-
-	local saved = DataManager.SaveProfileNow(player)
-	if not saved then
-		profile.CourseVerified = prevVerified
-		profile.Currency.Trophies = prevTrophies
-		DataManager.SetProfileBusy(player, false)
-		DataManager.SyncAttributes(player)
-		return false, "Verification failed to save. Try again."
+	-- Must have cleared this course yourself (BestTime set on own-lane clear) — blocks remote exploit grants
+	local best = tonumber(profile.BestTime) or 0
+	if best <= 0 then
+		return false, "Clear your own lane once before verifying."
 	end
 
-	DataManager.SetProfileBusy(player, false)
-	DataManager.SyncAttributes(player)
-	feedbackEvent:FireClient(player, "Info", 0, ("Course Verified! +%d Trophies"):format(bonus))
-	return true, ("Course verified (+%d Trophies)."):format(bonus)
+	-- Own-lane clear already auto-verifies in ObbyService; this path is a manual re-check only
+	return true, "Course already qualifies — finish your lane to lock verification."
 end
 
 -- Live NPC Visitor Runners (Keep player lanes alive even in small servers)

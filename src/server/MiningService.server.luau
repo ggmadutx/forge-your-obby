@@ -192,9 +192,41 @@ mineEvent.OnServerEvent:Connect(function(player: Player, nodeId: any)
 	end
 
 	local rustMult = DataManager.GetMineDamageMultiplier(player)
+	local relicDamageMult = 1
+	local oreBonus = 0
+	local moltenProcBonus = 0
+	local voidProcBonus = 0
+	local extraYieldChance = 0
+	local frostYieldBonus = 0
+	local function applyRelicMine(relicId: string)
+		if not GameConfig.HasRelic(profile, relicId) then
+			return
+		end
+		local effects = GameConfig.GetRelicEffects(relicId)
+		if not effects then
+			return
+		end
+		relicDamageMult *= math.max(1, tonumber(effects.MineDamageMult) or 1)
+		local oreTable = effects.OreDamageBonus
+		if type(oreTable) == "table" then
+			oreBonus += math.max(0, tonumber(oreTable[node.OreType]) or 0)
+		end
+		moltenProcBonus += math.max(0, tonumber(effects.MoltenProcBonus) or 0)
+		voidProcBonus += math.max(0, tonumber(effects.VoidProcBonus) or 0)
+		extraYieldChance += math.max(0, tonumber(effects.ExtraYieldChance) or 0)
+		frostYieldBonus += math.max(0, math.floor(tonumber(effects.FrostYieldBonus) or 0))
+	end
+	applyRelicMine("EmbercorePickaxe")
+	applyRelicMine("VoidMaul")
+	applyRelicMine("GlacierChisel")
 	local damage = math.max(
 		1,
-		math.floor((GameConfig.Mining.BaseDamage + profile.Stats.Upper * GameConfig.Mining.UpperDamageScale) * rustMult)
+		math.floor(
+			(GameConfig.Mining.BaseDamage + profile.Stats.Upper * GameConfig.Mining.UpperDamageScale)
+				* rustMult
+				* relicDamageMult
+				* (1 + oreBonus)
+		)
 	)
 	node.HP = math.max(0, node.HP - damage)
 	node.Instance:SetAttribute("HP", node.HP)
@@ -223,7 +255,14 @@ mineEvent.OnServerEvent:Connect(function(player: Player, nodeId: any)
 		local passMult = if player:GetAttribute("Gamepass_DoubleOres") == true or timedDouble
 			then (tonumber(GameConfig.Monetization.DoubleOreMultiplier) or 2)
 			else 1
-		local finalYield = math.max(1, math.floor((awardedYield + pickaxeBonus) * eventMult * passMult + 0.5))
+		local yieldBonus = 0
+		if extraYieldChance > 0 and math.random() < math.clamp(extraYieldChance, 0, 0.75) then
+			yieldBonus += 1
+		end
+		if node.OreType == "FrostCrystal" and frostYieldBonus > 0 then
+			yieldBonus += frostYieldBonus
+		end
+		local finalYield = math.max(1, math.floor((awardedYield + pickaxeBonus + yieldBonus) * eventMult * passMult + 0.5))
 
 		DataManager.AddMaterial(profile, node.OreType, finalYield)
 
@@ -235,9 +274,9 @@ mineEvent.OnServerEvent:Connect(function(player: Player, nodeId: any)
 		local oreMuts = GameConfig.OreMutations
 		if type(oreMuts) == "table" then
 			local isSuper = node.Mutation == "Overcharged" or node.Mutation == "Supercharged"
-			local voidChance = tonumber(oreMuts.VoidTouched and oreMuts.VoidTouched.Chance) or 0.01
+			local voidChance = (tonumber(oreMuts.VoidTouched and oreMuts.VoidTouched.Chance) or 0.01) + voidProcBonus
 			local prisChance = tonumber(oreMuts.Prismatic and oreMuts.Prismatic.Chance) or 0.025
-			local moltenChance = tonumber(oreMuts.Molten and oreMuts.Molten.Chance) or 0.06
+			local moltenChance = (tonumber(oreMuts.Molten and oreMuts.Molten.Chance) or 0.06) + moltenProcBonus
 			if isSuper then
 				voidChance *= 3
 			end

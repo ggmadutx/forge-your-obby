@@ -11,6 +11,13 @@ local LanePath = require(ReplicatedStorage.Shared.LanePath)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 
 local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+local juiceBus = playerGui:FindFirstChild("ForgeJuiceBus") :: BindableEvent?
+if not juiceBus then
+	juiceBus = Instance.new("BindableEvent")
+	juiceBus.Name = "ForgeJuiceBus"
+	juiceBus.Parent = playerGui
+end
 -- Touch-primary: hide [Key] hints; still enlarge hit targets whenever TouchEnabled
 local IS_TOUCH = UserInputService.TouchEnabled
 local TOUCH_ONLY = IS_TOUCH and not UserInputService.KeyboardEnabled
@@ -44,6 +51,9 @@ local feedbackEvent = Remotes.GetEvent("ObbyFeedback")
 
 local lastAbilityUse: { [string]: number } = {}
 local airDashUsedInJump = false
+local secondWindUsedInJump = false
+local wallClingUntil = 0
+local iceGripPropsApplied = false
 local activeRunStart: number? = nil
 local lastVisitedOwnerId: number? = nil
 local lastVisitedOwnerName: string? = nil
@@ -103,7 +113,6 @@ local function formatEquipCost(equipName: string): string
 	return formatCost(if def then def.Cost else nil)
 end
 
-local playerGui = player:WaitForChild("PlayerGui")
 for _, guiName in ipairs({ "ObbyPolishHud", "ForgeUnifiedHud" }) do
 	local existingHud = playerGui:FindFirstChild(guiName)
 	if existingHud then
@@ -934,18 +943,28 @@ btnForgeStock.Visible = false
 local btnTrainUpper = makeDockBtn("", Color3.fromRGB(42, 48, 62))
 local btnTrainLower = makeDockBtn("", Color3.fromRGB(42, 48, 62))
 local btnTrainCardio = makeDockBtn("", Color3.fromRGB(42, 48, 62))
+local btnTrainCore = makeDockBtn("", Color3.fromRGB(42, 48, 62))
 local btnCraftSquat = makeDockBtn("", Color3.fromRGB(58, 42, 74))
 local btnCraftTread = makeDockBtn("", Color3.fromRGB(58, 42, 74))
+local btnCraftCore = makeDockBtn("", Color3.fromRGB(58, 42, 74))
 btnTrainUpper.Visible = false
 btnTrainLower.Visible = false
 btnTrainCardio.Visible = false
+btnTrainCore.Visible = false
 btnCraftSquat.Visible = false
 btnCraftTread.Visible = false
+btnCraftCore.Visible = false
 
 -- Plaza / build / abilities / lane
 local btnPush = makeDockBtn(keyLabel("E", "Push"), Color3.fromRGB(44, 52, 68))
 local btnJump = makeDockBtn(keyLabel("F", "Jump"), Color3.fromRGB(44, 52, 68))
 local btnDash = makeDockBtn(keyLabel("Q", "Dash"), Color3.fromRGB(44, 52, 68))
+local btnBrace = makeDockBtn(keyLabel("T", "Brace"), Color3.fromRGB(44, 52, 68))
+local btnPound = makeDockBtn(keyLabel("Ctrl", "Pound"), Color3.fromRGB(44, 52, 68))
+local btnCling = makeDockBtn(keyLabel("Space", "Cling"), Color3.fromRGB(44, 52, 68))
+btnBrace.Visible = false
+btnPound.Visible = false
+btnCling.Visible = false
 local btnLike = makeDockBtn(keyLabel("G", "Upvote"), Color3.fromRGB(68, 135, 95))
 local btnBrowseLanes = makeDockBtn("Browse Lanes", Color3.fromRGB(55, 95, 140))
 btnBrowseLanes.MouseButton1Click:Connect(function()
@@ -1041,19 +1060,22 @@ local b6 = makeDockBtn(keyLabel("M", "Speed"), Color3.fromRGB(68, 56, 36))
 local b7 = makeDockBtn("2x Ring", Color3.fromRGB(78, 66, 32))
 local bClear = makeDockBtn(keyLabel("Bksp", "Clear"), Color3.fromRGB(115, 45, 45))
 
--- Phase 11: remaining catalog pieces in a compact horizontal scroll (full 17 with starters)
-local ADVANCED_BUILD: { { Id: string, Short: string, Color: Color3 } } = {
-	{ Id = "SweeperBeam", Short = "Sweep", Color = Color3.fromRGB(255, 120, 70) },
-	{ Id = "ConveyorBridge", Short = "Convey", Color = Color3.fromRGB(90, 110, 130) },
-	{ Id = "CollapsingMagma", Short = "Magma", Color = Color3.fromRGB(255, 70, 35) },
-	{ Id = "WindUpdraft", Short = "Wind", Color = Color3.fromRGB(140, 230, 255) },
-	{ Id = "BoulderPushGate", Short = "Boulder", Color = Color3.fromRGB(120, 95, 75) },
-	{ Id = "GlacierSlalom", Short = "Glacier", Color = Color3.fromRGB(170, 230, 255) },
-	{ Id = "GravityInverter", Short = "Gravity", Color = Color3.fromRGB(190, 100, 255) },
-	{ Id = "WraparoundWall", Short = "Wrap", Color = Color3.fromRGB(80, 90, 110) },
-	{ Id = "HeadhitterArch", Short = "Headhit", Color = Color3.fromRGB(210, 180, 120) },
-	{ Id = "IllusionSplitBridge", Short = "Illusion", Color = Color3.fromRGB(180, 160, 255) },
-}
+-- Advanced catalog from GameConfig.BuildPalette (SSOT lane ladder)
+local ADVANCED_BUILD: { { Id: string, Short: string, Color: Color3 } } = {}
+do
+	local palette = if type(GameConfig.BuildPalette) == "table" then GameConfig.BuildPalette.Advanced else nil
+	if type(palette) == "table" then
+		for _, entry in ipairs(palette) do
+			if type(entry) == "table" and type(entry.Id) == "string" then
+				table.insert(ADVANCED_BUILD, {
+					Id = entry.Id,
+					Short = if type(entry.Short) == "string" then entry.Short else entry.Id,
+					Color = if typeof(entry.Color) == "Color3" then entry.Color else Color3.fromRGB(90, 100, 120),
+				})
+			end
+		end
+	end
+end
 local advancedScroll = Instance.new("ScrollingFrame")
 advancedScroll.Name = "AdvancedBuildScroll"
 advancedScroll.Size = UDim2.fromOffset(if IS_TOUCH then 200 else 220, btnH + 4)
@@ -1149,11 +1171,42 @@ end
 
 btnForgeStock.MouseButton1Click:Connect(openForgeStock)
 
+local function canPreviewPlace(pieceType: string): (boolean, string)
+	local reason = GameConfig.GetPlaceLockReason(pieceType, {
+		ObbyCount = tonumber(player:GetAttribute("ObbyCount")) or 0,
+		MaxObbyPieces = tonumber(player:GetAttribute("MaxObbyPieces")) or 20,
+		ObbyCapTier = tonumber(player:GetAttribute("Upgrade_ObbyCapTier")) or 1,
+		Rebirths = tonumber(player:GetAttribute("Rebirths")) or 0,
+		HasAbility = function(abilityName: string): boolean
+			return player:GetAttribute("Ability_" .. abilityName) == true
+		end,
+		HasMastery = function(pieceId: string): boolean
+			return player:GetAttribute("Mastery_" .. pieceId) == true
+		end,
+		BlueprintCount = function(pieceId: string): number
+			return math.max(0, math.floor(tonumber(player:GetAttribute("Blueprint_" .. pieceId)) or 0))
+		end,
+		MaterialCount = function(oreName: string): number
+			return math.max(0, math.floor(tonumber(player:GetAttribute("Ore_" .. oreName)) or 0))
+		end,
+	})
+	if reason then
+		return false, reason
+	end
+	return true, ""
+end
+
 local function tryPlace(pieceType: string)
 	previewPieceType = pieceType
 	buildPreviewMode = true
 	btnPreview.Text = "Preview On"
 	btnPreview.BackgroundColor3 = Color3.fromRGB(60, 140, 95)
+	local canPlace, lockReason = canPreviewPlace(pieceType)
+	if not canPlace then
+		showToast(lockReason, Color3.fromRGB(255, 185, 95))
+		updateGhostPreview()
+		return
+	end
 	local ok, msg = placeFunc:InvokeServer(pieceType, selectedTurn)
 	showToast(tostring(msg), if ok then Color3.fromRGB(130, 240, 165) else Color3.fromRGB(255, 120, 120))
 	updateGhostPreview()
@@ -1189,48 +1242,6 @@ local function isNearOwnLane(): boolean
 		return false
 	end
 	return (hrp.Position - pad.Position).Magnitude <= 90
-end
-
-local function canPreviewPlace(pieceType: string): (boolean, string)
-	local def = GameConfig.ObbyPieces[pieceType]
-	if not def then
-		return false, "Unknown piece"
-	end
-	local count = tonumber(player:GetAttribute("ObbyCount")) or 0
-	local maxPieces = tonumber(player:GetAttribute("MaxObbyPieces")) or 20
-	local hardCap = math.min(maxPieces, 40)
-	if count >= hardCap then
-		return false, ("Lane full (%d)"):format(hardCap)
-	end
-	local reqAbility = def.RequiredAbility
-	if type(reqAbility) == "string" and player:GetAttribute("Ability_" .. reqAbility) ~= true then
-		return false, ("Need %s"):format(reqAbility)
-	end
-	local reqCap = tonumber(def.RequiredObbyCapTier) or 1
-	local haveCap = tonumber(player:GetAttribute("Upgrade_ObbyCapTier")) or 1
-	if haveCap < reqCap then
-		return false, ("Need Cap T%d"):format(reqCap)
-	end
-	if def.Unbuyable == true and player:GetAttribute("Mastery_" .. pieceType) ~= true then
-		return false, "Need mastery"
-	end
-	if def.RequiresBlueprint == true or def.MerchantExclusive == true then
-		local bp = tonumber(player:GetAttribute("Blueprint_" .. pieceType)) or 0
-		if bp <= 0 then
-			return false, "Need blueprint"
-		end
-	end
-	local costTable = def.Cost
-	if type(costTable) == "table" then
-		for oreName, qty in pairs(costTable) do
-			local need = tonumber(qty) or 0
-			local have = tonumber(player:GetAttribute("Ore_" .. tostring(oreName))) or 0
-			if have < need then
-				return false, ("Need %d %s"):format(need, tostring(oreName))
-			end
-		end
-	end
-	return true, ""
 end
 
 updateGhostPreview = function()
@@ -1411,9 +1422,17 @@ local function setVisibleMany(list: { GuiObject }, visible: boolean)
 end
 
 local quarryWidgets: { GuiObject } = { quarryPickLbl, quarryVeinLbl, btnForgeStock }
-local gymWidgets: { GuiObject } = { btnTrainUpper, btnTrainLower, btnTrainCardio, btnCraftSquat, btnCraftTread }
+local gymWidgets: { GuiObject } = {
+	btnTrainUpper,
+	btnTrainLower,
+	btnTrainCardio,
+	btnTrainCore,
+	btnCraftSquat,
+	btnCraftTread,
+	btnCraftCore,
+}
 local buildWidgets: { GuiObject } = { b1, b2, b3, b4, b5, b6, advancedScroll, bClear, btnPreview, btnTurn }
-local abilityWidgets: { GuiObject } = { btnPush, btnJump, btnDash }
+local abilityWidgets: { GuiObject } = { btnPush, btnJump, btnDash, btnBrace, btnPound, btnCling }
 local laneWidgets: { GuiObject } = { btnLike, btnBrowseLanes, btnTemplates, b7 }
 
 -- Phase 13: bind hologram LIKE buttons + server bounty shouts
@@ -1583,6 +1602,22 @@ player:GetAttributeChangedSignal("FtueStep"):Connect(function()
 	applyDockContext(currentZone)
 end)
 
+local gymTrainCfg = if type(GameConfig.GymTraining) == "table" then GameConfig.GymTraining else nil
+local HOLD_TRAIN_DOCK = gymTrainCfg == nil or gymTrainCfg.HoldRepeatEnabled ~= false
+local dockHoldEquip: string? = nil
+local dockHoldLast = 0
+local DOCK_HOLD_INTERVAL = if gymTrainCfg then (tonumber(gymTrainCfg.RepCooldown) or 0.4) else 0.4
+
+local function fireTrainIfOwned(equipName: string, missingMsg: string)
+	local attr = "Equip_" .. equipName
+	if player:GetAttribute(attr) == true then
+		trainEvent:FireServer(equipName)
+		return true
+	end
+	showToast(missingMsg, Color3.fromRGB(255, 185, 95))
+	return false
+end
+
 local function doTrainUpper()
 	if player:GetAttribute("Equip_AnvilDumbbells") == true then
 		trainEvent:FireServer("AnvilDumbbells")
@@ -1592,18 +1627,10 @@ local function doTrainUpper()
 	end
 end
 local function doTrainLower()
-	if player:GetAttribute("Equip_PistonSquatRack") == true then
-		trainEvent:FireServer("PistonSquatRack")
-	else
-		showToast("Craft the Squat Rack first!", Color3.fromRGB(255, 185, 95))
-	end
+	fireTrainIfOwned("PistonSquatRack", "Craft the Squat Rack first!")
 end
 local function doTrainCardio()
-	if player:GetAttribute("Equip_TurbineTreadmill") == true then
-		trainEvent:FireServer("TurbineTreadmill")
-	else
-		showToast("Craft the Treadmill first!", Color3.fromRGB(255, 185, 95))
-	end
+	fireTrainIfOwned("TurbineTreadmill", "Craft the Treadmill first!")
 end
 local function doCraftSquat()
 	local ok, msg = craftFunc:InvokeServer("PistonSquatRack")
@@ -1614,11 +1641,71 @@ local function doCraftTread()
 	showToast(tostring(msg), if ok then Color3.fromRGB(125, 240, 165) else Color3.fromRGB(255, 120, 120))
 end
 
-btnTrainUpper.MouseButton1Click:Connect(doTrainUpper)
-btnTrainLower.MouseButton1Click:Connect(doTrainLower)
-btnTrainCardio.MouseButton1Click:Connect(doTrainCardio)
+local function bindHoldTrain(btn: GuiButton, equipName: string, onTapMissingCraft: (() -> ())?)
+	if not HOLD_TRAIN_DOCK then
+		btn.MouseButton1Click:Connect(function()
+			if player:GetAttribute("Equip_" .. equipName) == true then
+				trainEvent:FireServer(equipName)
+			elseif onTapMissingCraft then
+				onTapMissingCraft()
+			end
+		end)
+		return
+	end
+	btn.MouseButton1Down:Connect(function()
+		if player:GetAttribute("Equip_" .. equipName) ~= true then
+			if onTapMissingCraft then
+				onTapMissingCraft()
+			end
+			return
+		end
+		dockHoldEquip = equipName
+		dockHoldLast = os.clock()
+		trainEvent:FireServer(equipName)
+	end)
+	btn.MouseButton1Up:Connect(function()
+		if dockHoldEquip == equipName then
+			dockHoldEquip = nil
+		end
+	end)
+	btn.MouseLeave:Connect(function()
+		if dockHoldEquip == equipName then
+			dockHoldEquip = nil
+		end
+	end)
+end
+
+local function doCraftCore()
+	local ok, msg = craftFunc:InvokeServer("CoreCrucible")
+	showToast(tostring(msg), if ok then Color3.fromRGB(125, 240, 165) else Color3.fromRGB(255, 120, 120))
+end
+
+bindHoldTrain(btnTrainUpper, "AnvilDumbbells", doTrainUpper)
+bindHoldTrain(btnTrainLower, "PistonSquatRack", function()
+	showToast("Craft the Squat Rack first!", Color3.fromRGB(255, 185, 95))
+end)
+bindHoldTrain(btnTrainCardio, "TurbineTreadmill", function()
+	showToast("Craft the Treadmill first!", Color3.fromRGB(255, 185, 95))
+end)
+bindHoldTrain(btnTrainCore, "CoreCrucible", function()
+	showToast("Craft the Core Crucible first!", Color3.fromRGB(255, 185, 95))
+end)
 btnCraftSquat.MouseButton1Click:Connect(doCraftSquat)
 btnCraftTread.MouseButton1Click:Connect(doCraftTread)
+btnCraftCore.MouseButton1Click:Connect(doCraftCore)
+
+if HOLD_TRAIN_DOCK then
+	RunService.Heartbeat:Connect(function()
+		if not dockHoldEquip then
+			return
+		end
+		local now = os.clock()
+		if (now - dockHoldLast) >= DOCK_HOLD_INTERVAL then
+			dockHoldLast = now
+			trainEvent:FireServer(dockHoldEquip)
+		end
+	end)
+end
 
 btnPreview.MouseButton1Click:Connect(function()
 	buildPreviewMode = not buildPreviewMode
@@ -1693,35 +1780,69 @@ local function refreshSmartDockLabels()
 	local hasSq = player:GetAttribute("Equip_PistonSquatRack") == true
 	local hasTm = player:GetAttribute("Equip_TurbineTreadmill") == true
 	local hasDb = player:GetAttribute("Equip_AnvilDumbbells") == true
+	local hasCore = player:GetAttribute("Equip_CoreCrucible") == true
 
-	btnTrainUpper.Text = if hasDb then keyLabel("2", "Upper") else keyLabel("2", ("Craft U (%s)"):format(formatEquipCost("AnvilDumbbells")))
-	btnTrainLower.Text = keyLabel("4", "Lower")
-	btnTrainCardio.Text = keyLabel("6", "Cardio")
+	btnTrainUpper.Text = if hasDb then keyLabel("2", "Hold Upper") else keyLabel("2", ("Craft U (%s)"):format(formatEquipCost("AnvilDumbbells")))
+	btnTrainLower.Text = keyLabel("4", "Hold Lower")
+	btnTrainCardio.Text = keyLabel("6", "Hold Cardio")
+	btnTrainCore.Text = keyLabel("8", "Hold Core")
 	btnCraftSquat.Text = if hasSq
 		then keyLabel("3", "Squat ✓")
 		else keyLabel("3", ("Squat (%s)"):format(formatEquipCost("PistonSquatRack")))
 	btnCraftTread.Text = if hasTm
 		then keyLabel("5", "Tread ✓")
 		else keyLabel("5", ("Tread (%s)"):format(formatEquipCost("TurbineTreadmill")))
+	btnCraftCore.Text = if hasCore
+		then keyLabel("7", "Core ✓")
+		else keyLabel("7", ("Core (%s)"):format(formatEquipCost("CoreCrucible")))
 
-	b1.Text = keyLabel("Z", ("Stone (%s)"):format(formatPieceCost("StoneBlock")))
-	b2.Text = keyLabel("X", ("Gate (%s)"):format(formatPieceCost("HeavyPushGate")))
-	b3.Text = keyLabel("C", ("Ledge (%s)"):format(formatPieceCost("HighLedge")))
-	b4.Text = keyLabel("V", ("DashGap (%s)"):format(formatPieceCost("DashGap")))
-	b5.Text = keyLabel("N", ("Bounce (%s)"):format(formatPieceCost("BouncePad")))
-	b6.Text = keyLabel("M", ("Speed (%s)"):format(formatPieceCost("SpeedStrip")))
-	b7.Text = ("2x Ring (%s)"):format(formatPieceCost("GoldenTrophyRing"))
+	local function paintStarter(btn: TextButton, hotkey: string, short: string, pieceId: string, readyColor: Color3)
+		local ok, reason = canPreviewPlace(pieceId)
+		if ok then
+			btn.Text = keyLabel(hotkey, ("%s (%s)"):format(short, formatPieceCost(pieceId)))
+			btn.BackgroundColor3 = readyColor
+			btn.TextColor3 = Color3.fromRGB(235, 240, 250)
+		else
+			btn.Text = keyLabel(hotkey, ("%s · %s"):format(short, reason))
+			btn.BackgroundColor3 = Color3.fromRGB(42, 46, 56)
+			btn.TextColor3 = Color3.fromRGB(190, 195, 210)
+		end
+	end
+	paintStarter(b1, "Z", "Stone", "StoneBlock", Color3.fromRGB(42, 48, 62))
+	paintStarter(b2, "X", "Gate", "HeavyPushGate", Color3.fromRGB(42, 48, 62))
+	paintStarter(b3, "C", "Ledge", "HighLedge", Color3.fromRGB(42, 48, 62))
+	paintStarter(b4, "V", "DashGap", "DashGap", Color3.fromRGB(42, 48, 62))
+	paintStarter(b5, "N", "Bounce", "BouncePad", Color3.fromRGB(58, 42, 74))
+	paintStarter(b6, "M", "Speed", "SpeedStrip", Color3.fromRGB(68, 56, 36))
+	local ringOk, ringReason = canPreviewPlace("GoldenTrophyRing")
+	b7.Text = if ringOk
+		then ("2x Ring (%s)"):format(formatPieceCost("GoldenTrophyRing"))
+		else ("2x Ring · %s"):format(ringReason)
+	b7.BackgroundColor3 = if ringOk then Color3.fromRGB(78, 66, 32) else Color3.fromRGB(48, 44, 40)
+	b7.TextColor3 = if ringOk then Color3.fromRGB(235, 240, 250) else Color3.fromRGB(190, 195, 210)
+
 	for _, advBtn in ipairs(advancedBuildBtns) do
 		local pieceId = advancedPieceByBtn[advBtn]
 		if pieceId then
 			local short = pieceId
+			local baseColor = Color3.fromRGB(90, 100, 120)
 			for _, info in ipairs(ADVANCED_BUILD) do
 				if info.Id == pieceId then
 					short = info.Short
+					baseColor = info.Color
 					break
 				end
 			end
-			advBtn.Text = ("%s (%s)"):format(short, formatPieceCost(pieceId))
+			local ok, reason = canPreviewPlace(pieceId)
+			if ok then
+				advBtn.Text = ("%s (%s)"):format(short, formatPieceCost(pieceId))
+				advBtn.BackgroundColor3 = baseColor
+				advBtn.TextColor3 = Color3.fromRGB(20, 24, 32)
+			else
+				advBtn.Text = ("%s · %s"):format(short, reason)
+				advBtn.BackgroundColor3 = Color3.fromRGB(42, 46, 56)
+				advBtn.TextColor3 = Color3.fromRGB(190, 195, 210)
+			end
 		end
 	end
 
@@ -1961,6 +2082,9 @@ end)
 player.AttributeChanged:Connect(function(attrName: string)
 	if string.sub(attrName, 1, 10) == "Blueprint_" then
 		refreshGiftPickerLabels()
+		refreshSmartDockLabels()
+	elseif string.sub(attrName, 1, 8) == "Mastery_" then
+		refreshSmartDockLabels()
 	end
 end)
 
@@ -2055,7 +2179,8 @@ local function refreshUnifiedHud()
 	local upper = tonumber(player:GetAttribute("Stat_Upper")) or 5
 	local lower = tonumber(player:GetAttribute("Stat_Lower")) or 5
 	local cardio = tonumber(player:GetAttribute("Stat_Cardio")) or 5
-	statsPill.Text = ("Up: %d | Low: %d | Cardio: %d"):format(upper, lower, cardio)
+	local core = tonumber(player:GetAttribute("Stat_Core")) or 5
+	statsPill.Text = ("Up:%d Low:%d Cardio:%d Core:%d"):format(upper, lower, cardio, core)
 
 	local segments = tonumber(player:GetAttribute("ObbyCount")) or 0
 	local maxPieces = tonumber(player:GetAttribute("MaxObbyPieces")) or 20
@@ -2067,15 +2192,7 @@ local function refreshUnifiedHud()
 	trophyBadge.Visible = GameConfig.IsLiveAssetId(trophyBadge.Image) and trophies > 0
 	verifiedBadge.Visible = GameConfig.IsLiveAssetId(verifiedBadge.Image) and player:GetAttribute("CourseVerified") == true
 
-	local pushReady = player:GetAttribute("Ability_HeavyPush") == true
-	local jumpReady = player:GetAttribute("Ability_HighJump") == true
-	local dashReady = player:GetAttribute("Ability_AirDash") == true
-	btnPush.Text = keyLabel("E", if pushReady then "Push ✓" else "Push")
-	btnJump.Text = keyLabel("F", if jumpReady then "Jump ✓" else "Jump")
-	btnDash.Text = keyLabel("Q", if dashReady then "Dash ✓" else "Dash")
-	btnPush.BackgroundColor3 = if pushReady then Color3.fromRGB(48, 92, 72) else Color3.fromRGB(44, 52, 68)
-	btnJump.BackgroundColor3 = if jumpReady then Color3.fromRGB(48, 92, 72) else Color3.fromRGB(44, 52, 68)
-	btnDash.BackgroundColor3 = if dashReady then Color3.fromRGB(48, 92, 72) else Color3.fromRGB(44, 52, 68)
+	-- Ability dock CD/readiness refreshed every frame in RenderStepped
 
 	refreshSmartDockLabels()
 
@@ -2091,7 +2208,7 @@ local function refreshUnifiedHud()
 	upgGymBtn.Text = if gNext then ("Gym Mult Tier %d -> %d (%d T)"):format(gTier, gTier + 1, gNext) else "Gym Mult Tier MAX"
 	upgCapBtn.Text = if cNext then ("Max Obby Tier %d -> %d (%d T)"):format(cTier, cTier + 1, cNext) else "Max Obby Tier MAX"
 
-	local totalStats = upper + lower + cardio
+	local totalStats = upper + lower + cardio + core
 	rebirthBtn.Text = ("REBIRTH R%d -> R%d (%d / %d Total Stats)"):format(
 		rebirths,
 		rebirths + 1,
@@ -2149,11 +2266,12 @@ for _, attr in ipairs({
 	"Ore_Iron", "Ore_Titanium", "Ore_Obsidian",
 	"Ore_Hardwood", "Ore_ScrapGears", "Ore_MagmaCore", "Ore_FrostCrystal", "Ore_AetherShard",
 	"Mutated_Molten", "Mutated_Prismatic", "Mutated_VoidTouched",
-	"Stat_Upper", "Stat_Lower", "Stat_Cardio",
+	"Stat_Upper", "Stat_Lower", "Stat_Cardio", "Stat_Core",
 	"Trophies", "ObbyCount", "MaxObbyPieces", "Rebirths",
 	"CourseVerified",
-	"Equip_AnvilDumbbells", "Equip_PistonSquatRack", "Equip_TurbineTreadmill",
+	"Equip_AnvilDumbbells", "Equip_PistonSquatRack", "Equip_TurbineTreadmill", "Equip_CoreCrucible",
 	"Ability_HeavyPush", "Ability_HighJump", "Ability_AirDash",
+	"Ability_Brace", "Ability_IceGrip", "Ability_GroundPound", "Ability_WallCling", "Ability_SecondWind",
 	"Upgrade_PickaxeTier", "Upgrade_GymTier", "Upgrade_ObbyCapTier",
 	"PendingOfflineTrophies", "PendingOfflineIron", "PendingOfflineRuns", "PendingOfflineMutations",
 }) do
@@ -2171,22 +2289,96 @@ for _, tipAttr in ipairs({ "LaneTipX", "LaneTipY", "LaneTipZ", "LaneFacing", "Ob
 end
 refreshMerchantDisplay()
 
+local refreshAbilityDockButtons: (() -> ())? = nil
+
 RunService.RenderStepped:Connect(function()
 	refreshMerchantDisplay()
+	if refreshAbilityDockButtons then
+		refreshAbilityDockButtons()
+	end
+
+	-- Ice Grip: local traction while standing on ice / glacier pieces
+	local char = player.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if root and hum then
+		if os.clock() < wallClingUntil then
+			-- Hold in place (XZ + Y) so Wraparound Wall cling is climbable
+			root.AssemblyLinearVelocity = Vector3.zero
+		end
+		local onIce = hum.FloorMaterial == Enum.Material.Ice or hum.FloorMaterial == Enum.Material.Glacier
+		local hasIceGrip = player:GetAttribute("Ability_IceGrip") == true
+		local hasGlacier = player:GetAttribute("Relic_GlacierChisel") == true
+		if onIce and (hasIceGrip or hasGlacier) then
+			if not iceGripPropsApplied then
+				-- Glacier Chisel alone = light grip; with IceGrip = max traction
+				local friction = if hasIceGrip and hasGlacier then 1.45 elseif hasGlacier then 1.05 else 1.2
+				root.CustomPhysicalProperties = PhysicalProperties.new(0.9, friction, 0.1, 1, 1)
+				iceGripPropsApplied = true
+				if juiceBus then
+					juiceBus:Fire("AbilityIceGrip")
+				end
+			end
+		elseif iceGripPropsApplied then
+			root.CustomPhysicalProperties = PhysicalProperties.new(0.7, 0.3, 0.5, 1, 1)
+			iceGripPropsApplied = false
+		end
+	end
+
 	local activeEvent = tostring(workspace:GetAttribute("ActiveArenaEvent") or "None")
+	local chaosName = tostring(ReplicatedStorage:GetAttribute("ChaosEvent") or "")
+	local chaosEnds = tonumber(ReplicatedStorage:GetAttribute("ChaosEventEndsAt")) or 0
+	local nowServer = workspace:GetServerTimeNow()
 	if activeRunStart then
 		local dt = os.clock() - activeRunStart
 		subStatusPill.Text = ("RUN TIMER: %.2fs"):format(dt)
+		subStatusPill.TextColor3 = Color3.fromRGB(255, 220, 95)
+		subStatusPill.Visible = true
+	elseif chaosName ~= "" and chaosEnds > nowServer then
+		local left = math.max(0, math.ceil(chaosEnds - nowServer))
+		subStatusPill.Text = ("CHAOS: %s — %ds"):format(chaosName, left)
+		subStatusPill.TextColor3 = Color3.fromRGB(230, 160, 255)
 		subStatusPill.Visible = true
 	elseif activeEvent ~= "None" then
-		subStatusPill.Text = ("EVENT ACTIVE: %s — %s"):format(activeEvent, tostring(workspace:GetAttribute("ActiveArenaEventDesc") or ""))
+		subStatusPill.Text = ("EVENT: %s — %s"):format(activeEvent, tostring(workspace:GetAttribute("ActiveArenaEventDesc") or ""))
+		subStatusPill.TextColor3 = Color3.fromRGB(255, 220, 95)
 		subStatusPill.Visible = true
 	else
 		subStatusPill.Visible = false
 	end
 end)
 
--- Abilities & Keyboard Shortcuts
+-- Abilities & Keyboard Shortcuts (feel + CDs from GameConfig.Abilities)
+local abilitiesCfg = if type(GameConfig.Abilities) == "table" then GameConfig.Abilities else {}
+
+local function getAbilityDef(abilityName: string): { [string]: any }?
+	local def = abilitiesCfg[abilityName]
+	return if type(def) == "table" then def else nil
+end
+
+local function getAbilityCooldown(abilityName: string): number
+	local def = getAbilityDef(abilityName)
+	local cd = 1.2
+	if def then
+		local raw = tonumber(def.Cooldown)
+		if raw == nil then
+			cd = 1.2
+		elseif raw <= 0 then
+			return 0
+		else
+			cd = math.max(0.35, raw)
+		end
+	end
+	if abilityName == "HeavyPush" and player:GetAttribute("Relic_SummitHammer") == true then
+		local effects = GameConfig.GetRelicEffects("SummitHammer")
+		cd *= math.clamp(tonumber(effects and effects.HeavyPushCooldownMult) or 0.6, 0.35, 1)
+	elseif abilityName == "AirDash" and player:GetAttribute("Relic_VoidMaul") == true then
+		local effects = GameConfig.GetRelicEffects("VoidMaul")
+		cd *= math.clamp(tonumber(effects and effects.AirDashCooldownMult) or 0.82, 0.35, 1)
+	end
+	return math.max(0.35, cd)
+end
+
 local function isLocalPushGate(pieceType: any): boolean
 	return pieceType == "HeavyPushGate" or pieceType == "BoulderPushGate"
 end
@@ -2208,73 +2400,290 @@ local function setLocalGateState(ownerUserId: number, targetSegmentIndex: number
 	end
 end
 
-local function canUseAbility(abilityName: string, cooldown: number): boolean
+local function abilityReady(abilityName: string): boolean
 	if player:GetAttribute("Ability_" .. abilityName) ~= true then
 		return false
 	end
 	local now = os.clock()
-	if (now - (lastAbilityUse[abilityName] or 0)) < cooldown then
-		return false
-	end
-	lastAbilityUse[abilityName] = now
-	return true
+	return (now - (lastAbilityUse[abilityName] or 0)) >= getAbilityCooldown(abilityName)
+end
+
+local function markAbilityUsed(abilityName: string)
+	lastAbilityUse[abilityName] = os.clock()
 end
 
 local function triggerHighJump()
+	if player:GetAttribute("Ability_HighJump") ~= true then
+		local def = getAbilityDef("HighJump")
+		local req = if def then math.floor(tonumber(def.Required) or 34) else 34
+		local cur = tonumber(player:GetAttribute("Stat_Lower")) or 5
+		showToast(("High Jump at Lower %d — now %d. Train squat rack"):format(req, cur), Color3.fromRGB(255, 170, 110))
+		return
+	end
 	local char = player.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
 	if not hum or not root or hum.FloorMaterial == Enum.Material.Air then
 		return
 	end
-	if canUseAbility("HighJump", 1.5) then
-		hum:ChangeState(Enum.HumanoidStateType.Jumping)
-		local v = root.AssemblyLinearVelocity
-		root.AssemblyLinearVelocity = Vector3.new(v.X, 78, v.Z)
-		abilityEvent:FireServer("HighJump")
+	if not abilityReady("HighJump") then
+		return
+	end
+	local def = getAbilityDef("HighJump")
+	local lower = tonumber(player:GetAttribute("Stat_Lower")) or 5
+	local baseY = if def then (tonumber(def.BaseImpulseY) or 70) else 70
+	local perStat = if def then (tonumber(def.ImpulsePerStat) or 0.45) else 0.45
+	local maxY = if def then (tonumber(def.MaxImpulseY) or 96) else 96
+	local impulseY = math.clamp(baseY + math.max(0, lower - 5) * perStat, baseY, maxY)
+	markAbilityUsed("HighJump")
+	hum:ChangeState(Enum.HumanoidStateType.Jumping)
+	local v = root.AssemblyLinearVelocity
+	root.AssemblyLinearVelocity = Vector3.new(v.X, impulseY, v.Z)
+	abilityEvent:FireServer("HighJump")
+	if juiceBus then
+		juiceBus:Fire("AbilityJump")
 	end
 end
 
 local function triggerAirDash()
+	if player:GetAttribute("Ability_AirDash") ~= true then
+		local def = getAbilityDef("AirDash")
+		local req = if def then math.floor(tonumber(def.Required) or 42) else 42
+		local cur = tonumber(player:GetAttribute("Stat_Cardio")) or 5
+		showToast(("Air Dash at Cardio %d — now %d. Train treadmill"):format(req, cur), Color3.fromRGB(255, 170, 110))
+		return
+	end
 	local char = player.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
-	if not hum or not root or airDashUsedInJump or hum.FloorMaterial ~= Enum.Material.Air then
+	if not hum or not root or hum.FloorMaterial ~= Enum.Material.Air then
 		return
 	end
-	if canUseAbility("AirDash", 1.5) then
-		airDashUsedInJump = true
-		local look = root.CFrame.LookVector
-		local dir = Vector3.new(look.X, 0, look.Z)
-		dir = if dir.Magnitude > 0.01 then dir.Unit else Vector3.new(0, 0, -1)
-		local hasChrono = player:GetAttribute("Relic_ChronoBoots") == true
-		local dashSpeed = if hasChrono then 112 else 85
-		local dashLift = if hasChrono then 26 else 18
-		root.AssemblyLinearVelocity = dir * dashSpeed + Vector3.new(0, dashLift, 0)
-		if hasChrono then
-			local trail = root:FindFirstChild("ChronoDashTrail") :: Trail?
-			if trail then
-				trail.Enabled = true
-				task.delay(0.45, function()
-					if trail.Parent then
-						trail.Enabled = false
-					end
-				end)
-			end
+	local usingSecondWind = false
+	if airDashUsedInJump then
+		if player:GetAttribute("Ability_SecondWind") == true and not secondWindUsedInJump then
+			usingSecondWind = true
+		else
+			return
 		end
-		abilityEvent:FireServer("AirDash")
+	elseif not abilityReady("AirDash") then
+		return
+	end
+	local def = getAbilityDef("AirDash")
+	local cardio = tonumber(player:GetAttribute("Stat_Cardio")) or 5
+	local baseSpeed = if def then (tonumber(def.BaseSpeed) or 78) else 78
+	local speedPer = if def then (tonumber(def.SpeedPerStat) or 0.55) else 0.55
+	local maxSpeed = if def then (tonumber(def.MaxSpeed) or 110) else 110
+	local baseLift = if def then (tonumber(def.BaseLift) or 16) else 16
+	local liftPer = if def then (tonumber(def.LiftPerStat) or 0.12) else 0.12
+	local maxLift = if def then (tonumber(def.MaxLift) or 28) else 28
+	local dashSpeed = math.clamp(baseSpeed + math.max(0, cardio - 5) * speedPer, baseSpeed, maxSpeed)
+	local dashLift = math.clamp(baseLift + math.max(0, cardio - 5) * liftPer, baseLift, maxLift)
+	local hasChrono = player:GetAttribute("Relic_ChronoBoots") == true
+	if hasChrono then
+		local chronoFx = GameConfig.GetRelicEffects("ChronoBoots")
+		local speedMult = tonumber(chronoFx and chronoFx.AirDashSpeedMult) or 1.22
+		local liftBonus = tonumber(chronoFx and chronoFx.AirDashLiftBonus) or 8
+		dashSpeed = math.min(maxSpeed + 12, dashSpeed * speedMult)
+		dashLift = math.min(maxLift + 6, dashLift + liftBonus)
+	end
+	if usingSecondWind then
+		secondWindUsedInJump = true
+	else
+		markAbilityUsed("AirDash")
+		airDashUsedInJump = true
+	end
+	local look = root.CFrame.LookVector
+	local dir = Vector3.new(look.X, 0, look.Z)
+	dir = if dir.Magnitude > 0.01 then dir.Unit else Vector3.new(0, 0, -1)
+	root.AssemblyLinearVelocity = dir * dashSpeed + Vector3.new(0, dashLift, 0)
+	if hasChrono then
+		local trail = root:FindFirstChild("ChronoDashTrail") :: Trail?
+		if trail then
+			trail.Enabled = true
+			task.delay(0.45, function()
+				if trail.Parent then
+					trail.Enabled = false
+				end
+			end)
+		end
+	end
+	abilityEvent:FireServer("AirDash")
+	if juiceBus then
+		juiceBus:Fire(if usingSecondWind then "AbilitySecondWind" else "AbilityDash")
 	end
 end
 
 local function triggerHeavyPush()
-	if player:GetAttribute("Ability_HeavyPush") == true and (os.clock() - (lastAbilityUse["HeavyPush"] or 0)) >= 1.5 then
-		abilityEvent:FireServer("HeavyPush")
+	if player:GetAttribute("Ability_HeavyPush") ~= true then
+		local def = getAbilityDef("HeavyPush")
+		local req = if def then math.floor(tonumber(def.Required) or 26) else 26
+		local cur = tonumber(player:GetAttribute("Stat_Upper")) or 5
+		showToast(("Heavy Push at Upper %d — now %d. Hold train at dumbbells"):format(req, cur), Color3.fromRGB(255, 170, 110))
+		return
+	end
+	if not abilityReady("HeavyPush") then
+		return
+	end
+	if not activeRunStart then
+		showToast("Start a lane run, then push the next gate", Color3.fromRGB(255, 185, 95))
+		return
+	end
+	abilityEvent:FireServer("HeavyPush")
+end
+
+local function triggerBrace()
+	if player:GetAttribute("Ability_Brace") ~= true then
+		local def = getAbilityDef("Brace")
+		local req = if def then math.floor(tonumber(def.Required) or 48) else 48
+		local cur = tonumber(player:GetAttribute("Stat_Upper")) or 5
+		showToast(("Iron Brace at Upper %d (need Heavy Push) — now %d"):format(req, cur), Color3.fromRGB(255, 170, 110))
+		return
+	end
+	if not abilityReady("Brace") then
+		return
+	end
+	markAbilityUsed("Brace")
+	abilityEvent:FireServer("Brace")
+	if juiceBus then
+		juiceBus:Fire("AbilityBrace")
+	end
+end
+
+local function triggerGroundPound()
+	if player:GetAttribute("Ability_GroundPound") ~= true then
+		local def = getAbilityDef("GroundPound")
+		local req = if def then math.floor(tonumber(def.Required) or 40) else 40
+		local cur = tonumber(player:GetAttribute("Stat_Core")) or 5
+		showToast(("Ground Pound at Core %d — now %d. Craft Core Crucible"):format(req, cur), Color3.fromRGB(255, 170, 110))
+		return
+	end
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not hum or not root or hum.FloorMaterial ~= Enum.Material.Air then
+		return
+	end
+	if not abilityReady("GroundPound") then
+		return
+	end
+	local def = getAbilityDef("GroundPound")
+	local diveY = if def then (tonumber(def.DiveImpulseY) or -130) else -130
+	markAbilityUsed("GroundPound")
+	local v = root.AssemblyLinearVelocity
+	root.AssemblyLinearVelocity = Vector3.new(v.X * 0.35, diveY, v.Z * 0.35)
+	abilityEvent:FireServer("GroundPound")
+	if juiceBus then
+		juiceBus:Fire("AbilityPound")
+	end
+end
+
+local function tryWallCling()
+	if player:GetAttribute("Ability_WallCling") ~= true then
+		return
+	end
+	if not abilityReady("WallCling") then
+		return
+	end
+	local char = player.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not root or not hum or hum.FloorMaterial ~= Enum.Material.Air then
+		return
+	end
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { char }
+	local hit = workspace:Raycast(root.Position, root.CFrame.LookVector * 4.5, params)
+		or workspace:Raycast(root.Position, -root.CFrame.RightVector * 4.5, params)
+		or workspace:Raycast(root.Position, root.CFrame.RightVector * 4.5, params)
+	if not hit then
+		return
+	end
+	if math.abs(hit.Normal.Y) > 0.45 then
+		return
+	end
+	markAbilityUsed("WallCling")
+	local clingDef = getAbilityDef("WallCling")
+	local clingSec = if clingDef then (tonumber(clingDef.ClingSeconds) or 1.1) else 1.1
+	wallClingUntil = os.clock() + clingSec
+	root.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+	abilityEvent:FireServer("WallCling")
+	if juiceBus then
+		juiceBus:Fire("AbilityCling")
 	end
 end
 
 btnPush.MouseButton1Click:Connect(triggerHeavyPush)
 btnJump.MouseButton1Click:Connect(triggerHighJump)
 btnDash.MouseButton1Click:Connect(triggerAirDash)
+btnBrace.MouseButton1Click:Connect(triggerBrace)
+btnPound.MouseButton1Click:Connect(triggerGroundPound)
+btnCling.MouseButton1Click:Connect(tryWallCling)
+
+local function abilityDockVisual(
+	shortName: string,
+	abilityKey: string,
+	unlocked: boolean,
+	ready: boolean
+): (string, Color3)
+	if not unlocked then
+		local def = getAbilityDef(abilityKey)
+		local req = if def then math.max(1, math.floor(tonumber(def.Required) or 1)) else 1
+		local statName = if def and type(def.Stat) == "string" then def.Stat else nil
+		local cur = if statName then (tonumber(player:GetAttribute("Stat_" .. statName)) or 5) else 5
+		local minReb = if def then math.max(0, math.floor(tonumber(def.MinRebirths) or 0)) else 0
+		local rebirths = tonumber(player:GetAttribute("Rebirths")) or 0
+		if minReb > rebirths then
+			return ("%s R%d"):format(shortName, minReb), Color3.fromRGB(44, 52, 68)
+		end
+		return ("%s %d/%d"):format(shortName, math.min(cur, req), req), Color3.fromRGB(44, 52, 68)
+	end
+	if ready then
+		return shortName .. " ✓", Color3.fromRGB(48, 92, 72)
+	end
+	local cd = getAbilityCooldown(abilityKey)
+	local elapsed = os.clock() - (lastAbilityUse[abilityKey] or 0)
+	local left = math.max(0, cd - elapsed)
+	return ("%s %.1f"):format(shortName, left), Color3.fromRGB(72, 58, 48)
+end
+
+refreshAbilityDockButtons = function()
+	local pushUnlocked = player:GetAttribute("Ability_HeavyPush") == true
+	local jumpUnlocked = player:GetAttribute("Ability_HighJump") == true
+	local dashUnlocked = player:GetAttribute("Ability_AirDash") == true
+	local braceUnlocked = player:GetAttribute("Ability_Brace") == true
+	local poundUnlocked = player:GetAttribute("Ability_GroundPound") == true
+	local clingUnlocked = player:GetAttribute("Ability_WallCling") == true
+	local pushReady = pushUnlocked and abilityReady("HeavyPush")
+	local jumpReady = jumpUnlocked and abilityReady("HighJump")
+	local dashReady = dashUnlocked and abilityReady("AirDash")
+	local braceReady = braceUnlocked and abilityReady("Brace")
+	local poundReady = poundUnlocked and abilityReady("GroundPound")
+	local clingReady = clingUnlocked and abilityReady("WallCling")
+	local pushLabel, pushColor = abilityDockVisual("Push", "HeavyPush", pushUnlocked, pushReady)
+	local jumpLabel, jumpColor = abilityDockVisual("Jump", "HighJump", jumpUnlocked, jumpReady)
+	local dashLabel, dashColor = abilityDockVisual("Dash", "AirDash", dashUnlocked, dashReady)
+	local braceLabel, braceColor = abilityDockVisual("Brace", "Brace", braceUnlocked, braceReady)
+	local poundLabel, poundColor = abilityDockVisual("Pound", "GroundPound", poundUnlocked, poundReady)
+	local clingLabel, clingColor = abilityDockVisual("Cling", "WallCling", clingUnlocked, clingReady)
+	btnPush.Text = keyLabel("E", pushLabel)
+	btnJump.Text = keyLabel("F", jumpLabel)
+	btnDash.Text = keyLabel("Q", dashLabel)
+	btnBrace.Text = keyLabel("T", braceLabel)
+	btnPound.Text = keyLabel("Ctrl", poundLabel)
+	btnCling.Text = keyLabel(if TOUCH_ONLY then nil else "Space", clingLabel)
+	btnPush.BackgroundColor3 = pushColor
+	btnJump.BackgroundColor3 = jumpColor
+	btnDash.BackgroundColor3 = dashColor
+	btnBrace.BackgroundColor3 = braceColor
+	btnPound.BackgroundColor3 = poundColor
+	btnCling.BackgroundColor3 = clingColor
+	local showMid = pushUnlocked or jumpUnlocked or dashUnlocked or braceUnlocked or poundUnlocked or clingUnlocked
+	btnBrace.Visible = showMid
+	btnPound.Visible = showMid
+	btnCling.Visible = showMid
+end
 
 local function ensureChronoTrail(character: Model)
 	local root = character:FindFirstChild("HumanoidRootPart") :: BasePart?
@@ -2320,11 +2729,15 @@ end
 
 local function bindCharacter(character: Model)
 	airDashUsedInJump = false
+	secondWindUsedInJump = false
+	wallClingUntil = 0
+	iceGripPropsApplied = false
 	task.defer(ensureChronoTrail, character)
 	local hum = character:WaitForChild("Humanoid") :: Humanoid
 	hum.StateChanged:Connect(function(_, newState)
 		if newState == Enum.HumanoidStateType.Landed or newState == Enum.HumanoidStateType.Running then
 			airDashUsedInJump = false
+			secondWindUsedInJump = false
 		end
 	end)
 end
@@ -2372,6 +2785,12 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 		triggerHighJump()
 	elseif input.KeyCode == Enum.KeyCode.Q then
 		triggerAirDash()
+	elseif input.KeyCode == Enum.KeyCode.T then
+		triggerBrace()
+	elseif input.KeyCode == Enum.KeyCode.LeftControl or input.KeyCode == Enum.KeyCode.RightControl then
+		triggerGroundPound()
+	elseif input.KeyCode == Enum.KeyCode.Space then
+		tryWallCling()
 	elseif input.KeyCode == Enum.KeyCode.G and lastVisitedOwnerId then
 		local ok, msg = likeFunc:InvokeServer(lastVisitedOwnerId)
 		showToast(tostring(msg), if ok then Color3.fromRGB(125, 240, 165) else Color3.fromRGB(255, 120, 120))
@@ -2394,7 +2813,7 @@ feedbackEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any,
 			local ownerPlr = Players:GetPlayerByUserId(ownerId)
 			lastRunPb = if ownerPlr then tonumber(ownerPlr:GetAttribute("VerifiedBestTime")) else nil
 		else
-			lastRunPb = tonumber(player:GetAttribute("VerifiedBestTime")) or tonumber(player:GetAttribute("BestTime"))
+			lastRunPb = tonumber(player:GetAttribute("VerifiedBestTime")) or tonumber(player:GetAttribute("ObbyBestTime"))
 		end
 		showToast(("Run Started on %s's Obby (%d pieces)!"):format(tostring(arg2 or "Your"), tonumber(arg1) or 0), Color3.fromRGB(110, 235, 145))
 	elseif kind == "CheckpointCleared" then
@@ -2467,6 +2886,9 @@ feedbackEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any,
 		if ownerUserId and segIdx then
 			lastAbilityUse["HeavyPush"] = os.clock()
 			setLocalGateState(ownerUserId, segIdx, true)
+			if juiceBus then
+				juiceBus:Fire("AbilityPush")
+			end
 		end
 	elseif kind == "GateRestored" then
 		-- Mid-run rebuild reopen — do not burn HeavyPush cooldown
@@ -2474,6 +2896,9 @@ feedbackEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any,
 		local segIdx = tonumber(arg2)
 		if ownerUserId and segIdx then
 			setLocalGateState(ownerUserId, segIdx, true)
+			if juiceBus then
+				juiceBus:Fire("AbilityPush")
+			end
 		end
 	elseif kind == "ResetGates" then
 		local ownerUserId = tonumber(arg1)
@@ -2482,6 +2907,35 @@ feedbackEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any,
 		end
 		activeRunStart = nil
 		updateGhostPreview()
+	elseif kind == "BraceStarted" then
+		showToast("Iron Brace!", Color3.fromRGB(255, 200, 120))
+	elseif kind == "BraceHold" then
+		showToast("Braced — knockback ignored", Color3.fromRGB(180, 230, 160))
+	elseif kind == "GroundPoundDive" then
+		-- Impulse already applied locally; server ack
+	elseif kind == "MagmaTempered" then
+		showToast(("Magma tempered %ds"):format(math.floor(tonumber(arg1) or 8)), Color3.fromRGB(255, 160, 90))
+	elseif kind == "WallClingStart" then
+		local clingSec = tonumber(arg1) or 1.1
+		wallClingUntil = os.clock() + clingSec
+	elseif kind == "SweeperKnock" then
+		local character = player.Character
+		local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if root then
+			local braceUntil = tonumber(player:GetAttribute("BraceUntil")) or 0
+			if workspace:GetServerTimeNow() < braceUntil then
+				return
+			end
+			local dx = tonumber(arg1) or 0
+			local dy = tonumber(arg2) or 0
+			local dz = tonumber(arg3) or 0
+			local dir = Vector3.new(dx, dy, dz)
+			if dir.Magnitude > 0.05 then
+				dir = dir.Unit
+				local v = root.AssemblyLinearVelocity
+				root.AssemblyLinearVelocity = v + dir * 48 + Vector3.new(0, 22, 0)
+			end
+		end
 	elseif kind == "BouncePad" then
 		local character = player.Character
 		local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?

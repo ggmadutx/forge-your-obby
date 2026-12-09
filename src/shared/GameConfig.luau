@@ -28,6 +28,136 @@ GameConfig.ArchitectLore = {
 	ScrapyardHiddenCache = "Stamped crate lid: 'Salvage is a forge — leave nothing that still turns.'",
 }
 
+--[[
+	Prestige relics — permanent identity rewards for hard paths.
+	Eggs / charges grant these; ChronoBoots remains forge-craftable.
+]]
+GameConfig.PrestigeRelics = {
+	ChronoBoots = {
+		Label = "Chrono Boots",
+		Source = "Forge",
+		Effects = { AirDashSpeedMult = 1.22, AirDashLiftBonus = 8 },
+	},
+	SummitHammer = {
+		Label = "Forgehammer of the Summit",
+		Source = "ArchitectsTrialSummit",
+		Effects = {
+			HeavyPushCooldownMult = 0.6,
+			PushReachBonus = 5,
+		},
+	},
+	EmbercorePickaxe = {
+		Label = "Embercore Pickaxe",
+		Source = "SkyIslandAnvil",
+		Effects = {
+			MineDamageMult = 1.4,
+			OreDamageBonus = { Obsidian = 0.28, MagmaCore = 0.4 },
+			MoltenProcBonus = 0.1,
+			ExtraYieldChance = 0.15,
+		},
+	},
+	VoidMaul = {
+		Label = "Void Maul",
+		Source = "PrestigeCharges",
+		Effects = {
+			MineDamageMult = 1.22,
+			VoidProcBonus = 0.08,
+			BraceDurationBonus = 0.55,
+			AirDashCooldownMult = 0.82,
+		},
+	},
+	GlacierChisel = {
+		Label = "Glacier Chisel",
+		Source = "WaterfallCrystalShrine",
+		Effects = {
+			FrostYieldBonus = 1,
+			IceGripPassiveBoost = true,
+			MineDamageMult = 1.12,
+		},
+	},
+}
+
+-- Charge sink toward Void Maul (verified clears, chaos, guest milestones)
+GameConfig.PrestigeProgress = {
+	VoidMaulChargesRequired = 15,
+	ChargesOnVerifiedClear = 2,
+	ChargesOnHardLaneClear = 1, -- lane with ≥1 mastery/chaos piece
+	ChargesOnChaosWindow = 1,
+	GuestClearChargeMilestones = { [25] = 1, [50] = 2, [100] = 3 },
+}
+
+-- Shared loot when a fresh chaos window opens (paid or schedule)
+GameConfig.ChaosParticipation = {
+	Trophies = 3,
+	Materials = { ScrapGears = 1, Iron = 2 },
+	PrestigeCharges = 1, -- mirrors ChargesOnChaosWindow; grant once per fresh window
+}
+
+function GameConfig.GetRelicEffects(relicId: string): { [string]: any }?
+	local catalog = GameConfig.PrestigeRelics
+	if type(catalog) ~= "table" then
+		return nil
+	end
+	local def = catalog[relicId]
+	if type(def) ~= "table" or type(def.Effects) ~= "table" then
+		return nil
+	end
+	return def.Effects
+end
+
+function GameConfig.HasRelic(profileOrPlayer: any, relicId: string): boolean
+	if type(relicId) ~= "string" or relicId == "" then
+		return false
+	end
+	if typeof(profileOrPlayer) == "Instance" and profileOrPlayer:IsA("Player") then
+		return profileOrPlayer:GetAttribute("Relic_" .. relicId) == true
+	end
+	if type(profileOrPlayer) == "table" then
+		local relics = profileOrPlayer.UnlockedRelics
+		return type(relics) == "table" and relics[relicId] == true
+	end
+	return false
+end
+
+-- SSOT for secret egg / trial rewards (WorldBuilder prompts read Labels)
+GameConfig.EasterEggs = {
+	UnderBridgeTroll = {
+		Label = "No Shortcuts! Troll Relic",
+		Trophies = 35,
+		Materials = { Iron = 10, ScrapGears = 2 },
+		PrestigeCharges = 1,
+	},
+	ArchitectsTrialSummit = {
+		Label = "Architect's Trial Summit",
+		Trophies = 80,
+		UnlockPiece = "WraparoundWall",
+		UnlockRelic = "SummitHammer",
+		Materials = { Obsidian = 4, MagmaCore = 1 },
+		PrestigeCharges = 3,
+	},
+	WaterfallCrystalShrine = {
+		Label = "Waterfall Crystal Shrine",
+		Trophies = 45,
+		UnlockRelic = "GlacierChisel",
+		Materials = { FrostCrystal = 3, AetherShard = 1 },
+		PrestigeCharges = 2,
+	},
+	SkyIslandAnvil = {
+		Label = "Sky-Island Anvil",
+		Trophies = 70,
+		UnlockPiece = "HeadhitterArch",
+		UnlockRelic = "EmbercorePickaxe",
+		Materials = { MagmaCore = 2, Titanium = 6 },
+		PrestigeCharges = 3,
+	},
+	ScrapyardHiddenCache = {
+		Label = "Scrapyard Forgotten Cache",
+		Trophies = 30,
+		Materials = { ScrapGears = 5, Hardwood = 6, Iron = 8 },
+		PrestigeCharges = 2,
+	},
+}
+
 -- Expanded Material Registry (Mined, Scavenged, Elemental, Event-Dropped)
 -- Canonical inventory: profile.Materials[materialId] (Iron/Ti/Obs mirrored to profile.Ores).
 GameConfig.Materials = {
@@ -73,40 +203,271 @@ GameConfig.OreMutations = {
 	VoidTouched = { Label = "Void-Touched", Chance = 0.01, RoyaltyMultiplier = 3.0 },
 }
 
--- Phase 12: GainPerRep=1 + Required≈75 ≈ 8–10 min continuous train at Gym T1
+-- Soft-launch gym: hold-to-train. Ability unlocks are staggered (Push → Jump → Dash).
+GameConfig.GymTraining = {
+	RepCooldown = 0.4,
+	XPPerStatPoint = 10,
+	HoldRepeatEnabled = true,
+}
+
+--[[
+	Player abilities (SSOT for unlock + feel + progression):
+	Tier 1 — HeavyPush / HighJump / AirDash (FTUE → early lane gates)
+	Tier 2 — Brace / IceGrip / GroundPound (mid pieces + Core gym)
+	Tier 3 — WallCling / SecondWind (mastery + post-rebirth Cardio)
+	Forge Pulse intentionally omitted (overlaps HeavyPush).
+]]
+GameConfig.Abilities = {
+	HeavyPush = {
+		Stat = "Upper",
+		Required = 26,
+		Cooldown = 0.95,
+		PushReach = 14,
+		Tier = 1,
+		Label = "Heavy Push",
+	},
+	HighJump = {
+		Stat = "Lower",
+		Required = 34,
+		Cooldown = 1.15,
+		BaseImpulseY = 70,
+		ImpulsePerStat = 0.45, -- +Y beyond base from (Lower - 5)
+		MaxImpulseY = 96,
+		Tier = 1,
+		Label = "High Jump",
+	},
+	AirDash = {
+		Stat = "Cardio",
+		Required = 42,
+		Cooldown = 1.35,
+		BaseSpeed = 78,
+		SpeedPerStat = 0.55,
+		MaxSpeed = 110,
+		BaseLift = 16,
+		LiftPerStat = 0.12,
+		MaxLift = 28,
+		Tier = 1,
+		Label = "Air Dash",
+	},
+	-- Mid-game (same gym machines, higher thresholds + prior ability)
+	Brace = {
+		Stat = "Upper",
+		Required = 48,
+		Cooldown = 4.5,
+		Duration = 1.35,
+		RequiresAbility = "HeavyPush",
+		RequiredObbyCapTier = 2,
+		Tier = 2,
+		Label = "Iron Brace",
+	},
+	IceGrip = {
+		Stat = "Lower",
+		Required = 52,
+		Cooldown = 0, -- passive traction on ice / GlacierSlalom
+		Passive = true,
+		RequiresAbility = "HighJump",
+		RequiredObbyCapTier = 2,
+		Tier = 2,
+		Label = "Ice Grip",
+	},
+	GroundPound = {
+		Stat = "Core",
+		Required = 40,
+		Cooldown = 1.6,
+		DiveImpulseY = -130,
+		TemperSeconds = 8,
+		SlamReach = 12,
+		RequiresAbility = "HeavyPush",
+		RequiredObbyCapTier = 2,
+		Tier = 2,
+		Label = "Ground Pound",
+	},
+	-- Late / post-rebirth
+	WallCling = {
+		Stat = "Core",
+		Required = 58,
+		Cooldown = 2.2,
+		ClingSeconds = 1.1,
+		RequiresAbility = "GroundPound",
+		MinRebirths = 1,
+		RequiredObbyCapTier = 3,
+		Tier = 3,
+		Label = "Wall Cling",
+	},
+	SecondWind = {
+		Stat = "Cardio",
+		Required = 60,
+		Cooldown = 0, -- grants one extra AirDash charge per airtime
+		Passive = true,
+		RequiresAbility = "AirDash",
+		MinRebirths = 1,
+		RequiredObbyCapTier = 3,
+		Tier = 3,
+		Label = "Second Wind",
+	},
+}
+
 GameConfig.GymEquipment = {
 	AnvilDumbbells = {
 		DisplayName = "Anvil Dumbbells",
 		Stat = "Upper",
-		GainPerRep = 1,
-		XPPerRep = 1,
+		GainPerRep = 3,
+		XPPerRep = 3,
 		Cost = { Iron = 8 },
-		AbilityUnlock = { Ability = "HeavyPush", RequiredStat = 75 },
+		AbilityUnlock = { Ability = "HeavyPush", RequiredStat = GameConfig.Abilities.HeavyPush.Required },
+		AbilityUnlocks = {
+			{ Ability = "HeavyPush", RequiredStat = GameConfig.Abilities.HeavyPush.Required },
+			{
+				Ability = "Brace",
+				RequiredStat = GameConfig.Abilities.Brace.Required,
+				RequiresAbility = GameConfig.Abilities.Brace.RequiresAbility,
+			},
+		},
 	},
 	PistonSquatRack = {
 		DisplayName = "Piston Squat Rack",
 		Stat = "Lower",
-		GainPerRep = 1,
-		XPPerRep = 1,
+		GainPerRep = 3,
+		XPPerRep = 3,
 		Cost = { Iron = 12, Titanium = 2 },
-		AbilityUnlock = { Ability = "HighJump", RequiredStat = 75 },
+		AbilityUnlock = { Ability = "HighJump", RequiredStat = GameConfig.Abilities.HighJump.Required },
+		AbilityUnlocks = {
+			{ Ability = "HighJump", RequiredStat = GameConfig.Abilities.HighJump.Required },
+			{
+				Ability = "IceGrip",
+				RequiredStat = GameConfig.Abilities.IceGrip.Required,
+				RequiresAbility = GameConfig.Abilities.IceGrip.RequiresAbility,
+			},
+		},
 	},
 	TurbineTreadmill = {
 		DisplayName = "Turbine Treadmill",
 		Stat = "Cardio",
-		GainPerRep = 1,
-		XPPerRep = 1,
+		GainPerRep = 3,
+		XPPerRep = 3,
 		Cost = { Iron = 10, Titanium = 4 },
-		AbilityUnlock = { Ability = "AirDash", RequiredStat = 75 },
+		AbilityUnlock = { Ability = "AirDash", RequiredStat = GameConfig.Abilities.AirDash.Required },
+		AbilityUnlocks = {
+			{ Ability = "AirDash", RequiredStat = GameConfig.Abilities.AirDash.Required },
+			{
+				Ability = "SecondWind",
+				RequiredStat = GameConfig.Abilities.SecondWind.Required,
+				RequiresAbility = GameConfig.Abilities.SecondWind.RequiresAbility,
+				MinRebirths = GameConfig.Abilities.SecondWind.MinRebirths,
+			},
+		},
+	},
+	CoreCrucible = {
+		DisplayName = "Core Crucible",
+		Stat = "Core",
+		GainPerRep = 3,
+		XPPerRep = 3,
+		Cost = { Iron = 14, Obsidian = 3, MagmaCore = 1 },
+		AbilityUnlock = { Ability = "GroundPound", RequiredStat = GameConfig.Abilities.GroundPound.Required },
+		AbilityUnlocks = {
+			{
+				Ability = "GroundPound",
+				RequiredStat = GameConfig.Abilities.GroundPound.Required,
+				RequiresAbility = GameConfig.Abilities.GroundPound.RequiresAbility,
+			},
+			{
+				Ability = "WallCling",
+				RequiredStat = GameConfig.Abilities.WallCling.Required,
+				RequiresAbility = GameConfig.Abilities.WallCling.RequiresAbility,
+				MinRebirths = GameConfig.Abilities.WallCling.MinRebirths,
+			},
+		},
 	},
 }
 
 GameConfig.Equipment = GameConfig.GymEquipment
 
+-- Back-compat alias used by older readers (tier-1 only)
 GameConfig.AbilityThresholds = {
-	HeavyPush = { Stat = "Upper", Required = 75 },
-	HighJump = { Stat = "Lower", Required = 75 },
-	AirDash = { Stat = "Cardio", Required = 75 },
+	HeavyPush = { Stat = "Upper", Required = GameConfig.Abilities.HeavyPush.Required },
+	HighJump = { Stat = "Lower", Required = GameConfig.Abilities.HighJump.Required },
+	AirDash = { Stat = "Cardio", Required = GameConfig.Abilities.AirDash.Required },
+	Brace = { Stat = "Upper", Required = GameConfig.Abilities.Brace.Required },
+	IceGrip = { Stat = "Lower", Required = GameConfig.Abilities.IceGrip.Required },
+	GroundPound = { Stat = "Core", Required = GameConfig.Abilities.GroundPound.Required },
+	WallCling = { Stat = "Core", Required = GameConfig.Abilities.WallCling.Required },
+	SecondWind = { Stat = "Cardio", Required = GameConfig.Abilities.SecondWind.Required },
+}
+
+function GameConfig.CanUnlockAbility(profile: any, abilityName: string): boolean
+	local def = GameConfig.Abilities[abilityName]
+	if type(def) ~= "table" or type(profile) ~= "table" then
+		return false
+	end
+	local stats = if type(profile.Stats) == "table" then profile.Stats else nil
+	if not stats then
+		return false
+	end
+	local statName = def.Stat
+	if type(statName) ~= "string" then
+		return false
+	end
+	local required = tonumber(def.Required) or 0
+	if (tonumber(stats[statName]) or 0) < required then
+		return false
+	end
+	local prior = def.RequiresAbility
+	if type(prior) == "string" then
+		local unlocked = profile.UnlockedAbilities
+		if type(unlocked) ~= "table" or unlocked[prior] ~= true then
+			return false
+		end
+	end
+	local minRebirths = math.max(0, math.floor(tonumber(def.MinRebirths) or 0))
+	if (tonumber(profile.Rebirths) or 0) < minRebirths then
+		return false
+	end
+	local reqCap = math.max(0, math.floor(tonumber(def.RequiredObbyCapTier) or 0))
+	if reqCap > 0 then
+		local capTier = 1
+		if type(profile.Upgrades) == "table" then
+			capTier = math.max(1, math.floor(tonumber(profile.Upgrades.ObbyCapTier) or 1))
+		end
+		if capTier < reqCap then
+			return false
+		end
+	end
+	return true
+end
+
+-- Multiple independent MineNodes per ore so servers don't fight one shared vein
+GameConfig.QuarryVeins = {
+	Iron = {
+		Label = "IRON VEIN",
+		Sub = "Tier 1 Ore  |  Base Pickaxe",
+		Color = Color3.fromRGB(195, 205, 220),
+		Offsets = {
+			Vector3.new(-8, 2.5, 6),
+			Vector3.new(-18, 2.5, 2),
+			Vector3.new(-4, 2.5, 14),
+			Vector3.new(-14, 2.5, -6),
+		},
+	},
+	Titanium = {
+		Label = "TITANIUM VEIN",
+		Sub = "Tier 2 Ore  |  Heavy Gear",
+		Color = Color3.fromRGB(95, 210, 255),
+		Offsets = {
+			Vector3.new(0, 2.5, -4),
+			Vector3.new(10, 2.5, -10),
+			Vector3.new(-6, 2.5, -12),
+		},
+	},
+	Obsidian = {
+		Label = "OBSIDIAN VEIN",
+		Sub = "Tier 3 Ore  |  Endgame Forge",
+		Color = Color3.fromRGB(190, 110, 255),
+		Offsets = {
+			Vector3.new(8, 2.5, 6),
+			Vector3.new(16, 2.5, 0),
+			Vector3.new(12, 2.5, 12),
+		},
+	},
 }
 
 -- Placement keys used by ObbyService / client hotkeys (stable IDs)
@@ -175,7 +536,7 @@ GameConfig.ObbyPieces = {
 		Label = "Spinning Sweeper",
 		Category = "Dynamic",
 		Cost = { Iron = 6, ScrapGears = 2 },
-		RequiredAbility = nil,
+		RequiredAbility = "Brace",
 		RequiredObbyCapTier = 2,
 		Unbuyable = false,
 	},
@@ -191,7 +552,7 @@ GameConfig.ObbyPieces = {
 		Label = "Collapsing Magma",
 		Category = "Dynamic",
 		Cost = { Obsidian = 3, MagmaCore = 1 },
-		RequiredAbility = nil,
+		RequiredAbility = "GroundPound",
 		RequiredObbyCapTier = 2,
 		Unbuyable = false,
 	},
@@ -218,7 +579,7 @@ GameConfig.ObbyPieces = {
 		Label = "Glacier Ice Slalom",
 		Category = "Ability",
 		Cost = { Titanium = 4, FrostCrystal = 2 },
-		RequiredAbility = nil,
+		RequiredAbility = "IceGrip",
 		RequiredObbyCapTier = 3,
 		Unbuyable = false,
 	},
@@ -237,8 +598,8 @@ GameConfig.ObbyPieces = {
 		Label = "Wraparound Wall",
 		Category = "Mastery",
 		Cost = { Obsidian = 5, ScrapGears = 3 },
-		RequiredAbility = nil,
-		RequiredObbyCapTier = 1,
+		RequiredAbility = "WallCling",
+		RequiredObbyCapTier = 3,
 		Unbuyable = true,
 		UnlockRule = "ArchitectsTrialSummit",
 	},
@@ -247,7 +608,7 @@ GameConfig.ObbyPieces = {
 		Category = "Mastery",
 		Cost = { Obsidian = 6, FrostCrystal = 2 },
 		RequiredAbility = nil,
-		RequiredObbyCapTier = 1,
+		RequiredObbyCapTier = 3,
 		Unbuyable = true,
 		UnlockRule = "SkyIslandAnvil",
 	},
@@ -256,19 +617,60 @@ GameConfig.ObbyPieces = {
 		Category = "Mastery",
 		Cost = { AetherShard = 2, Obsidian = 5 },
 		RequiredAbility = nil,
-		RequiredObbyCapTier = 1,
+		RequiredObbyCapTier = 4,
 		Unbuyable = true,
 		UnlockRule = "GuestCompletions_100",
 		UnlockGuestCompletions = 100,
 	},
 }
 
+--[[
+	Lane build ladder (SSOT for dock order + unlock messaging).
+	Starter = hotkey row · Advanced = scroll · Merchant = lane tab ring.
+	Place rules: Cap tier + ability (you place what you can clear) + blueprint/mastery.
+]]
+GameConfig.BuildPalette = {
+	Starter = {
+		{ Id = "StoneBlock", Short = "Stone", Hotkey = "Z", Color = Color3.fromRGB(42, 48, 62) },
+		{ Id = "HeavyPushGate", Short = "Gate", Hotkey = "X", Color = Color3.fromRGB(42, 48, 62) },
+		{ Id = "HighLedge", Short = "Ledge", Hotkey = "C", Color = Color3.fromRGB(42, 48, 62) },
+		{ Id = "DashGap", Short = "DashGap", Hotkey = "V", Color = Color3.fromRGB(42, 48, 62) },
+		{ Id = "BouncePad", Short = "Bounce", Hotkey = "N", Color = Color3.fromRGB(58, 42, 74) },
+		{ Id = "SpeedStrip", Short = "Speed", Hotkey = "M", Color = Color3.fromRGB(68, 56, 36) },
+	},
+	Advanced = {
+		-- Cap T2 — mid gym abilities
+		{ Id = "ConveyorBridge", Short = "Convey", Color = Color3.fromRGB(90, 110, 130) },
+		{ Id = "SweeperBeam", Short = "Sweep", Color = Color3.fromRGB(255, 120, 70) },
+		{ Id = "CollapsingMagma", Short = "Magma", Color = Color3.fromRGB(255, 70, 35) },
+		-- Cap T3 — late abilities / forge blueprint
+		{ Id = "BoulderPushGate", Short = "Boulder", Color = Color3.fromRGB(120, 95, 75) },
+		{ Id = "GlacierSlalom", Short = "Glacier", Color = Color3.fromRGB(170, 230, 255) },
+		{ Id = "WindUpdraft", Short = "Wind", Color = Color3.fromRGB(140, 230, 255) },
+		-- Cap T4 — chaos blueprint
+		{ Id = "GravityInverter", Short = "Gravity", Color = Color3.fromRGB(190, 100, 255) },
+		-- Mastery (egg / guest) — shown locked until earned
+		{ Id = "WraparoundWall", Short = "Wrap", Color = Color3.fromRGB(80, 90, 110) },
+		{ Id = "HeadhitterArch", Short = "Headhit", Color = Color3.fromRGB(210, 180, 120) },
+		{ Id = "IllusionSplitBridge", Short = "Illusion", Color = Color3.fromRGB(180, 160, 255) },
+	},
+	Merchant = {
+		{ Id = "GoldenTrophyRing", Short = "2x Ring", Color = Color3.fromRGB(78, 66, 32) },
+	},
+}
+
 -- Catalog aliases (design names → placement IDs)
 GameConfig.ObstacleCatalog = {
 	Stone = "StoneBlock",
+	StoneBlock = "StoneBlock",
 	Gate = "HeavyPushGate",
+	HeavyPushGate = "HeavyPushGate",
 	Ledge = "HighLedge",
+	HighLedge = "HighLedge",
 	Bounce = "BouncePad",
+	BouncePad = "BouncePad",
+	Speed = "SpeedStrip",
+	SpeedStrip = "SpeedStrip",
 	DashGap = "DashGap",
 	SweeperBeam = "SweeperBeam",
 	ConveyorBridge = "ConveyorBridge",
@@ -280,6 +682,7 @@ GameConfig.ObstacleCatalog = {
 	WraparoundWall = "WraparoundWall",
 	HeadhitterArch = "HeadhitterArch",
 	IllusionSplitBridge = "IllusionSplitBridge",
+	GoldenTrophyRing = "GoldenTrophyRing",
 }
 
 -- Time-Gated Ancient Forge Recipes (ForgeQueue jobs: { RecipeId, ReadyAt, Unbuyable })
@@ -394,12 +797,42 @@ end
 GameConfig.ArenaEvents = {
 	IntervalSeconds = 480,
 	DurationSeconds = 90,
+	-- Meteor chaos is owned by ChaosSchedule (sky + low-g). Arena pool stays zone buffs / zero-g.
 	Pool = {
 		{ Id = "SolarFlare", Name = "SOLAR FLARE", Desc = "3x Mutation Chance & +50% Trophy Payouts!" },
 		{ Id = "ZeroGravity", Name = "ZERO GRAVITY", Desc = "Low Gravity in the Obby Arena!" },
 		{ Id = "DoubleOreStorm", Name = "METEOR ORE STORM", Desc = "2x Ore Drops in The Quarry!" },
-		{ Id = "LowGravityMeteor", Name = "LOW GRAVITY METEOR", Desc = "Chaos low-g in the arena — Aether shards rain!" },
 	},
+}
+
+-- Soft-launch sky loop (paused automatically while chaos moods are active)
+GameConfig.WorldAtmosphere = {
+	DaySeconds = 420, -- ~7 min bright plaza
+	GoldenHourSeconds = 90,
+	NightSeconds = 180, -- ~3 min night — best window for meteor chaos
+	TransitionSeconds = 2.6,
+}
+
+--[[
+	When chaos activates (priority order):
+	1) Paid shop products — always immediate (MonetizationService).
+	2) ChaosSchedule — free server windows after FTUE breathing room.
+	3) Arena surges no longer fire LowGravityMeteor (avoids double meteor).
+
+	Schedule policy:
+	- First window after FirstDelaySeconds from server start.
+	- Then every IntervalSeconds while ≥ MinPlayers online.
+	- Skip tick if any chaos is already active.
+	- Night phase → prefer LowGravityMeteor; Day/Golden → prefer TrophyFrenzy.
+]]
+GameConfig.ChaosSchedule = {
+	Enabled = true,
+	FirstDelaySeconds = 180, -- let first-clear / FTUE land before first free chaos
+	IntervalSeconds = 540, -- ~9 min between free chaos rolls
+	MinPlayers = 1,
+	NightMeteorChance = 0.7, -- during Night cycle phase
+	DayFrenzyChance = 0.75, -- during Day / GoldenHour
+	-- Durations fall back to ChaosEvents.*.DurationSeconds when omitted
 }
 
 GameConfig.ChaosEvents = {
@@ -408,6 +841,7 @@ GameConfig.ChaosEvents = {
 		LiftFactor = 0.55, -- counteract 55% of gravity (~88/196 effective feel without mutating Workspace.Gravity)
 		Name = "LOW GRAVITY METEOR",
 		Desc = "Chaos low-g surge + Aether shard meteor rain!",
+		SkyMood = "MeteorChaos",
 		MeteorRain = {
 			IntervalSeconds = 7,
 			Material = "AetherShard",
@@ -416,10 +850,12 @@ GameConfig.ChaosEvents = {
 		},
 	},
 	TrophyFrenzy = {
-		DurationSeconds = 300,
+		DurationSeconds = 300, -- paid shop default
+		ScheduleDurationSeconds = 150, -- free ChaosSchedule windows
 		TrophyMultiplier = 2.0,
 		Name = "TROPHY FRENZY",
 		Desc = "Server-wide 2x trophy payouts!",
+		SkyMood = "TrophyFrenzy",
 	},
 }
 
@@ -654,13 +1090,99 @@ GameConfig.Assets = {
 			"rbxassetid://137272866175746",
 		},
 	},
-	-- Studio folders under ReplicatedStorage.VFX (drop rblxai PlayVFX packs here)
+	-- Studio folders under ReplicatedStorage.VFX (drop rblxai PlayVFX packs here).
+	-- New ability/piece keys soft-fall back via VFXFallbacks until packs are dropped.
 	VFX = {
 		MoltenOreBurst = "MoltenOreBurst", -- ore break / crit burst (player)
 		CourseClearFountain = "CourseClearFountain", -- own/guest clear (player)
 		SkyfallMeteor = "SkyfallMeteor", -- LowGravityMeteor / MeteorChaos arena (world+player)
 		WindUpdraftVortex = "WindUpdraftVortex", -- WindUpdraft piece / updraft touch (player)
 		TrailSummitPortal = "TrailSummitPortal", -- trail equip / summit egg (player)
+		-- Ability packs (generate with rblxai — see Assets.RblxaiQueue)
+		AbilityHeavyPush = "AbilityHeavyPush",
+		AbilityHighJump = "AbilityHighJump",
+		AbilityAirDash = "AbilityAirDash",
+		AbilityBrace = "AbilityBrace",
+		AbilityGroundPound = "AbilityGroundPound",
+		AbilityWallCling = "AbilityWallCling",
+		AbilitySecondWind = "AbilitySecondWind",
+		AbilityIceGrip = "AbilityIceGrip",
+		-- Piece accent packs
+		PieceMagmaTemper = "PieceMagmaTemper",
+		PieceSweeperHit = "PieceSweeperHit",
+		PieceGlacierTraction = "PieceGlacierTraction",
+		PieceGravityInvert = "PieceGravityInvert",
+	},
+	-- When dedicated pack folder missing, reuse a live pack
+	VFXFallbacks = {
+		AbilityHeavyPush = "MoltenOreBurst",
+		AbilityHighJump = "WindUpdraftVortex",
+		AbilityAirDash = "TrailSummitPortal",
+		AbilityBrace = "CourseClearFountain",
+		AbilityGroundPound = "SkyfallMeteor",
+		AbilityWallCling = "WindUpdraftVortex",
+		AbilitySecondWind = "TrailSummitPortal",
+		AbilityIceGrip = "WindUpdraftVortex",
+		PieceMagmaTemper = "MoltenOreBurst",
+		PieceSweeperHit = "MoltenOreBurst",
+		PieceGlacierTraction = "WindUpdraftVortex",
+		PieceGravityInvert = "TrailSummitPortal",
+	},
+	-- JuiceBus category → VFX pack key + default play opts
+	AbilityVfxMap = {
+		AbilityPush = { Pack = "AbilityHeavyPush", Scale = 0.95, Speed = 1.05 },
+		AbilityJump = { Pack = "AbilityHighJump", Scale = 0.8, Speed = 1.35 },
+		AbilityDash = { Pack = "AbilityAirDash", Scale = 0.9, Speed = 1.2 },
+		AbilitySecondWind = { Pack = "AbilitySecondWind", Scale = 1.05, Speed = 1.25 },
+		AbilityBrace = { Pack = "AbilityBrace", Scale = 0.85, Speed = 0.95 },
+		AbilityPound = { Pack = "AbilityGroundPound", Scale = 1.15, Speed = 1.1 },
+		AbilityCling = { Pack = "AbilityWallCling", Scale = 0.75, Speed = 0.9 },
+		AbilityIceGrip = { Pack = "AbilityIceGrip", Scale = 0.7, Speed = 0.85 },
+	},
+	-- Optional ServerStorage Model names for lane piece mesh dress (gameplay Part stays authoritative)
+	PieceKits = {
+		HeavyPushGate = "PieceKit_HeavyPushGate",
+		BoulderPushGate = "PieceKit_BoulderPushGate",
+		SweeperBeam = "PieceKit_SweeperBeam",
+		CollapsingMagma = "PieceKit_CollapsingMagma",
+		GlacierSlalom = "PieceKit_GlacierSlalom",
+		GravityInverter = "PieceKit_GravityInverter",
+		WraparoundWall = "PieceKit_WraparoundWall",
+		WindUpdraft = "PieceKit_WindUpdraft",
+		CoreCrucible = "GymKit_CoreCrucible",
+	},
+	--[[
+		rblxai production queue (drop folders into ReplicatedStorage.VFX with matching names).
+		Priority 1 = soft-launch feel; 2 = mid abilities/pieces; 3 = polish.
+	]]
+	RblxaiQueue = {
+		{ Priority = 1, Kind = "VFX", Id = "AbilityHeavyPush", Prompt = "Short orange forge shove burst at player feet/hands, 0.4s, no loop" },
+		{ Priority = 1, Kind = "VFX", Id = "AbilityHighJump", Prompt = "Green upward dust kick + small shockwave under feet, 0.35s" },
+		{ Priority = 1, Kind = "VFX", Id = "AbilityAirDash", Prompt = "Cyan forward streak ribbons from torso, 0.3s, one-shot" },
+		{ Priority = 1, Kind = "VFX", Id = "AbilityGroundPound", Prompt = "Heavy downward slam crater rings + ember sparks on land, 0.5s" },
+		{ Priority = 1, Kind = "VFX", Id = "AbilityBrace", Prompt = "Iron hexagonal shield flash around torso, metallic, 0.45s" },
+		{ Priority = 2, Kind = "VFX", Id = "AbilityWallCling", Prompt = "Purple grip sparks on wall contact, clinging particles, 0.4s" },
+		{ Priority = 2, Kind = "VFX", Id = "AbilitySecondWind", Prompt = "Bright cardio wind burst reusing dash language, gold-cyan, 0.35s" },
+		{ Priority = 2, Kind = "VFX", Id = "AbilityIceGrip", Prompt = "Frost shoe crystals / ice traction shimmer at feet, 0.5s" },
+		{ Priority = 2, Kind = "VFX", Id = "PieceMagmaTemper", Prompt = "Lava plate cools to solid basalt with steam, 0.6s" },
+		{ Priority = 2, Kind = "VFX", Id = "PieceSweeperHit", Prompt = "Red impact sparks when sweeper knocks player, 0.3s" },
+		{ Priority = 2, Kind = "VFX", Id = "PieceGlacierTraction", Prompt = "Ice grip frost bloom under feet on glacier, 0.4s" },
+		{ Priority = 2, Kind = "VFX", Id = "PieceGravityInvert", Prompt = "Violet gravity invert swirl above pad, 0.7s" },
+		{ Priority = 1, Kind = "Anim", Id = "AnimHeavyPush", Prompt = "R15 shove / shoulder-check, 0.4s" },
+		{ Priority = 1, Kind = "Anim", Id = "AnimHighJump", Prompt = "R15 crouch-to-launch jump, 0.45s" },
+		{ Priority = 1, Kind = "Anim", Id = "AnimAirDash", Prompt = "R15 lean-forward dash pose, 0.3s" },
+		{ Priority = 1, Kind = "Anim", Id = "AnimGroundPound", Prompt = "R15 midair dive then land stomp, 0.55s" },
+		{ Priority = 1, Kind = "Anim", Id = "AnimBrace", Prompt = "R15 crossed-arm brace / flex hold, 0.5s" },
+		{ Priority = 2, Kind = "Anim", Id = "AnimWallCling", Prompt = "R15 wall cling hang, loopable 1s" },
+		{ Priority = 2, Kind = "Mesh", Id = "PieceKit_HeavyPushGate", Prompt = "Iron forge gate 10x10x3 studs, Anchored kit" },
+		{ Priority = 2, Kind = "Mesh", Id = "PieceKit_SweeperBeam", Prompt = "Neon spinner hazard hub matching 12x1.5x3 footprint" },
+		{ Priority = 2, Kind = "Mesh", Id = "PieceKit_CollapsingMagma", Prompt = "Cracked lava platform 10x1.2x10" },
+		{ Priority = 2, Kind = "Mesh", Id = "PieceKit_GlacierSlalom", Prompt = "Icy slalom slab 10x1x14" },
+		{ Priority = 2, Kind = "Mesh", Id = "PieceKit_BoulderPushGate", Prompt = "Stone boulder gate 10x12x4" },
+		{ Priority = 3, Kind = "Mesh", Id = "PieceKit_GravityInverter", Prompt = "Void gravity pad 10x1.4x10" },
+		{ Priority = 3, Kind = "Mesh", Id = "PieceKit_WraparoundWall", Prompt = "Climable wrap wall 14x8x2" },
+		{ Priority = 3, Kind = "Mesh", Id = "PieceKit_WindUpdraft", Prompt = "Wind grate pad 8x1x8" },
+		{ Priority = 3, Kind = "Mesh", Id = "GymKit_CoreCrucible", Prompt = "Core crucible gym prop, glowing bowl + ring" },
 	},
 	-- Pasted Creator Hub Image / Mesh IDs for rblxai PlayVFX StringValue slots (numeric only)
 	VFXAssetIds = {
@@ -805,7 +1327,8 @@ GameConfig.Trails = {
 }
 
 GameConfig.Rebirth = {
-	RequiredTotalStats = 150,
+	-- Includes Core so mid-game CoreCrucible training counts toward rebirth
+	RequiredTotalStats = 180,
 	TrophyBonusPerRebirth = 0.5,
 	-- Soft-cap: full bonus through SoftCapRebirths, then SoftCapBonusPerRebirth after
 	SoftCapRebirths = 8,
@@ -871,7 +1394,7 @@ GameConfig.WeeklyOps = {
 	Themes = {
 		{ Id = "EmberWeek", ArenaPrefer = "SolarFlare", FeaturedPiece = "CollapsingMagma", Label = "Ember Week" },
 		{ Id = "FrostWeek", ArenaPrefer = "ZeroGravity", FeaturedPiece = "GlacierSlalom", Label = "Frost Week" },
-		{ Id = "VoidWeek", ArenaPrefer = "LowGravityMeteor", FeaturedPiece = "GravityInverter", Label = "Void Week" },
+		{ Id = "VoidWeek", ArenaPrefer = "ZeroGravity", FeaturedPiece = "GravityInverter", Label = "Void Week" },
 		{ Id = "SpeedWeek", ArenaPrefer = "DoubleOreStorm", FeaturedPiece = "SpeedStrip", Label = "Speed Week" },
 	},
 }
@@ -979,6 +1502,97 @@ function GameConfig.ResolveObstacleId(catalogOrPieceId: string): string?
 	if type(mapped) == "string" and GameConfig.ObbyPieces[mapped] then
 		return mapped
 	end
+	return nil
+end
+
+function GameConfig.GetAbilityLabel(abilityName: string?): string
+	if type(abilityName) ~= "string" or abilityName == "" then
+		return "Ability"
+	end
+	local def = GameConfig.Abilities[abilityName]
+	if type(def) == "table" and type(def.Label) == "string" then
+		return def.Label
+	end
+	return abilityName
+end
+
+export type PlaceLockContext = {
+	ObbyCount: number?,
+	MaxObbyPieces: number?,
+	ObbyCapTier: number?,
+	Rebirths: number?,
+	HasAbility: ((string) -> boolean)?,
+	HasMastery: ((string) -> boolean)?,
+	BlueprintCount: ((string) -> number)?,
+	MaterialCount: ((string) -> number)?,
+	SkipMaterialCheck: boolean?,
+}
+
+function GameConfig.GetPlaceLockReason(pieceId: string, ctx: PlaceLockContext): string?
+	local def = GameConfig.ObbyPieces[pieceId]
+	if type(def) ~= "table" then
+		return "Unknown piece"
+	end
+
+	local count = math.max(0, math.floor(tonumber(ctx.ObbyCount) or 0))
+	local maxPieces = math.max(1, math.floor(tonumber(ctx.MaxObbyPieces) or 20))
+	local hardCap = math.min(maxPieces, 40)
+	if count >= hardCap then
+		return ("Lane full (%d)"):format(hardCap)
+	end
+
+	local reqCap = math.max(1, math.floor(tonumber(def.RequiredObbyCapTier) or 1))
+	local haveCap = math.max(1, math.floor(tonumber(ctx.ObbyCapTier) or 1))
+	if haveCap < reqCap then
+		return ("Architect Cap T%d"):format(reqCap)
+	end
+
+	local reqAbility = def.RequiredAbility
+	if type(reqAbility) == "string" and reqAbility ~= "" then
+		local hasAbility = ctx.HasAbility
+		if not hasAbility or not hasAbility(reqAbility) then
+			return ("Need %s"):format(GameConfig.GetAbilityLabel(reqAbility))
+		end
+	end
+
+	if def.Unbuyable == true then
+		local hasMastery = ctx.HasMastery
+		if not hasMastery or not hasMastery(pieceId) then
+			return "Need mastery unlock"
+		end
+	end
+
+	local needsBlueprintStock = def.RequiresBlueprint == true or def.MerchantExclusive == true
+	if needsBlueprintStock then
+		local bpFn = ctx.BlueprintCount
+		local bp = if bpFn then bpFn(pieceId) else 0
+		if bp <= 0 then
+			if def.MerchantExclusive == true then
+				return "Buy from Forge Merchant"
+			end
+			return "Forge blueprint first"
+		end
+	end
+
+	if ctx.SkipMaterialCheck == true or needsBlueprintStock then
+		return nil
+	end
+	if def.Unbuyable == true then
+		return nil
+	end
+
+	local costTable = def.Cost
+	local matFn = ctx.MaterialCount
+	if type(costTable) == "table" and matFn then
+		for oreName, qty in pairs(costTable) do
+			local need = math.max(0, math.floor(tonumber(qty) or 0))
+			local have = math.max(0, math.floor(tonumber(matFn(tostring(oreName))) or 0))
+			if have < need then
+				return ("Need %d %s"):format(need, tostring(oreName))
+			end
+		end
+	end
+
 	return nil
 end
 

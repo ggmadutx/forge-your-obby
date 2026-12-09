@@ -1,4 +1,5 @@
 --!strict
+local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
@@ -238,11 +239,18 @@ local function trySwingAtScreenPosition(screenPos: Vector2)
 		return
 	end
 
-	-- Non-ore / depleted surface: muted stone tap
+	-- Only nag about misses near mineable content (quarry / explore), not gym/plaza/lanes
+	local nearMine = CollectionService:HasTag(hitPart, "MineNode")
+		or (hitPart.Parent ~= nil and CollectionService:HasTag(hitPart.Parent, "MineNode"))
+	local depleted = hitPart:GetAttribute("IsDepleted") == true
+	if not nearMine and not depleted then
+		-- Still spent swing cooldown + light shake; skip toast spam outside veins
+		return
+	end
 	if juiceBus then
 		juiceBus:Fire("MineMiss")
 	end
-	if hitPart:GetAttribute("IsDepleted") == true then
+	if depleted then
 		notify("Vein regenerating…", Color3.fromRGB(180, 200, 220))
 	else
 		notify("No ore here — aim at glowing veins", Color3.fromRGB(255, 175, 105))

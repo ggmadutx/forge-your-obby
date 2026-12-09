@@ -155,7 +155,9 @@ function ObstacleRuntime.AttachBehavior(
 		bar.Color = Color3.fromRGB(255, 72, 92)
 		bar.Material = Enum.Material.Neon
 		bar.Anchored = true
-		bar.CanCollide = true
+		-- Touch knockback (not physics fling) so Iron Brace can negate it
+		bar.CanCollide = false
+		bar.CanTouch = true
 		bar.CanQuery = false
 		bar.Parent = part
 
@@ -175,9 +177,28 @@ function ObstacleRuntime.AttachBehavior(
 		trail.Parent = bar
 
 		local angle = 0
+		local knockDebounce: { [number]: number } = {}
 		bindHeartbeat(part, function(dt: number)
 			angle += dt * 2.4
 			bar.CFrame = part.CFrame * CFrame.new(0, 2.2, 0) * CFrame.Angles(0, angle, 0)
+		end)
+		bar.Touched:Connect(function(hit: BasePart)
+			local player = getToucherPlayer(hit)
+			if not player then
+				return
+			end
+			local now = os.clock()
+			if (knockDebounce[player.UserId] or 0) > now then
+				return
+			end
+			knockDebounce[player.UserId] = now + 0.35
+			local braceUntil = tonumber(player:GetAttribute("BraceUntil")) or 0
+			if workspace:GetServerTimeNow() < braceUntil then
+				feedbackEvent:FireClient(player, "BraceHold")
+				return
+			end
+			local push = bar.CFrame.RightVector
+			feedbackEvent:FireClient(player, "SweeperKnock", push.X, push.Y, push.Z)
 		end)
 
 	elseif pieceType == "ConveyorBridge" then
@@ -211,6 +232,11 @@ function ObstacleRuntime.AttachBehavior(
 			if cooling or not getToucherPlayer(hit) then
 				return
 			end
+			-- Ground Pound temper window: plate stays solid
+			local temperedUntil = tonumber(part:GetAttribute("TemperedUntil")) or 0
+			if workspace:GetServerTimeNow() < temperedUntil then
+				return
+			end
 			cooling = true
 			TweenService:Create(part, TweenInfo.new(1.0), { Transparency = 0.65 }):Play()
 			task.delay(1.1, function()
@@ -218,10 +244,19 @@ function ObstacleRuntime.AttachBehavior(
 					cooling = false
 					return
 				end
+				-- Ground Pound may temper mid-fade; abort collapse while tempered
+				local temperedNow = tonumber(part:GetAttribute("TemperedUntil")) or 0
+				if workspace:GetServerTimeNow() < temperedNow then
+					part.Transparency = 0
+					part.CanCollide = true
+					cooling = false
+					return
+				end
 				part.Transparency = 0.9
 				part.CanCollide = false
 				task.wait(2.8)
 				if part.Parent then
+					-- Always restore solid; TemperedUntil still blocks the next collapse start
 					part.Transparency = 0
 					part.CanCollide = true
 				end
@@ -263,7 +298,10 @@ function ObstacleRuntime.AttachBehavior(
 			part.Color = Color3.fromRGB(145, 232, 255)
 			part.Material = Enum.Material.Ice
 		end
+		-- Ultra-slick by default; Ice Grip runners apply local traction on the client
 		part.CustomPhysicalProperties = PhysicalProperties.new(0.05, 0.01, 0.1, 1, 1)
+		part:SetAttribute("ObstacleType", "GlacierSlalom")
+		part:SetAttribute("RequiresIceGrip", true)
 
 	elseif pieceType == "GravityInverter" then
 		-- Never mutate Workspace.Gravity. Invert locally on the client for a short window.
@@ -282,6 +320,11 @@ function ObstacleRuntime.AttachBehavior(
 				return
 			end
 			debounceByUser[player.UserId] = now + 3.6
+			local braceUntil = tonumber(player:GetAttribute("BraceUntil")) or 0
+			if workspace:GetServerTimeNow() < braceUntil then
+				feedbackEvent:FireClient(player, "BraceHold")
+				return
+			end
 			feedbackEvent:FireClient(player, "GravityInvert", 3.5)
 		end)
 

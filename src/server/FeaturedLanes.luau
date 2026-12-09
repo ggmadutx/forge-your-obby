@@ -13,8 +13,8 @@ FeaturedLanes.Presets = {
 		Segments = {
 			{ Type = "Stone" },
 			{ Type = "Bounce" },
-			{ Type = "ConveyorBridge" },
-			{ Type = "DashGap" },
+			{ Type = "SpeedStrip" },
+			{ Type = "Ledge" }, -- tier-1 only — safe FTUE template
 		},
 	},
 	{
@@ -74,28 +74,27 @@ local function ensureVerifiedBadge(bg: Instance, visible: boolean)
 	end
 end
 
+-- Workspace BillboardGui TextButtons rarely receive input — dock [G] Like is the wired path.
 local function ensureLikeButton(bg: Instance, ownerUserId: number?, layoutOrder: number)
-	local btn = bg:FindFirstChild("HoloLikeBtn") :: TextButton?
-	if not btn then
-		btn = Instance.new("TextButton")
-		btn.Name = "HoloLikeBtn"
-		btn.Size = UDim2.new(1, 0, 0, 28)
-		btn.BackgroundColor3 = Color3.fromRGB(68, 135, 95)
-		btn.Font = Enum.Font.GothamBold
-		btn.TextSize = 13
-		btn.TextColor3 = Color3.fromRGB(255, 255, 255)
-		btn.Text = "♥ LIKE"
-		btn.AutoButtonColor = true
-		btn.Parent = bg
-		local c = Instance.new("UICorner")
-		c.CornerRadius = UDim.new(0, 6)
-		c.Parent = btn
+	local existing = bg:FindFirstChild("HoloLikeBtn")
+	if existing then
+		existing:Destroy()
 	end
-	btn.LayoutOrder = layoutOrder
-	if ownerUserId then
-		btn:SetAttribute("OwnerUserId", ownerUserId)
+	local hint = bg:FindFirstChild("HoloLikeHint") :: TextLabel?
+	if not hint then
+		hint = Instance.new("TextLabel")
+		hint.Name = "HoloLikeHint"
+		hint.Size = UDim2.new(1, 0, 0, 18)
+		hint.BackgroundTransparency = 1
+		hint.Font = Enum.Font.GothamMedium
+		hint.TextSize = 12
+		hint.TextColor3 = Color3.fromRGB(160, 200, 170)
+		hint.TextXAlignment = Enum.TextXAlignment.Left
+		hint.Parent = bg
 	end
-	btn.Visible = ownerUserId ~= nil and ownerUserId > 0
+	hint.LayoutOrder = layoutOrder
+	hint.Text = if ownerUserId and ownerUserId > 0 then "Like from dock · [G]" else ""
+	hint.Visible = ownerUserId ~= nil and ownerUserId > 0
 end
 
 function FeaturedLanes.EnsureHologram(
@@ -130,7 +129,7 @@ function FeaturedLanes.EnsureHologram(
 		guiHeight += 22
 	end
 	if showLike then
-		guiHeight += 36
+		guiHeight += 22
 	end
 
 	-- Kill WorldBuilder ZoneBanner if any leftover clones still sit on this pad

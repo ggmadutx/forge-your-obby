@@ -3,6 +3,8 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local ServerScriptService = game:GetService("ServerScriptService")
+local ServerStorage = game:GetService("ServerStorage")
+local CollectionService = game:GetService("CollectionService")
 
 local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
@@ -12,8 +14,73 @@ local FeaturedLanes = require(script.Parent:WaitForChild("FeaturedLanes"))
 local AnalyticsTracker = require(script.Parent:WaitForChild("AnalyticsTracker"))
 local PieceSpecs = require(ReplicatedStorage.Shared.PieceSpecs)
 local LanePath = require(ReplicatedStorage.Shared.LanePath)
-local CollectionService = game:GetService("CollectionService")
 local PIECE_SPECS = PieceSpecs
+
+local pieceKits = if type(GameConfig.Assets) == "table" and type(GameConfig.Assets.PieceKits) == "table"
+	then GameConfig.Assets.PieceKits
+	else {}
+
+local function findPieceKitTemplate(templateName: string): Instance?
+	local exact = ServerStorage:FindFirstChild(templateName, true)
+	if exact and (exact:IsA("Model") or exact:IsA("BasePart")) then
+		return exact
+	end
+	local wanted = string.lower(templateName)
+	for _, d in ipairs(ServerStorage:GetDescendants()) do
+		if (d:IsA("Model") or d:IsA("BasePart")) and string.lower(d.Name) == wanted then
+			return d
+		end
+	end
+	return nil
+end
+
+-- Visual-only dress; gameplay Part stays the collision / touch authority
+local function dressSegmentWithKit(segmentPart: BasePart, pieceType: string)
+	local kitName = pieceKits[pieceType]
+	if type(kitName) ~= "string" or kitName == "" then
+		return
+	end
+	local template = findPieceKitTemplate(kitName)
+	if not template then
+		return
+	end
+	local clone = template:Clone()
+	clone.Name = "PieceKitVisual"
+	for _, d in ipairs(clone:GetDescendants()) do
+		if d:IsA("BasePart") then
+			d.Anchored = true
+			d.CanCollide = false
+			d.CanTouch = false
+			d.CanQuery = false
+			d.Massless = true
+		end
+	end
+	if clone:IsA("BasePart") then
+		clone.Anchored = true
+		clone.CanCollide = false
+		clone.CanTouch = false
+		clone.CanQuery = false
+		clone.CFrame = segmentPart.CFrame
+		clone.Parent = segmentPart
+	elseif clone:IsA("Model") then
+		clone.Parent = segmentPart
+		pcall(function()
+			local _, size = clone:GetBoundingBox()
+			if size.X > 0.2 and size.Y > 0.2 and size.Z > 0.2 then
+				local sx = segmentPart.Size.X / size.X
+				local sy = segmentPart.Size.Y / size.Y
+				local sz = segmentPart.Size.Z / size.Z
+				local s = math.clamp(math.min(sx, sy, sz), 0.35, 3)
+				if math.abs(s - 1) > 0.05 then
+					clone:ScaleTo(s)
+				end
+			end
+			clone:PivotTo(segmentPart.CFrame)
+		end)
+	else
+		clone:Destroy()
+	end
+end
 
 local FRIEND_COOP_TROPHY_MULT = 1.15
 local function getFtueStarterTrophies(): number
@@ -56,9 +123,75 @@ local PIECE_SPACING_Z = if type(GameConfig.ObbyLayout) == "table"
 	else 16
 local LANE_RUN_SIGN = GameConfig.GetLaneRunSign()
 local PLOT_WIDTH = 16
-local PUSH_REACH = 10
+local abilityCfg = if type(GameConfig.Abilities) == "table" then GameConfig.Abilities else nil
+local pushCfg = if abilityCfg and type(abilityCfg.HeavyPush) == "table" then abilityCfg.HeavyPush else nil
+local PUSH_REACH = if pushCfg then (tonumber(pushCfg.PushReach) or 14) else 14
 local FINISH_PAD_RADIUS = 8.5
-local ABILITY_COOLDOWN = 1.5
+local DEFAULT_ABILITY_COOLDOWN = 1.2
+
+local function getAbilityCooldown(abilityName: string, player: Player?): number
+	local def = if abilityCfg then abilityCfg[abilityName] else nil
+	local cd = DEFAULT_ABILITY_COOLDOWN
+	if type(def) == "table" then
+		local raw = tonumber(def.Cooldown)
+		if raw == nil then
+			cd = DEFAULT_ABILITY_COOLDOWN
+		elseif raw <= 0 then
+			return 0
+		else
+			cd = math.max(0.35, raw)
+		end
+	end
+	if player then
+		if abilityName == "HeavyPush" and GameConfig.HasRelic(player, "SummitHammer") then
+			local effects = GameConfig.GetRelicEffects("SummitHammer")
+			local mult = if effects then tonumber(effects.HeavyPushCooldownMult) else nil
+			cd *= math.clamp(mult or 0.6, 0.35, 1)
+		elseif abilityName == "AirDash" and GameConfig.HasRelic(player, "VoidMaul") then
+			local effects = GameConfig.GetRelicEffects("VoidMaul")
+			local mult = if effects then tonumber(effects.AirDashCooldownMult) else nil
+			cd *= math.clamp(mult or 0.82, 0.35, 1)
+		end
+	end
+	return math.max(0.35, cd)
+end
+
+local function getPushReachForPlayer(player: Player): number
+	local reach = PUSH_REACH
+	if GameConfig.HasRelic(player, "SummitHammer") then
+		local effects = GameConfig.GetRelicEffects("SummitHammer")
+		reach += math.max(0, tonumber(effects and effects.PushReachBonus) or 5)
+	end
+	return reach
+end
+
+local function courseHasHardPieces(segments: { any }): boolean
+	for _, segment in ipairs(segments) do
+		local pieceType = if type(segment) == "table" then segment.Type else nil
+		if type(pieceType) == "string" then
+			local def = GameConfig.ObbyPieces[pieceType]
+			if type(def) == "table" then
+				local category = tostring(def.Category or "")
+				if def.Unbuyable == true or category == "Chaos" or category == "Mastery" then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
+local function grantPrestigeChargesToast(player: Player, amount: number, reason: string)
+	local ok, msg, grantedRelic = DataManager.AddPrestigeCharges(player, amount, reason)
+	if ok and type(msg) == "string" then
+		feedbackEvent:FireClient(player, "Info", 0, msg)
+		if type(grantedRelic) == "string" and grantedRelic ~= "" then
+			local relicDef = if type(GameConfig.PrestigeRelics) == "table" then GameConfig.PrestigeRelics[grantedRelic] else nil
+			local label = if type(relicDef) == "table" and type(relicDef.Label) == "string" then relicDef.Label else grantedRelic
+			feedbackEvent:FireClient(player, "Info", 0, ("Relic forged: %s"):format(label))
+		end
+	end
+end
 
 local function getSegmentMutation(segment: any): string
 	if type(segment) == "table" and type(segment.Mutation) == "string" then
@@ -141,6 +274,13 @@ local lastAbilityByUserId: { [number]: { [string]: number } } = {}
 local bounceDebounceByUserId: { [number]: number } = {}
 local speedBoostTokenByUserId: { [number]: number } = {}
 
+local placeFunc = Remotes.GetFunction("PlaceObbyPiece")
+local clearFunc = Remotes.GetFunction("ClearObby")
+local applyTemplateFunc = Remotes.GetFunction("ApplyLaneTemplate")
+local abilityEvent = Remotes.GetEvent("AbilityUsed")
+local feedbackEvent = Remotes.GetEvent("ObbyFeedback")
+local serverAnnounce = Remotes.GetEvent("ServerAnnounce")
+
 local function applyBounceImpulse(runner: Player, _character: Model, userId: number)
 	local now = os.clock()
 	if (now - (bounceDebounceByUserId[userId] or 0)) < 0.35 then
@@ -178,13 +318,6 @@ local function applySpeedSurge(player: Player, character: Model, userId: number)
 		end
 	end)
 end
-
-local placeFunc = Remotes.GetFunction("PlaceObbyPiece")
-local clearFunc = Remotes.GetFunction("ClearObby")
-local applyTemplateFunc = Remotes.GetFunction("ApplyLaneTemplate")
-local abilityEvent = Remotes.GetEvent("AbilityUsed")
-local feedbackEvent = Remotes.GetEvent("ObbyFeedback")
-local serverAnnounce = Remotes.GetEvent("ServerAnnounce")
 
 local obbyRoot = workspace:FindFirstChild("PlayerObbies") :: Folder?
 if not obbyRoot then
@@ -671,6 +804,24 @@ local function tryCompleteRun(runner: Player)
 			0,
 			("Course Verified! +%d Trophies — guests can trust this lane."):format(verifyBonus)
 		)
+		local progress = if type(GameConfig.PrestigeProgress) == "table" then GameConfig.PrestigeProgress else nil
+		local verifyCharges = if progress then math.max(0, math.floor(tonumber(progress.ChargesOnVerifiedClear) or 2)) else 2
+		if verifyCharges > 0 then
+			task.defer(function()
+				grantPrestigeChargesToast(runner, verifyCharges, "Course Verified")
+			end)
+		end
+	end
+
+	-- Hard-lane clears (chaos / mastery pieces) drip prestige charges toward Void Maul
+	do
+		local progress = if type(GameConfig.PrestigeProgress) == "table" then GameConfig.PrestigeProgress else nil
+		local hardCharges = if progress then math.max(0, math.floor(tonumber(progress.ChargesOnHardLaneClear) or 1)) else 1
+		if hardCharges > 0 and courseHasHardPieces(liveSegments) then
+			task.defer(function()
+				grantPrestigeChargesToast(runner, hardCharges, "Hard lane clear")
+			end)
+		end
 	end
 
 	if isGuestRun then
@@ -711,6 +862,25 @@ local function tryCompleteRun(runner: Player)
 						for _, pieceId in ipairs(newlyUnlocked) do
 							local label = if GameConfig.ObbyPieces[pieceId] then GameConfig.ObbyPieces[pieceId].Label else pieceId
 							feedbackEvent:FireClient(currentOwner, "Info", 0, ("Mastery unlocked: %s"):format(tostring(label)))
+						end
+						local progress = if type(GameConfig.PrestigeProgress) == "table" then GameConfig.PrestigeProgress else nil
+						local milestones = if progress and type(progress.GuestClearChargeMilestones) == "table"
+							then progress.GuestClearChargeMilestones
+							else nil
+						if milestones then
+							local guestTotal = math.max(0, math.floor(tonumber(currentOwnerProfile.GuestCompletions) or 0))
+							local chargeAmt = milestones[guestTotal]
+							if chargeAmt == nil then
+								chargeAmt = milestones[tostring(guestTotal)]
+							end
+							local grant = math.max(0, math.floor(tonumber(chargeAmt) or 0))
+							if grant > 0 then
+								grantPrestigeChargesToast(
+									currentOwner,
+									grant,
+									("%d guest clears"):format(guestTotal)
+								)
+							end
 						end
 						return
 					end
@@ -1005,6 +1175,7 @@ local function rebuildPlayerObby(ownerPlayer: Player, clearActiveRuns: boolean?)
 		end
 		segmentPart.Parent = folder
 		applyBlockTheme(segmentPart, ownerPlayer, spec.Color)
+		dressSegmentWithKit(segmentPart, pieceType)
 		-- Showcase fallbacks are display-only (StartPad requires real ObbySegments)
 		if not isFeaturedFallback then
 			local isVip = ownerPlayer ~= nil and ownerPlayer:GetAttribute("Gamepass_VIPArchitect") == true
@@ -1239,7 +1410,7 @@ placeFunc.OnServerInvoke = function(player: Player, pieceType: any, turnArg: any
 	end
 
 	if pieceDef.RequiredAbility and not profile.UnlockedAbilities[pieceDef.RequiredAbility] then
-		return false, ("Requires %s ability first!"):format(pieceDef.RequiredAbility)
+		return false, ("Requires %s first!"):format(GameConfig.GetAbilityLabel(pieceDef.RequiredAbility))
 	end
 
 	-- Unbuyable mastery pieces can never be placed via merchant / Robux blueprints
@@ -1443,15 +1614,34 @@ applyTemplateFunc.OnServerInvoke = function(player: Player, presetIndex: any): (
 
 	local preset = presets[idx]
 	local built = {}
+	local skippedGated = 0
 	for _, seg in ipairs(preset.Segments) do
 		local rawType = if type(seg) == "table" then tostring(seg.Type or "") else tostring(seg)
 		local resolved = GameConfig.ResolveObstacleId(rawType) or rawType
-		if GameConfig.ObbyPieces[resolved] then
-			table.insert(built, { Type = resolved, Mutation = "Standard", Turn = "Forward" })
+		local pieceDef = GameConfig.ObbyPieces[resolved]
+		if type(pieceDef) == "table" then
+			-- Templates only place free starter pieces — never spend blueprints or skip gates
+			local capTier = if type(profile.Upgrades) == "table" then (tonumber(profile.Upgrades.ObbyCapTier) or 1) else 1
+			local reqTier = math.max(1, math.floor(tonumber(pieceDef.RequiredObbyCapTier) or 1))
+			local reqAbility = pieceDef.RequiredAbility
+			local needsAbility = type(reqAbility) == "string"
+				and reqAbility ~= ""
+				and not (type(profile.UnlockedAbilities) == "table" and profile.UnlockedAbilities[reqAbility] == true)
+			local needsBlueprint = pieceDef.RequiresBlueprint == true
+			local masteryLocked = pieceDef.Unbuyable == true
+			local merchantLocked = pieceDef.MerchantExclusive == true
+			local needsCap = reqTier > capTier
+			if needsAbility or needsBlueprint or masteryLocked or merchantLocked or needsCap then
+				skippedGated += 1
+			else
+				table.insert(built, { Type = resolved, Mutation = "Standard", Turn = "Forward" })
+			end
 		end
 	end
 	if #built == 0 then
-		return false, "Template has no placeable pieces."
+		return false, if skippedGated > 0
+			then "Template pieces need abilities/blueprints you don't have yet."
+			else "Template has no placeable pieces."
 	end
 
 	local maxPieces = GameConfig.GetMaxObbyPieces(
@@ -1496,13 +1686,15 @@ abilityEvent.OnServerEvent:Connect(function(player: Player, abilityName: any)
 		lastAbilityByUserId[player.UserId] = userCooldowns
 	end
 
-	if (now - (userCooldowns[abilityName] or 0)) < ABILITY_COOLDOWN then
+	local cooldown = getAbilityCooldown(abilityName, player)
+	if (now - (userCooldowns[abilityName] or 0)) < cooldown then
 		return
 	end
 
 	if abilityName == "HeavyPush" then
 		local state = runStateByRunnerId[player.UserId]
 		if not state or not state.Active then
+			feedbackEvent:FireClient(player, "Info", 0, "Start a lane run, then push the next gate")
 			return
 		end
 
@@ -1521,6 +1713,7 @@ abilityEvent.OnServerEvent:Connect(function(player: Player, abilityName: any)
 
 		local expectedIndex = state.ClearedIndex + 1
 		local totalSegments = #ownerProfile.ObbySegments
+		local pushReach = getPushReachForPlayer(player)
 
 		-- Re-open a nearby gate that was already pushed then resealed by a mid-run rebuild
 		for _, child in ipairs(folder:GetChildren()) do
@@ -1528,34 +1721,90 @@ abilityEvent.OnServerEvent:Connect(function(player: Player, abilityName: any)
 				local segIdx = tonumber(child:GetAttribute("SegmentIndex"))
 				if segIdx
 					and state.PushedGates[segIdx]
-					and (child.Position - root.Position).Magnitude <= PUSH_REACH
+					and (child.Position - root.Position).Magnitude <= pushReach
 				then
 					child.CanCollide = false
 					child.Transparency = 0.85
+					userCooldowns[abilityName] = now
 					feedbackEvent:FireClient(player, "GateRestored", state.TargetOwnerId, segIdx)
 					return
 				end
 			end
 		end
 
+		local pushed = false
 		for _, child in ipairs(folder:GetChildren()) do
 			if child:IsA("BasePart")
 				and isPushGateType(child:GetAttribute("PieceType"))
 				and child:GetAttribute("SegmentIndex") == expectedIndex
 				and not state.PushedGates[expectedIndex]
-				and (child.Position - root.Position).Magnitude <= PUSH_REACH
+				and (child.Position - root.Position).Magnitude <= pushReach
 			then
 				if advanceCheckpoint(player, state.TargetOwnerId, expectedIndex, totalSegments) then
 					state.PushedGates[expectedIndex] = true
 					child.CanCollide = false
 					child.Transparency = 0.85
 					userCooldowns[abilityName] = now
+					pushed = true
 					feedbackEvent:FireClient(player, "GateOpened", state.TargetOwnerId, expectedIndex)
 				end
 				break
 			end
 		end
-	else
+		if not pushed then
+			feedbackEvent:FireClient(player, "Info", 0, "Stand closer to the next push gate")
+		end
+	elseif abilityName == "Brace" then
+		local braceDef = if abilityCfg and type(abilityCfg.Brace) == "table" then abilityCfg.Brace else nil
+		local duration = if braceDef then (tonumber(braceDef.Duration) or 1.35) else 1.35
+		if GameConfig.HasRelic(player, "VoidMaul") then
+			local effects = GameConfig.GetRelicEffects("VoidMaul")
+			duration += math.max(0, tonumber(effects and effects.BraceDurationBonus) or 0.55)
+		end
+		userCooldowns[abilityName] = now
+		player:SetAttribute("BraceUntil", workspace:GetServerTimeNow() + duration)
+		feedbackEvent:FireClient(player, "BraceStarted", duration)
+	elseif abilityName == "GroundPound" then
+		local character = player.Character
+		local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+		local hum = character and character:FindFirstChildOfClass("Humanoid")
+		if not root or not hum then
+			return
+		end
+		-- Match client: dive / temper only while airborne
+		if hum.FloorMaterial ~= Enum.Material.Air then
+			return
+		end
+		local poundDef = if abilityCfg and type(abilityCfg.GroundPound) == "table" then abilityCfg.GroundPound else nil
+		local reach = if poundDef then (tonumber(poundDef.SlamReach) or 12) else 12
+		local temperSec = if poundDef then (tonumber(poundDef.TemperSeconds) or 8) else 8
+		userCooldowns[abilityName] = now
+		feedbackEvent:FireClient(player, "GroundPoundDive")
+		local tempered = false
+		local untilTime = workspace:GetServerTimeNow() + temperSec
+		for _, folder in pairs(obbyFoldersByUserId) do
+			for _, child in ipairs(folder:GetChildren()) do
+				if child:IsA("BasePart")
+					and child:GetAttribute("PieceType") == "CollapsingMagma"
+					and (child.Position - root.Position).Magnitude <= reach
+				then
+					child:SetAttribute("TemperedUntil", untilTime)
+					child.CanCollide = true
+					child.Transparency = 0
+					tempered = true
+				end
+			end
+		end
+		if tempered then
+			feedbackEvent:FireClient(player, "MagmaTempered", temperSec)
+		end
+	elseif abilityName == "WallCling" then
+		local clingDef = if abilityCfg and type(abilityCfg.WallCling) == "table" then abilityCfg.WallCling else nil
+		local clingSec = if clingDef then (tonumber(clingDef.ClingSeconds) or 1.1) else 1.1
+		userCooldowns[abilityName] = now
+		feedbackEvent:FireClient(player, "WallClingStart", clingSec)
+	elseif abilityName == "HighJump" or abilityName == "AirDash" then
+		-- Client-authoritative movement impulse; server only validates unlock + cooldown
 		userCooldowns[abilityName] = now
 	end
 end)

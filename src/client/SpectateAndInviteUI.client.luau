@@ -53,17 +53,18 @@ local questCorner = Instance.new("UICorner")
 questCorner.CornerRadius = UDim.new(0, 8)
 questCorner.Parent = questBtn
 
-local autoCam = true -- Phase 13: clutch auto-cam when idle
+local autoCam = false -- opt-in only — never hijack FTUE / new-player camera
 local autoCamBtn = Instance.new("TextButton")
 autoCamBtn.Name = "AutoCamToggle"
 autoCamBtn.Size = UDim2.fromOffset(210, 28)
 autoCamBtn.Position = UDim2.new(1, -226, 0, if IS_TOUCH then 112 else 92)
-autoCamBtn.BackgroundColor3 = Color3.fromRGB(42, 52, 70)
+autoCamBtn.BackgroundColor3 = Color3.fromRGB(70, 48, 48)
 autoCamBtn.Font = Enum.Font.GothamBold
 autoCamBtn.TextSize = 11
 autoCamBtn.TextColor3 = Color3.fromRGB(200, 220, 240)
-autoCamBtn.Text = "AUTO SPECTATE: ON"
+autoCamBtn.Text = "AUTO SPECTATE: OFF"
 autoCamBtn.Parent = gui
+gui.DisplayOrder = 22
 local autoCorner = Instance.new("UICorner")
 autoCorner.CornerRadius = UDim.new(0, 8)
 autoCorner.Parent = autoCamBtn
@@ -193,9 +194,18 @@ watchBtn.MouseButton1Click:Connect(function()
 	startSpectating(targetUserId)
 end)
 
+Players.PlayerRemoving:Connect(function(plr)
+	if targetUserId == plr.UserId then
+		stopSpectating()
+	end
+end)
+
 clutchEvent.OnClientEvent:Connect(function(userId: any, runnerName: any, courseLabel: any)
 	local uid = tonumber(userId)
 	if not uid or uid == LocalPlayer.UserId then
+		return
+	end
+	if not ftueDone() then
 		return
 	end
 	targetUserId = uid
@@ -204,14 +214,28 @@ clutchEvent.OnClientEvent:Connect(function(userId: any, runnerName: any, courseL
 	hideToken += 1
 	local myToken = hideToken
 
-	-- Auto-cam when not mid-run (no own Humanoid moving a course actively)
-	local canAuto = autoCam and not isSpectating
-	if canAuto then
-		startSpectating(uid)
+	local targetPlr = Players:GetPlayerByUserId(uid)
+	if targetPlr then
+		targetPlr.CharacterRemoving:Once(function()
+			if isSpectating and targetUserId == uid then
+				stopSpectating()
+			end
+		end)
+	end
+
+	local didAuto = false
+	if autoCam and not isSpectating then
+		didAuto = startSpectating(uid)
 	end
 
 	task.delay(8, function()
-		if myToken == hideToken and not isSpectating and targetUserId == uid then
+		if myToken ~= hideToken then
+			return
+		end
+		-- Auto-cam must release after clutch window (CourseCompleted isn't broadcast to spectators)
+		if didAuto and isSpectating and targetUserId == uid then
+			stopSpectating()
+		elseif not isSpectating and targetUserId == uid then
 			spectateBar.Visible = false
 		end
 	end)

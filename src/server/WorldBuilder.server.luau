@@ -4,7 +4,6 @@
 -- stylized Models from ServerStorage when present (place-file art, not Rojo).
 
 local CollectionService = game:GetService("CollectionService")
-local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerStorage = game:GetService("ServerStorage")
@@ -72,48 +71,10 @@ local function applySingleFaceTexture(
 	tex.Parent = part
 end
 
--- 1. Lighting & Atmosphere — warm daylight that softens zone contrast
+-- Lighting / atmosphere / day-night owned by SkyController (tweened moods + chaos overrides)
 local function setupLighting()
-	-- Lighting.Technology is RobloxScript-only; leave Studio/place default (ShadowMap/Future).
-	Lighting.Ambient = Color3.fromRGB(118, 112, 108)
-	Lighting.OutdoorAmbient = Color3.fromRGB(168, 162, 148)
-	Lighting.Brightness = 1.85
-	Lighting.ClockTime = 15.1
-	Lighting.GeographicLatitude = 28
-	Lighting.GlobalShadows = true
-
-	for _, child in ipairs(Lighting:GetChildren()) do
-		if child:IsA("Atmosphere") or child:IsA("BloomEffect") or child:IsA("ColorCorrectionEffect") or child:IsA("Sky") then
-			child:Destroy()
-		end
-	end
-
-	SkyController.ApplyVibrantDay()
-
-	local atmosphere = Instance.new("Atmosphere")
-	atmosphere.Name = "WorldAtmosphere"
-	atmosphere.Density = 0.28
-	atmosphere.Offset = 0.18
-	atmosphere.Color = Color3.fromRGB(232, 228, 218)
-	atmosphere.Decay = Color3.fromRGB(178, 168, 152)
-	atmosphere.Glare = 0.08
-	atmosphere.Haze = 1.05
-	atmosphere.Parent = Lighting
-
-	local bloom = Instance.new("BloomEffect")
-	bloom.Name = "WorldBloom"
-	bloom.Intensity = 0.16
-	bloom.Size = 14
-	bloom.Threshold = 1.35
-	bloom.Parent = Lighting
-
-	local colorCorrection = Instance.new("ColorCorrectionEffect")
-	colorCorrection.Name = "WorldColorGrade"
-	colorCorrection.Saturation = 0.04
-	colorCorrection.Contrast = 0.04
-	colorCorrection.Brightness = 0.02
-	colorCorrection.TintColor = Color3.fromRGB(255, 248, 236)
-	colorCorrection.Parent = Lighting
+	SkyController.Bootstrap()
+	SkyController.StartDayNightCycle()
 end
 
 local function makePart(
@@ -736,7 +697,13 @@ local function makeSign(parent: Instance, name: string, position: Vector3, title
 	subLabel.Parent = frame
 end
 
-local function attachEasterEggPrompt(part: BasePart, eggId: string, rewardLabel: string, trophyReward: number, toastLabel: string, unlockPieceId: string?)
+local function attachEasterEggPrompt(part: BasePart, eggId: string)
+	local eggDef = if type(GameConfig.EasterEggs) == "table" then GameConfig.EasterEggs[eggId] else nil
+	local rewardLabel = if type(eggDef) == "table" and type(eggDef.Label) == "string" then eggDef.Label else eggId
+	local trophyReward = if type(eggDef) == "table" then math.max(0, math.floor(tonumber(eggDef.Trophies) or 0)) else 0
+	local unlockPieceId = if type(eggDef) == "table" and type(eggDef.UnlockPiece) == "string" then eggDef.UnlockPiece else nil
+	local unlockRelic = if type(eggDef) == "table" and type(eggDef.UnlockRelic) == "string" then eggDef.UnlockRelic else nil
+
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.Name = "EasterEggPrompt"
 	prompt.ObjectText = "SECRET RELIC"
@@ -754,12 +721,19 @@ local function attachEasterEggPrompt(part: BasePart, eggId: string, rewardLabel:
 		end
 		debounceByUser[player.UserId] = now + 2
 
-		local ok, msg = DataManager.ClaimEasterEgg(player, eggId, trophyReward, unlockPieceId)
+		local ok, msg, grantedRelic = DataManager.ClaimEasterEgg(player, eggId, trophyReward, unlockPieceId)
 		if ok then
-			feedbackEvent:FireClient(player, "EasterEgg", trophyReward, toastLabel)
+			feedbackEvent:FireClient(player, "EasterEgg", trophyReward, rewardLabel)
+			feedbackEvent:FireClient(player, "Info", 0, tostring(msg))
 			if unlockPieceId then
 				local label = if GameConfig.ObbyPieces[unlockPieceId] then GameConfig.ObbyPieces[unlockPieceId].Label else unlockPieceId
 				feedbackEvent:FireClient(player, "Info", 0, ("Mastery unlocked: %s"):format(tostring(label)))
+			end
+			local relicId = grantedRelic or unlockRelic
+			if type(relicId) == "string" and relicId ~= "" then
+				local relicDef = if type(GameConfig.PrestigeRelics) == "table" then GameConfig.PrestigeRelics[relicId] else nil
+				local rLabel = if type(relicDef) == "table" and type(relicDef.Label) == "string" then relicDef.Label else relicId
+				feedbackEvent:FireClient(player, "Info", 0, ("Relic forged: %s"):format(rLabel))
 			end
 		else
 			feedbackEvent:FireClient(player, "Info", 0, tostring(msg))
@@ -976,7 +950,7 @@ local function buildWorldZones()
 		Enum.Material.SmoothPlastic
 	)
 	makeSign(hub, "TrollSign", Vector3.new(0, -10, 38), "NO SHORTCUTS!", "Secret Troll Relic", Color3.fromRGB(195, 115, 255))
-	attachEasterEggPrompt(trollLedge, "UnderBridgeTroll", "+25 Trophies", 25, "Found 'No Shortcuts!' Troll Relic", nil)
+	attachEasterEggPrompt(trollLedge, "UnderBridgeTroll")
 
 	-- 3. ARCHITECT'S TRIAL TOWER
 	local tower = Instance.new("Folder")
@@ -1011,7 +985,7 @@ local function buildWorldZones()
 		Color3.fromRGB(255, 215, 72),
 		Enum.Material.Neon
 	)
-	attachEasterEggPrompt(crownPad, "ArchitectsTrialSummit", "+50 Trophies", 50, "Conquered Architect's Trial Summit!", "WraparoundWall")
+	attachEasterEggPrompt(crownPad, "ArchitectsTrialSummit")
 
 	-- 4. QUARRY ZONE + WATERFALL CAVE EASTER EGG
 	local quarry = Instance.new("Folder")
@@ -1075,72 +1049,74 @@ local function buildWorldZones()
 		Color3.fromRGB(48, 245, 210),
 		Enum.Material.Neon
 	)
-	attachEasterEggPrompt(caveShrine, "WaterfallCrystalShrine", "+35 Trophies", 35, "Discovered Waterfall Crystal Shrine", nil)
+	attachEasterEggPrompt(caveShrine, "WaterfallCrystalShrine")
 
-	-- Reposition Studio-placed mine rocks into the new quarry footprint
-	local oreMeta: { [string]: { Label: string, Sub: string, Color: Color3, Pos: Vector3 } } = {
-		IronRock = {
-			Label = "IRON VEIN",
-			Sub = "Tier 1 Ore  |  Base Pickaxe",
-			Color = Color3.fromRGB(195, 205, 220),
-			Pos = (quarryCenter * CFrame.new(-8, 2.5, 6)).Position,
-		},
-		TitaniumRock = {
-			Label = "TITANIUM VEIN",
-			Sub = "Tier 2 Ore  |  Heavy Gear",
-			Color = Color3.fromRGB(95, 210, 255),
-			Pos = (quarryCenter * CFrame.new(0, 2.5, -4)).Position,
-		},
-		ObsidianRock = {
-			Label = "OBSIDIAN VEIN",
-			Sub = "Tier 3 Ore  |  Endgame Forge",
-			Color = Color3.fromRGB(190, 110, 255),
-			Pos = (quarryCenter * CFrame.new(8, 2.5, 6)).Position,
-		},
-	}
+	-- Multi-vein quarry: each ore type gets several independent MineNodes (no shared single rock)
 	local quarryIcons = if type(GameConfig.Assets) == "table" then GameConfig.Assets.QuarryIcons else nil
-	local rockOreType: { [string]: string } = {
-		IronRock = "Iron",
-		TitaniumRock = "Titanium",
-		ObsidianRock = "Obsidian",
+	local veinCfg = if type(GameConfig.QuarryVeins) == "table" then GameConfig.QuarryVeins else nil
+	local legacyStudioNames: { [string]: string } = {
+		Iron = "IronRock",
+		Titanium = "TitaniumRock",
+		Obsidian = "ObsidianRock",
 	}
-	for rockName, meta in pairs(oreMeta) do
-		local rock = Workspace:FindFirstChild(rockName)
+
+	local function placeQuarryVein(oreKey: string, index: number, worldPos: Vector3, label: string, sub: string, color: Color3)
+		local partName = oreKey .. "Vein_" .. tostring(index)
 		local targetPart: BasePart? = nil
-		if rock and rock:IsA("BasePart") then
-			rock.Position = meta.Pos
-			targetPart = rock
-			addZoneSignOnPart(rock, meta.Label, meta.Sub, meta.Color, 26)
-		elseif rock and rock:IsA("Model") then
-			rock:PivotTo(CFrame.new(meta.Pos))
-			local primary = rock.PrimaryPart or rock:FindFirstChildWhichIsA("BasePart")
-			if primary then
-				targetPart = primary
-				addZoneSignOnPart(primary, meta.Label, meta.Sub, meta.Color, 26)
+		-- First Iron/Titanium/Obsidian slot can adopt a Studio-authored rock if present
+		if index == 1 then
+			local legacyName = legacyStudioNames[oreKey]
+			local rock = if legacyName then Workspace:FindFirstChild(legacyName) else nil
+			if rock and rock:IsA("BasePart") then
+				rock.Name = partName
+				rock.Position = worldPos
+				rock.Parent = quarry
+				targetPart = rock
+			elseif rock and rock:IsA("Model") then
+				rock.Name = partName
+				rock:PivotTo(CFrame.new(worldPos))
+				rock.Parent = quarry
+				targetPart = rock.PrimaryPart or rock:FindFirstChildWhichIsA("BasePart")
 			end
 		end
-		local oreKey = rockOreType[rockName]
-		-- If Studio rocks are missing, spawn procedural veins in the quarry
-		if not targetPart and oreKey then
+		if not targetPart then
 			targetPart = makePart(
 				quarry,
-				rockName,
-				Vector3.new(7, 5, 7),
-				CFrame.new(meta.Pos),
-				meta.Color,
+				partName,
+				Vector3.new(6.2, 4.6, 6.2),
+				CFrame.new(worldPos) * CFrame.Angles(0, math.rad((index * 37) % 360), 0),
+				color,
 				Enum.Material.Rock
 			)
-			addZoneSignOnPart(targetPart, meta.Label, meta.Sub, meta.Color, 26)
 		end
-		-- Auto-tag so authors don't need Tag Editor / Properties Tags UI
-		if targetPart and oreKey then
-			targetPart:SetAttribute("OreType", oreKey)
-			CollectionService:AddTag(targetPart, "MineNode")
-		end
-		local iconId = if oreKey and type(quarryIcons) == "table" then quarryIcons[oreKey] else nil
-		if targetPart and GameConfig.IsLiveAssetId(iconId) then
+		targetPart:SetAttribute("OreType", oreKey)
+		CollectionService:AddTag(targetPart, "MineNode")
+		addZoneSignOnPart(targetPart, label, sub, color, 26)
+		local iconId = if type(quarryIcons) == "table" then quarryIcons[oreKey] else nil
+		if GameConfig.IsLiveAssetId(iconId) then
 			applyStudTexture(targetPart, iconId, 5, 0.35, Color3.fromRGB(245, 240, 230))
 		end
+	end
+
+	if type(veinCfg) == "table" then
+		for oreKey, def in pairs(veinCfg) do
+			if type(oreKey) == "string" and type(def) == "table" and type(def.Offsets) == "table" then
+				local label = if type(def.Label) == "string" then def.Label else (oreKey:upper() .. " VEIN")
+				local sub = if type(def.Sub) == "string" then def.Sub else "Mineable ore"
+				local color = if typeof(def.Color) == "Color3" then def.Color else Color3.fromRGB(180, 180, 190)
+				for i, offset in ipairs(def.Offsets) do
+					if typeof(offset) == "Vector3" then
+						local worldPos = (quarryCenter * CFrame.new(offset)).Position
+						placeQuarryVein(oreKey, i, worldPos, label, sub, color)
+					end
+				end
+			end
+		end
+	else
+		-- Hard fallback if config missing
+		placeQuarryVein("Iron", 1, (quarryCenter * CFrame.new(-8, 2.5, 6)).Position, "IRON VEIN", "Tier 1", Color3.fromRGB(195, 205, 220))
+		placeQuarryVein("Titanium", 1, (quarryCenter * CFrame.new(0, 2.5, -4)).Position, "TITANIUM VEIN", "Tier 2", Color3.fromRGB(95, 210, 255))
+		placeQuarryVein("Obsidian", 1, (quarryCenter * CFrame.new(8, 2.5, 6)).Position, "OBSIDIAN VEIN", "Tier 3", Color3.fromRGB(190, 110, 255))
 	end
 
 	-- Scavenged / elemental MineNodes as explore landmarks (procedural — meshes optional later)
@@ -1205,7 +1181,7 @@ local function buildWorldZones()
 		Enum.Material.Neon
 	)
 	makeSign(explore, "ScrapEggSign", scrapOrigin.Position + Vector3.new(7.5, 3.5, -5.5), "FORGOTTEN CACHE", "Peek behind the piles…", Color3.fromRGB(255, 200, 90))
-	attachEasterEggPrompt(scrapEgg, "ScrapyardHiddenCache", "+20 Trophies", 20, "Found the Scrapyard Forgotten Cache!", nil)
+	attachEasterEggPrompt(scrapEgg, "ScrapyardHiddenCache")
 
 	-- MAGMA VENT RIDGE (south-west of quarry) — Tier 3
 	local ventOrigin = CFrame.new(-125, 0, -72)
@@ -1309,9 +1285,20 @@ local function buildWorldZones()
 		addZoneSignOnPart(belt, "TURBINE TREADMILL", "[5] Craft  |  [6] Train Cardio", Color3.fromRGB(110, 200, 150), 30)
 	end
 
+	local function buildCoreCrucibleStation(anchor: CFrame)
+		local pad = makePart(gym, "StationPad_Core", Vector3.new(9, 0.4, 9), anchor * CFrame.new(0, 0.6, 0), Color3.fromRGB(58, 64, 76), Enum.Material.DiamondPlate)
+		tagGym(pad, "CoreCrucible")
+		local bowl = makePart(gym, "CoreBowl", Vector3.new(3.6, 1.2, 3.6), anchor * CFrame.new(0, 1.4, 0), Color3.fromRGB(48, 36, 58), Enum.Material.Metal)
+		tagGym(bowl, "CoreCrucible")
+		makePart(gym, "CoreEmber", Vector3.new(2.2, 1.4, 2.2), anchor * CFrame.new(0, 2.2, 0), Color3.fromRGB(255, 120, 48), Enum.Material.Neon, true, false, 0.15)
+		makePart(gym, "CoreRing", Vector3.new(4.4, 0.35, 4.4), anchor * CFrame.new(0, 1.9, 0), Color3.fromRGB(190, 90, 255), Enum.Material.Metal)
+		addZoneSignOnPart(bowl, "CORE CRUCIBLE", "[7] Craft  |  [8] Train Core", Color3.fromRGB(210, 120, 255), 30)
+	end
+
 	buildDumbbellStation(gymCenter * CFrame.new(-12, 0, 4))
 	buildSquatStation(gymCenter * CFrame.new(0, 0, 4))
 	buildTreadmillStation(gymCenter * CFrame.new(12, 0, 4))
+	buildCoreCrucibleStation(gymCenter * CFrame.new(0, 0, -12))
 
 	for stepIdx = 1, 6 do
 		local stepCf = gymCenter * CFrame.new(14 + stepIdx * 2.2, stepIdx * 5.5, -10 - stepIdx * 1.5)
@@ -1336,7 +1323,7 @@ local function buildWorldZones()
 	-- Mini anvil silhouette on the sky island (readable egg landmark)
 	makePart(gym, "SkyAnvilBase", Vector3.new(3.5, 1.5, 2.4), gymCenter * CFrame.new(28, 38, -21), Color3.fromRGB(70, 74, 82), Enum.Material.Metal)
 	makePart(gym, "SkyAnvilTop", Vector3.new(4.5, 1.2, 1.6), gymCenter * CFrame.new(28, 39, -21), Color3.fromRGB(255, 200, 80), Enum.Material.Neon)
-	attachEasterEggPrompt(skyIsland, "SkyIslandAnvil", "+40 Trophies", 40, "Reached the Sky-Island Anvil", "HeadhitterArch")
+	attachEasterEggPrompt(skyIsland, "SkyIslandAnvil")
 end
 
 setupLighting()

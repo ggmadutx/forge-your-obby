@@ -8,7 +8,8 @@ local function getMuscleScore(player: Player): number
 	local upper = tonumber(player:GetAttribute("Upper")) or 5
 	local lower = tonumber(player:GetAttribute("Lower")) or 5
 	local cardio = tonumber(player:GetAttribute("Cardio")) or 5
-	return upper + lower + cardio
+	local core = tonumber(player:GetAttribute("Core")) or 5
+	return upper + lower + cardio + core
 end
 
 local function setupLeaderstats(player: Player)

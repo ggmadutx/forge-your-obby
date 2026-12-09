@@ -1,6 +1,7 @@
 --!strict
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 
 local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
@@ -12,6 +13,12 @@ local playerGui = player:WaitForChild("PlayerGui")
 local craftFunc = Remotes.GetFunction("CraftEquip")
 local trainEvent = Remotes.GetEvent("TrainRep")
 local trainingFeedbackEvent = Remotes.GetEvent("TrainingFeedback")
+
+local gymTrain = if type(GameConfig.GymTraining) == "table" then GameConfig.GymTraining else nil
+local HOLD_TRAIN = gymTrain == nil or gymTrain.HoldRepeatEnabled ~= false
+local holdEquip: string? = nil
+local lastHoldFire = 0
+local HOLD_INTERVAL = if gymTrain then (tonumber(gymTrain.RepCooldown) or 0.4) else 0.4
 
 -- Remove legacy debug HUD if present
 for _, hudName in ipairs({ "GymHud", "ForgeHud" }) do
@@ -41,6 +48,31 @@ local function tryTrain(equipName: string)
 	trainEvent:FireServer(equipName)
 end
 
+local function beginHoldTrain(equipName: string)
+	holdEquip = equipName
+	tryTrain(equipName)
+	lastHoldFire = os.clock()
+end
+
+local function endHoldTrain(equipName: string?)
+	if equipName == nil or holdEquip == equipName then
+		holdEquip = nil
+	end
+end
+
+if HOLD_TRAIN then
+	RunService.Heartbeat:Connect(function()
+		if not holdEquip then
+			return
+		end
+		local now = os.clock()
+		if (now - lastHoldFire) >= HOLD_INTERVAL then
+			lastHoldFire = now
+			tryTrain(holdEquip)
+		end
+	end)
+end
+
 trainingFeedbackEvent.OnClientEvent:Connect(function(kindOrMessage: any, extra1: any, extra2: any, unlockedNow: any)
 	if kindOrMessage == "NotOwned" then
 		notify(("Craft %s first!"):format(tostring(extra1 or "that equipment")), Color3.fromRGB(255, 125, 125))
@@ -59,7 +91,10 @@ trainingFeedbackEvent.OnClientEvent:Connect(function(kindOrMessage: any, extra1:
 
 		local abilityName = if type(unlockedNow) == "string" then unlockedNow else nil
 		if abilityName and abilityName ~= "" then
-			notify(("UNLOCKED ABILITY: %s!"):format(abilityName), Color3.fromRGB(115, 225, 255))
+			local abilities = GameConfig.Abilities
+			local def = if type(abilities) == "table" then abilities[abilityName] else nil
+			local label = if type(def) == "table" and type(def.Label) == "string" then def.Label else abilityName
+			notify(("UNLOCKED: %s!"):format(label), Color3.fromRGB(115, 225, 255))
 		end
 		return
 	end
@@ -80,8 +115,11 @@ trainingFeedbackEvent.OnClientEvent:Connect(function(kindOrMessage: any, extra1:
 
 	if kindOrMessage == "AbilityUnlocked" then
 		local abilityName = tostring(extra1 or "Ability")
+		local abilities = GameConfig.Abilities
+		local def = if type(abilities) == "table" then abilities[abilityName] else nil
+		local label = if type(def) == "table" and type(def.Label) == "string" then def.Label else abilityName
 		local statInfo = if extra2 ~= nil then (" (" .. tostring(extra2) .. ")") else ""
-		notify(("UNLOCKED ABILITY: %s%s!"):format(abilityName, statInfo), Color3.fromRGB(115, 225, 255))
+		notify(("UNLOCKED: %s%s!"):format(label, statInfo), Color3.fromRGB(115, 225, 255))
 		return
 	end
 
@@ -102,14 +140,46 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 	if input.KeyCode == Enum.KeyCode.One then
 		tryCraft("AnvilDumbbells")
 	elseif input.KeyCode == Enum.KeyCode.Two then
-		tryTrain("AnvilDumbbells")
+		if HOLD_TRAIN then
+			beginHoldTrain("AnvilDumbbells")
+		else
+			tryTrain("AnvilDumbbells")
+		end
 	elseif input.KeyCode == Enum.KeyCode.Three then
 		tryCraft("PistonSquatRack")
 	elseif input.KeyCode == Enum.KeyCode.Four then
-		tryTrain("PistonSquatRack")
+		if HOLD_TRAIN then
+			beginHoldTrain("PistonSquatRack")
+		else
+			tryTrain("PistonSquatRack")
+		end
 	elseif input.KeyCode == Enum.KeyCode.Five then
 		tryCraft("TurbineTreadmill")
 	elseif input.KeyCode == Enum.KeyCode.Six then
-		tryTrain("TurbineTreadmill")
+		if HOLD_TRAIN then
+			beginHoldTrain("TurbineTreadmill")
+		else
+			tryTrain("TurbineTreadmill")
+		end
+	elseif input.KeyCode == Enum.KeyCode.Seven then
+		tryCraft("CoreCrucible")
+	elseif input.KeyCode == Enum.KeyCode.Eight then
+		if HOLD_TRAIN then
+			beginHoldTrain("CoreCrucible")
+		else
+			tryTrain("CoreCrucible")
+		end
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(input: InputObject, _gameProcessed: boolean)
+	if input.KeyCode == Enum.KeyCode.Two then
+		endHoldTrain("AnvilDumbbells")
+	elseif input.KeyCode == Enum.KeyCode.Four then
+		endHoldTrain("PistonSquatRack")
+	elseif input.KeyCode == Enum.KeyCode.Six then
+		endHoldTrain("TurbineTreadmill")
+	elseif input.KeyCode == Enum.KeyCode.Eight then
+		endHoldTrain("CoreCrucible")
 	end
 end)

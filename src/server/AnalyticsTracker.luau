@@ -110,7 +110,10 @@ clientMetric.OnServerEvent:Connect(function(player: Player, metricName: any, val
 	end
 	-- Allowlist to avoid arbitrary event spam
 	if metricName == "DockZone" and type(value) == "string" then
-		AnalyticsTracker.LogCustom(player, "DockZone_" .. value, nil, "dock_" .. value)
+		local zone = value
+		if zone == "Quarry" or zone == "Gym" or zone == "Plaza" then
+			AnalyticsTracker.LogCustom(player, "DockZone_" .. zone, nil, "dock_" .. zone)
+		end
 	elseif metricName == "LaneBrowseOpen" then
 		AnalyticsTracker.LogCustom(player, "LaneBrowseOpen", nil, "browse_once")
 	end

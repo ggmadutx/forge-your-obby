@@ -32,7 +32,8 @@ local function createDefaultProfile()
 		Ores = { Iron = 0, Titanium = 0, Obsidian = 0 },
 		Materials = createEmptyMaterials(),
 		MutatedOres = { Molten = 0, Prismatic = 0, VoidTouched = 0 },
-		Stats = { Upper = 5, Lower = 5, Cardio = 5 },
+		Stats = { Upper = 5, Lower = 5, Cardio = 5, Core = 5 },
+		StatProgress = { Upper = 0, Lower = 0, Cardio = 0, Core = 0 }, -- leftover gym XP toward next point
 		OwnedEquipment = {},
 		GymEquipment = {},
 		UnlockedAbilities = {},
@@ -62,6 +63,7 @@ local function createDefaultProfile()
 		FoundEasterEggs = {},
 		UnlockedMasteryPieces = {},
 		UnlockedRelics = {},
+		PrestigeCharges = 0,
 		ForgeQueue = {},
 		MaxForgeSlots = 2,
 		PendingForgeSkips = 0,
@@ -102,6 +104,22 @@ local function mirrorQuarryOres(profile: any)
 	end
 end
 
+local function tryGrantVoidMaulFromCharges(profile: any): string?
+	local progress = if type(GameConfig.PrestigeProgress) == "table" then GameConfig.PrestigeProgress else nil
+	local need = if progress then math.max(1, math.floor(tonumber(progress.VoidMaulChargesRequired) or 15)) else 15
+	if type(profile.UnlockedRelics) ~= "table" then
+		profile.UnlockedRelics = {}
+	end
+	if profile.UnlockedRelics.VoidMaul == true then
+		return nil
+	end
+	if math.max(0, math.floor(tonumber(profile.PrestigeCharges) or 0)) < need then
+		return nil
+	end
+	profile.UnlockedRelics.VoidMaul = true
+	return "VoidMaul"
+end
+
 local function hydrateProfile(raw: any)
 	local defaults = createDefaultProfile()
 	local profile = if type(raw) == "table" then raw else defaults
@@ -135,9 +153,18 @@ local function hydrateProfile(raw: any)
 	profile.MutatedOres.VoidTouched = math.max(0, math.floor(tonumber(profile.MutatedOres.VoidTouched) or 0))
 
 	profile.Stats = if type(profile.Stats) == "table" then profile.Stats else defaults.Stats
+	if type(profile.StatProgress) ~= "table" then
+		profile.StatProgress = { Upper = 0, Lower = 0, Cardio = 0, Core = 0 }
+	end
+	profile.StatProgress.Upper = math.max(0, math.floor(tonumber(profile.StatProgress.Upper) or 0))
+	profile.StatProgress.Lower = math.max(0, math.floor(tonumber(profile.StatProgress.Lower) or 0))
+	profile.StatProgress.Cardio = math.max(0, math.floor(tonumber(profile.StatProgress.Cardio) or 0))
+	profile.StatProgress.Core = math.max(0, math.floor(tonumber(profile.StatProgress.Core) or 0))
+
 	profile.Stats.Upper = tonumber(profile.Stats.Upper) or 5
 	profile.Stats.Lower = tonumber(profile.Stats.Lower) or 5
 	profile.Stats.Cardio = tonumber(profile.Stats.Cardio) or 5
+	profile.Stats.Core = tonumber(profile.Stats.Core) or 5
 
 	profile.OwnedEquipment = if type(profile.OwnedEquipment) == "table" then profile.OwnedEquipment else {}
 	profile.GymEquipment = if type(profile.GymEquipment) == "table" then profile.GymEquipment else {}
@@ -224,6 +251,17 @@ local function hydrateProfile(raw: any)
 			end
 		end
 	end
+	local eggRewardCatalog = if type(GameConfig.EasterEggs) == "table" then GameConfig.EasterEggs else nil
+	if eggRewardCatalog then
+		for eggId, claimed in pairs(cleanedEggs) do
+			if claimed == true then
+				local eggDef = eggRewardCatalog[eggId]
+				if type(eggDef) == "table" and type(eggDef.UnlockPiece) == "string" then
+					cleanedMastery[eggDef.UnlockPiece] = true
+				end
+			end
+		end
+	end
 	profile.UnlockedMasteryPieces = cleanedMastery
 
 	-- Prefer UnlockedRelics; migrate OwnedRelics if present
@@ -243,6 +281,21 @@ local function hydrateProfile(raw: any)
 		end
 	end
 	profile.UnlockedRelics = cleanedRelics
+	-- Backfill prestige relics for eggs claimed before UnlockRelic was added
+	local eggCatalog = if type(GameConfig.EasterEggs) == "table" then GameConfig.EasterEggs else nil
+	if eggCatalog then
+		for eggId, claimed in pairs(cleanedEggs) do
+			if claimed == true then
+				local eggDef = eggCatalog[eggId]
+				if type(eggDef) == "table" and type(eggDef.UnlockRelic) == "string" then
+					profile.UnlockedRelics[eggDef.UnlockRelic] = true
+				end
+			end
+		end
+	end
+	profile.PrestigeCharges = math.max(0, math.floor(tonumber(profile.PrestigeCharges) or 0))
+	-- Retroactively forge Void Maul if charges already meet threshold
+	tryGrantVoidMaulFromCharges(profile)
 
 	profile.ForgeQueue = if type(profile.ForgeQueue) == "table" then profile.ForgeQueue else {}
 	local cleanedQueue = {}
@@ -577,8 +630,10 @@ function DataManager.AdvanceFtueStep(player: Player, targetStep: number)
 		return
 	end
 	local current = math.max(0, math.floor(tonumber(profile.FtueStep) or 0))
-	-- Sequential only: prevents mining from jumping 0 → 3 and skipping first-clear FTUE.
-	if step == current + 1 then
+	-- Strict +1 for early FTUE (blocks mining 0→3). Allow catch-up from step 3+ so
+	-- craft/train/ability unlocks aren't stuck if the player skipped a banner beat.
+	local canAdvance = step == current + 1 or (step > current and current >= 3 and step <= 5)
+	if canAdvance then
 		profile.FtueStep = step
 		player:SetAttribute("FtueStep", step)
 	end
@@ -606,25 +661,69 @@ function DataManager.RecordLaneOutcome(ownerUserId: number, didClear: boolean)
 	end
 end
 
-function DataManager.ClaimEasterEgg(player: Player, eggId: string, trophyReward: number, unlockPieceId: string?): (boolean, string)
+function DataManager.AddPrestigeCharges(player: Player, amount: number, reason: string?): (boolean, string?, string?)
+	local add = math.max(0, math.floor(tonumber(amount) or 0))
+	if add <= 0 then
+		return false, nil, nil
+	end
+	local profile = profilesByUserId[player.UserId]
+	if not profile then
+		return false, nil, nil
+	end
+	if DataManager.IsProfileBusy(player) then
+		return false, nil, nil
+	end
+	DataManager.SetProfileBusy(player, true)
+	local prevCharges = math.max(0, math.floor(tonumber(profile.PrestigeCharges) or 0))
+	local prevRelics = table.clone(if type(profile.UnlockedRelics) == "table" then profile.UnlockedRelics else {})
+	profile.PrestigeCharges = prevCharges + add
+	local grantedRelic = tryGrantVoidMaulFromCharges(profile)
+	local saved = DataManager.SaveProfileNow(player)
+	if not saved then
+		profile.PrestigeCharges = prevCharges
+		profile.UnlockedRelics = prevRelics
+		DataManager.SetProfileBusy(player, false)
+		DataManager.SyncAttributes(player)
+		return false, nil, nil
+	end
+	DataManager.SetProfileBusy(player, false)
+	DataManager.SyncAttributes(player)
+	local msg = ("+%d Prestige Charge%s"):format(add, if add == 1 then "" else "s")
+	if type(reason) == "string" and reason ~= "" then
+		msg = msg .. (" (%s)"):format(reason)
+	end
+	return true, msg, grantedRelic
+end
+
+function DataManager.ClaimEasterEgg(player: Player, eggId: string, trophyReward: number?, unlockPieceId: string?): (boolean, string, string?)
 	if type(eggId) ~= "string" or eggId == "" then
-		return false, "Invalid relic id."
-	end
-	local reward = math.max(0, math.floor(tonumber(trophyReward) or 0))
-	if reward ~= reward or reward == math.huge then
-		return false, "Invalid trophy reward."
-	end
-	if unlockPieceId ~= nil and (type(unlockPieceId) ~= "string" or unlockPieceId == "") then
-		return false, "Invalid mastery unlock."
+		return false, "Invalid relic id.", nil
 	end
 
+	local eggDef = if type(GameConfig.EasterEggs) == "table" then GameConfig.EasterEggs[eggId] else nil
+	local reward = if type(eggDef) == "table"
+		then math.max(0, math.floor(tonumber(eggDef.Trophies) or 0))
+		else math.max(0, math.floor(tonumber(trophyReward) or 0))
+	if reward ~= reward or reward == math.huge then
+		return false, "Invalid trophy reward.", nil
+	end
+	local pieceUnlock = if type(eggDef) == "table" and type(eggDef.UnlockPiece) == "string"
+		then eggDef.UnlockPiece
+		elseif type(unlockPieceId) == "string" and unlockPieceId ~= "" then unlockPieceId
+		else nil
+	local relicUnlock = if type(eggDef) == "table" and type(eggDef.UnlockRelic) == "string"
+		then eggDef.UnlockRelic
+		else nil
+	local chargeGain = if type(eggDef) == "table" then math.max(0, math.floor(tonumber(eggDef.PrestigeCharges) or 0)) else 0
+	local matAwards = if type(eggDef) == "table" and type(eggDef.Materials) == "table" then eggDef.Materials else nil
+
 	if DataManager.IsProfileBusy(player) then
-		return false, "Please wait for current save to finish."
+		return false, "Please wait for current save to finish.", nil
 	end
 
 	local profile = profilesByUserId[player.UserId]
 	if not profile then
-		return false, "Profile not loaded."
+		return false, "Profile not loaded.", nil
 	end
 
 	if type(profile.FoundEasterEggs) ~= "table" then
@@ -633,31 +732,52 @@ function DataManager.ClaimEasterEgg(player: Player, eggId: string, trophyReward:
 	if type(profile.UnlockedMasteryPieces) ~= "table" then
 		profile.UnlockedMasteryPieces = {}
 	end
+	if type(profile.UnlockedRelics) ~= "table" then
+		profile.UnlockedRelics = {}
+	end
 
 	if profile.FoundEasterEggs[eggId] == true then
-		return false, "Secret relic already claimed."
+		return false, "Secret relic already claimed.", nil
 	end
 
 	DataManager.SetProfileBusy(player, true)
 
 	local prevTrophies = profile.Currency.Trophies or 0
 	local prevMastery = table.clone(profile.UnlockedMasteryPieces)
+	local prevRelics = table.clone(profile.UnlockedRelics)
+	local prevCharges = math.max(0, math.floor(tonumber(profile.PrestigeCharges) or 0))
+	local prevMats = if matAwards then DataManager.SnapshotMaterials(profile, matAwards) else nil
 
 	profile.FoundEasterEggs[eggId] = true
 	profile.Currency.Trophies = prevTrophies + reward
+	profile.PrestigeCharges = prevCharges + chargeGain
 
-	if unlockPieceId then
-		profile.UnlockedMasteryPieces[unlockPieceId] = true
+	if pieceUnlock then
+		profile.UnlockedMasteryPieces[pieceUnlock] = true
 	end
+	if relicUnlock then
+		profile.UnlockedRelics[relicUnlock] = true
+	end
+	if matAwards then
+		for matId, qty in pairs(matAwards) do
+			DataManager.AddMaterial(profile, tostring(matId), math.max(0, math.floor(tonumber(qty) or 0)))
+		end
+	end
+	local voidFromCharges = tryGrantVoidMaulFromCharges(profile)
 
 	local saved = DataManager.SaveProfileNow(player)
 	if not saved then
 		profile.FoundEasterEggs[eggId] = nil
 		profile.Currency.Trophies = prevTrophies
 		profile.UnlockedMasteryPieces = prevMastery
+		profile.UnlockedRelics = prevRelics
+		profile.PrestigeCharges = prevCharges
+		if prevMats then
+			DataManager.RestoreMaterials(profile, prevMats)
+		end
 		DataManager.SetProfileBusy(player, false)
 		DataManager.SyncAttributes(player)
-		return false, "Failed to save discovery. Try again."
+		return false, "Failed to save discovery. Try again.", nil
 	end
 
 	DataManager.SetProfileBusy(player, false)
@@ -665,7 +785,19 @@ function DataManager.ClaimEasterEgg(player: Player, eggId: string, trophyReward:
 	DataManager.SyncAttributes(player)
 	local lore = if type(GameConfig.ArchitectLore) == "table" then GameConfig.ArchitectLore[eggId] else nil
 	local loreLine = if type(lore) == "string" and lore ~= "" then (" " .. lore) else ""
-	return true, ("Discovered secret relic! (+%d Trophies)%s"):format(reward, loreLine)
+	local bits = { ("+%d Trophies"):format(reward) }
+	if relicUnlock then
+		local relicDef = if type(GameConfig.PrestigeRelics) == "table" then GameConfig.PrestigeRelics[relicUnlock] else nil
+		local rLabel = if type(relicDef) == "table" and type(relicDef.Label) == "string" then relicDef.Label else relicUnlock
+		table.insert(bits, ("unlocked %s"):format(rLabel))
+	end
+	if chargeGain > 0 then
+		table.insert(bits, ("+%d Prestige"):format(chargeGain))
+	end
+	if voidFromCharges then
+		table.insert(bits, "forged Void Maul!")
+	end
+	return true, ("Discovered! %s.%s"):format(table.concat(bits, " · "), loreLine), relicUnlock or voidFromCharges
 end
 
 function DataManager.StartForgeRecipe(player: Player, recipeId: string): (boolean, string)
@@ -1183,6 +1315,7 @@ function DataManager.SyncAttributes(player: Player)
 	local upper = profile.Stats.Upper or 5
 	local lower = profile.Stats.Lower or 5
 	local cardio = profile.Stats.Cardio or 5
+	local core = profile.Stats.Core or 5
 
 	mirrorQuarryOres(profile)
 	for materialId, _ in pairs(GameConfig.Materials) do
@@ -1198,10 +1331,12 @@ function DataManager.SyncAttributes(player: Player)
 	player:SetAttribute("Stat_Upper", upper)
 	player:SetAttribute("Stat_Lower", lower)
 	player:SetAttribute("Stat_Cardio", cardio)
+	player:SetAttribute("Stat_Core", core)
 	player:SetAttribute("Upper", upper)
 	player:SetAttribute("Lower", lower)
 	player:SetAttribute("Cardio", cardio)
-	player:SetAttribute("Muscle", upper + lower + cardio)
+	player:SetAttribute("Core", core)
+	player:SetAttribute("Muscle", upper + lower + cardio + core)
 
 	local ownedMap: { [string]: boolean } = {}
 	if type(profile.OwnedEquipment) == "table" then
@@ -1227,6 +1362,13 @@ function DataManager.SyncAttributes(player: Player)
 		player:SetAttribute("Equip_" .. equipId, ownedMap[equipId] == true)
 	end
 
+	local abilities = if type(GameConfig.Abilities) == "table" then GameConfig.Abilities else {}
+	for abilityName, _ in pairs(abilities) do
+		if type(abilityName) == "string" then
+			player:SetAttribute("Ability_" .. abilityName, profile.UnlockedAbilities[abilityName] == true)
+		end
+	end
+	-- Keep explicit mirrors for older client readers
 	player:SetAttribute("Ability_HeavyPush", profile.UnlockedAbilities.HeavyPush == true)
 	player:SetAttribute("Ability_HighJump", profile.UnlockedAbilities.HighJump == true)
 	player:SetAttribute("Ability_AirDash", profile.UnlockedAbilities.AirDash == true)
@@ -1263,16 +1405,12 @@ function DataManager.SyncAttributes(player: Player)
 	player:SetAttribute("RustRepsLeft", math.max(0, math.floor(tonumber(profile.RustRepsLeft) or 0)))
 
 	local foundEggs = if type(profile.FoundEasterEggs) == "table" then profile.FoundEasterEggs else {}
-	-- Baseline known relics so unclaimed eggs clear to false across sessions
-	local knownEggs = {
-		"UnderBridgeTroll",
-		"ArchitectsTrialSummit",
-		"WaterfallCrystalShrine",
-		"SkyIslandAnvil",
-		"ScrapyardHiddenCache",
-	}
-	for _, eggId in ipairs(knownEggs) do
-		player:SetAttribute("EggFound_" .. eggId, foundEggs[eggId] == true)
+	-- Baseline known eggs from SSOT so unclaimed clear to false across sessions
+	local eggCatalog = if type(GameConfig.EasterEggs) == "table" then GameConfig.EasterEggs else {}
+	for eggId, _ in pairs(eggCatalog) do
+		if type(eggId) == "string" then
+			player:SetAttribute("EggFound_" .. eggId, foundEggs[eggId] == true)
+		end
 	end
 	-- Hydrate every persisted discovery key (including future eggs)
 	for eggId, claimed in pairs(foundEggs) do
@@ -1292,7 +1430,20 @@ function DataManager.SyncAttributes(player: Player)
 	end
 
 	local relics = if type(profile.UnlockedRelics) == "table" then profile.UnlockedRelics else {}
+	local relicCatalog = if type(GameConfig.PrestigeRelics) == "table" then GameConfig.PrestigeRelics else {}
+	for relicId, _ in pairs(relicCatalog) do
+		if type(relicId) == "string" then
+			player:SetAttribute("Relic_" .. relicId, relics[relicId] == true)
+		end
+	end
+	-- Legacy explicit mirrors
 	player:SetAttribute("Relic_ChronoBoots", relics.ChronoBoots == true)
+	player:SetAttribute("PrestigeCharges", math.max(0, math.floor(tonumber(profile.PrestigeCharges) or 0)))
+	local progress = if type(GameConfig.PrestigeProgress) == "table" then GameConfig.PrestigeProgress else nil
+	player:SetAttribute(
+		"PrestigeVoidMaulNeed",
+		if progress then math.max(1, math.floor(tonumber(progress.VoidMaulChargesRequired) or 15)) else 15
+	)
 	player:SetAttribute("GuestCompletions", tonumber(profile.GuestCompletions) or 0)
 	player:SetAttribute("CourseVerified", profile.CourseVerified == true)
 	player:SetAttribute("MaxForgeSlots", tonumber(profile.MaxForgeSlots) or 2)
@@ -1666,8 +1817,24 @@ game:BindToClose(function()
 	for userId, _ in pairs(profilesByUserId) do
 		table.insert(remainingIds, userId)
 	end
+	local total = #remainingIds
+	if total == 0 then
+		return
+	end
+	local finished = 0
 	for _, userId in ipairs(remainingIds) do
-		saveByUserId(userId, true)
+		task.spawn(function()
+			saveByUserId(userId, true)
+			finished += 1
+		end)
+	end
+	-- Roblox BindToClose ~30s budget — parallel flush with hard stop
+	local deadline = os.clock() + 25
+	while finished < total and os.clock() < deadline do
+		task.wait(0.05)
+	end
+	if finished < total then
+		warn(("[DataManager] BindToClose timed out — saved %d/%d profiles"):format(finished, total))
 	end
 end)
 
