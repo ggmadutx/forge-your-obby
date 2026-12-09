@@ -379,6 +379,10 @@ function ObstacleRuntime.AttachBehavior(
 			part.Color = Color3.fromRGB(80, 90, 110)
 			part.Material = Enum.Material.Slate
 		end
+		-- Client WallCling prefers ClingSurface hits (ObbyClient raycast)
+		part:SetAttribute("ClingSurface", true)
+		part:SetAttribute("RequiredAbility", "WallCling")
+		part:SetAttribute("RequiresAbility", "WallCling")
 
 	elseif pieceType == "HeadhitterArch" then
 		if not mutated then

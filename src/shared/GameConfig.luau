@@ -1175,15 +1175,16 @@ GameConfig.Assets = {
 		{ Priority = 3, Kind = "Anim", Id = "AnimGroundPound", Prompt = "OPTIONAL override — procedural default. R15 pound 0.5s" },
 		{ Priority = 3, Kind = "Anim", Id = "AnimBrace", Prompt = "OPTIONAL override — procedural default. R15 brace 0.45s" },
 		{ Priority = 3, Kind = "Anim", Id = "AnimWallCling", Prompt = "OPTIONAL override — procedural default. R15 cling loop" },
-		{ Priority = 2, Kind = "Mesh", Id = "PieceKit_HeavyPushGate", Prompt = "Iron forge gate 10x10x3 studs, Anchored kit" },
-		{ Priority = 2, Kind = "Mesh", Id = "PieceKit_SweeperBeam", Prompt = "Neon spinner hazard hub matching 12x1.5x3 footprint" },
-		{ Priority = 2, Kind = "Mesh", Id = "PieceKit_CollapsingMagma", Prompt = "Cracked lava platform 10x1.2x10" },
-		{ Priority = 2, Kind = "Mesh", Id = "PieceKit_GlacierSlalom", Prompt = "Icy slalom slab 10x1x14" },
-		{ Priority = 2, Kind = "Mesh", Id = "PieceKit_BoulderPushGate", Prompt = "Stone boulder gate 10x12x4" },
-		{ Priority = 3, Kind = "Mesh", Id = "PieceKit_GravityInverter", Prompt = "Void gravity pad 10x1.4x10" },
-		{ Priority = 3, Kind = "Mesh", Id = "PieceKit_WraparoundWall", Prompt = "Climable wrap wall 14x8x2" },
-		{ Priority = 3, Kind = "Mesh", Id = "PieceKit_WindUpdraft", Prompt = "Wind grate pad 8x1x8" },
-		{ Priority = 3, Kind = "Mesh", Id = "GymKit_CoreCrucible", Prompt = "Core crucible gym prop, glowing bowl + ring" },
+		-- Meshes: DressKitBuilder fills ServerStorage procedurally; Studio models with same names override
+		{ Priority = 3, Kind = "Mesh", Id = "PieceKit_HeavyPushGate", Prompt = "OPTIONAL Studio override — procedural DressKitBuilder default" },
+		{ Priority = 3, Kind = "Mesh", Id = "PieceKit_SweeperBeam", Prompt = "OPTIONAL Studio override — procedural DressKitBuilder default" },
+		{ Priority = 3, Kind = "Mesh", Id = "PieceKit_CollapsingMagma", Prompt = "OPTIONAL Studio override — procedural DressKitBuilder default" },
+		{ Priority = 3, Kind = "Mesh", Id = "PieceKit_GlacierSlalom", Prompt = "OPTIONAL Studio override — procedural DressKitBuilder default" },
+		{ Priority = 3, Kind = "Mesh", Id = "PieceKit_BoulderPushGate", Prompt = "OPTIONAL Studio override — procedural DressKitBuilder default" },
+		{ Priority = 3, Kind = "Mesh", Id = "PieceKit_GravityInverter", Prompt = "OPTIONAL Studio override — procedural DressKitBuilder default" },
+		{ Priority = 3, Kind = "Mesh", Id = "PieceKit_WraparoundWall", Prompt = "OPTIONAL Studio override — procedural DressKitBuilder default" },
+		{ Priority = 3, Kind = "Mesh", Id = "PieceKit_WindUpdraft", Prompt = "OPTIONAL Studio override — procedural DressKitBuilder default" },
+		{ Priority = 3, Kind = "Mesh", Id = "GymKit_CoreCrucible", Prompt = "OPTIONAL Studio override — procedural DressKitBuilder default" },
 	},
 	--[[
 		Optional uploaded Animation overrides. Default is procedural poses in
@@ -1197,8 +1198,10 @@ GameConfig.Assets = {
 		Brace = "rbxassetid://0",
 		WallCling = "rbxassetid://0",
 	},
-	-- Alias accepted by AbilityPoseAnimator (same keys as AbilityAnims)
-	Anims = {} :: { [string]: string },
+	-- Alias accepted by AbilityPoseAnimator (AbilityAnims keys + AnimWallCling)
+	Anims = {
+		AnimWallCling = "rbxassetid://0",
+	} :: { [string]: string },
 	-- Pasted Creator Hub Image / Mesh IDs for rblxai PlayVFX StringValue slots (numeric only)
 	VFXAssetIds = {
 		WindUpdraftVortex = {

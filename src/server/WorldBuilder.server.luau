@@ -13,6 +13,9 @@ local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 local DataManager = require(script.Parent:WaitForChild("DataManager"))
 local SkyController = require(script.Parent:WaitForChild("SkyController"))
+local DressKitBuilder = require(script.Parent:WaitForChild("DressKitBuilder"))
+
+DressKitBuilder.EnsureAll()
 
 local feedbackEvent = Remotes.GetEvent("ObbyFeedback")
 
@@ -1290,8 +1293,21 @@ local function buildWorldZones()
 		tagGym(pad, "CoreCrucible")
 		local bowl = makePart(gym, "CoreBowl", Vector3.new(3.6, 1.2, 3.6), anchor * CFrame.new(0, 1.4, 0), Color3.fromRGB(48, 36, 58), Enum.Material.Metal)
 		tagGym(bowl, "CoreCrucible")
-		makePart(gym, "CoreEmber", Vector3.new(2.2, 1.4, 2.2), anchor * CFrame.new(0, 2.2, 0), Color3.fromRGB(255, 120, 48), Enum.Material.Neon, true, false, 0.15)
-		makePart(gym, "CoreRing", Vector3.new(4.4, 0.35, 4.4), anchor * CFrame.new(0, 1.9, 0), Color3.fromRGB(190, 90, 255), Enum.Material.Metal)
+		-- Prefer ServerStorage GymKit_CoreCrucible dress (procedural or Studio override)
+		local dressed = tryPlaceServerProp(
+			gym,
+			"GymKit_CoreCrucible",
+			"CoreCrucibleDress",
+			anchor * CFrame.new(0, 2.2, 0),
+			1,
+			false,
+			false,
+			5.2
+		)
+		if not dressed then
+			makePart(gym, "CoreEmber", Vector3.new(2.2, 1.4, 2.2), anchor * CFrame.new(0, 2.2, 0), Color3.fromRGB(255, 120, 48), Enum.Material.Neon, true, false, 0.15)
+			makePart(gym, "CoreRing", Vector3.new(4.4, 0.35, 4.4), anchor * CFrame.new(0, 1.9, 0), Color3.fromRGB(190, 90, 255), Enum.Material.Metal)
+		end
 		addZoneSignOnPart(bowl, "CORE CRUCIBLE", "[7] Craft  |  [8] Train Core", Color3.fromRGB(210, 120, 255), 30)
 	end
 

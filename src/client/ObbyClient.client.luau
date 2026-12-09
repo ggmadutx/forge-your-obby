@@ -9,6 +9,7 @@ local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
 local PieceSpecs = require(ReplicatedStorage.Shared.PieceSpecs)
 local LanePath = require(ReplicatedStorage.Shared.LanePath)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
+local AbilityPoseAnimator = require(script.Parent.AbilityPoseAnimator)
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
@@ -2302,9 +2303,13 @@ RunService.RenderStepped:Connect(function()
 	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	if root and hum then
-		if os.clock() < wallClingUntil then
+		local clinging = os.clock() < wallClingUntil
+		if clinging then
 			-- Hold in place (XZ + Y) so Wraparound Wall cling is climbable
 			root.AssemblyLinearVelocity = Vector3.zero
+		elseif AbilityPoseAnimator.IsLooping("WallCling") then
+			-- Timer ended or interrupted — release pose back to locomotion
+			AbilityPoseAnimator.StopLoop("WallCling")
 		end
 		local onIce = hum.FloorMaterial == Enum.Material.Ice or hum.FloorMaterial == Enum.Material.Glacier
 		local hasIceGrip = player:GetAttribute("Ability_IceGrip") == true
@@ -2413,8 +2418,6 @@ local function markAbilityUsed(abilityName: string)
 end
 
 -- Procedural R15 poses by default; live AbilityAnims rbxassetid:// overrides when set
-local AbilityPoseAnimator = require(script.Parent.AbilityPoseAnimator)
-
 local function playAbilityAnim(abilityName: string)
 	AbilityPoseAnimator.Play(abilityName)
 end
@@ -2606,21 +2609,42 @@ local function tryWallCling()
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
 	params.FilterDescendantsInstances = { char }
-	local hit = workspace:Raycast(root.Position, root.CFrame.LookVector * 4.5, params)
-		or workspace:Raycast(root.Position, -root.CFrame.RightVector * 4.5, params)
-		or workspace:Raycast(root.Position, root.CFrame.RightVector * 4.5, params)
+	local candidates = {
+		workspace:Raycast(root.Position, root.CFrame.LookVector * 4.5, params),
+		workspace:Raycast(root.Position, -root.CFrame.RightVector * 4.5, params),
+		workspace:Raycast(root.Position, root.CFrame.RightVector * 4.5, params),
+	}
+	local hit: RaycastResult? = nil
+	-- Prefer ObstacleRuntime WraparoundWall ClingSurface, else any vertical
+	for _, result in ipairs(candidates) do
+		if result and math.abs(result.Normal.Y) <= 0.45 then
+			local inst = result.Instance
+			if inst:GetAttribute("ClingSurface") == true or inst:GetAttribute("RequiredAbility") == "WallCling" then
+				hit = result
+				break
+			end
+			if hit == nil then
+				hit = result
+			end
+		end
+	end
 	if not hit then
 		return
 	end
-	if math.abs(hit.Normal.Y) > 0.45 then
-		return
-	end
 	markAbilityUsed("WallCling")
-	playAbilityAnim("WallCling")
+	-- Press into the wall and face it for the cling loop pose
+	local n = hit.Normal
+	local flat = Vector3.new(n.X, 0, n.Z)
+	if flat.Magnitude > 0.05 then
+		flat = flat.Unit
+		local pressPos = root.Position - flat * 0.45
+		root.CFrame = CFrame.lookAt(pressPos, pressPos - flat)
+	end
+	root.AssemblyLinearVelocity = Vector3.zero
 	local clingDef = getAbilityDef("WallCling")
 	local clingSec = if clingDef then (tonumber(clingDef.ClingSeconds) or 1.1) else 1.1
 	wallClingUntil = os.clock() + clingSec
-	root.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+	AbilityPoseAnimator.StartLoop("WallCling")
 	abilityEvent:FireServer("WallCling")
 	if juiceBus then
 		juiceBus:Fire("AbilityCling")
@@ -2745,6 +2769,7 @@ local function bindCharacter(character: Model)
 	secondWindUsedInJump = false
 	wallClingUntil = 0
 	iceGripPropsApplied = false
+	AbilityPoseAnimator.StopLoop("WallCling")
 	task.defer(ensureChronoTrail, character)
 	local hum = character:WaitForChild("Humanoid") :: Humanoid
 	hum.StateChanged:Connect(function(_, newState)
@@ -2931,6 +2956,7 @@ feedbackEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any,
 	elseif kind == "WallClingStart" then
 		local clingSec = tonumber(arg1) or 1.1
 		wallClingUntil = os.clock() + clingSec
+		AbilityPoseAnimator.StartLoop("WallCling")
 	elseif kind == "SweeperKnock" then
 		local character = player.Character
 		local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?

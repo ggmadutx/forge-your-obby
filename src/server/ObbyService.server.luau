@@ -12,9 +12,13 @@ local DataManager = require(ServerScriptService.Server.DataManager)
 local ObstacleRuntime = require(script.Parent:WaitForChild("ObstacleRuntime"))
 local FeaturedLanes = require(script.Parent:WaitForChild("FeaturedLanes"))
 local AnalyticsTracker = require(script.Parent:WaitForChild("AnalyticsTracker"))
+local DressKitBuilder = require(script.Parent:WaitForChild("DressKitBuilder"))
 local PieceSpecs = require(ReplicatedStorage.Shared.PieceSpecs)
 local LanePath = require(ReplicatedStorage.Shared.LanePath)
 local PIECE_SPECS = PieceSpecs
+
+-- Ensure procedural kits exist even if bootstrap order races
+DressKitBuilder.EnsureAll()
 
 local pieceKits = if type(GameConfig.Assets) == "table" and type(GameConfig.Assets.PieceKits) == "table"
 	then GameConfig.Assets.PieceKits
@@ -44,32 +48,49 @@ local function dressSegmentWithKit(segmentPart: BasePart, pieceType: string)
 	if not template then
 		return
 	end
+	local existing = segmentPart:FindFirstChild("PieceKitVisual")
+	if existing then
+		existing:Destroy()
+	end
 	local clone = template:Clone()
 	clone.Name = "PieceKitVisual"
+	local function flagDeco(part: BasePart)
+		part.Anchored = true
+		part.CanCollide = false
+		part.CanTouch = false
+		part.CanQuery = false
+		part.Massless = true
+	end
+	if clone:IsA("BasePart") then
+		flagDeco(clone)
+	end
 	for _, d in ipairs(clone:GetDescendants()) do
 		if d:IsA("BasePart") then
-			d.Anchored = true
-			d.CanCollide = false
-			d.CanTouch = false
-			d.CanQuery = false
-			d.Massless = true
+			flagDeco(d)
 		end
 	end
 	if clone:IsA("BasePart") then
-		clone.Anchored = true
-		clone.CanCollide = false
-		clone.CanTouch = false
-		clone.CanQuery = false
 		clone.CFrame = segmentPart.CFrame
 		clone.Parent = segmentPart
 	elseif clone:IsA("Model") then
+		if not clone.PrimaryPart then
+			local primary = clone:FindFirstChild("KitRoot") or clone:FindFirstChildWhichIsA("BasePart", true)
+			if primary and primary:IsA("BasePart") then
+				clone.PrimaryPart = primary
+			end
+		end
 		clone.Parent = segmentPart
 		pcall(function()
-			local _, size = clone:GetBoundingBox()
-			if size.X > 0.2 and size.Y > 0.2 and size.Z > 0.2 then
-				local sx = segmentPart.Size.X / size.X
-				local sy = segmentPart.Size.Y / size.Y
-				local sz = segmentPart.Size.Z / size.Z
+			-- Prefer PrimaryPart (KitRoot) footprint over full decorative bbox so spires don't underscale
+			local fitSize = if clone.PrimaryPart then clone.PrimaryPart.Size else nil
+			if not fitSize then
+				local _, bbox = clone:GetBoundingBox()
+				fitSize = bbox
+			end
+			if fitSize and fitSize.X > 0.2 and fitSize.Y > 0.2 and fitSize.Z > 0.2 then
+				local sx = segmentPart.Size.X / fitSize.X
+				local sy = segmentPart.Size.Y / fitSize.Y
+				local sz = segmentPart.Size.Z / fitSize.Z
 				local s = math.clamp(math.min(sx, sy, sz), 0.35, 3)
 				if math.abs(s - 1) > 0.05 then
 					clone:ScaleTo(s)
