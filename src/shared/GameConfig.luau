@@ -693,7 +693,7 @@ GameConfig.ForgeRecipes = {
 		DurationSeconds = 1800,
 		Inputs = { Titanium = 6, AetherShard = 1 },
 		Unbuyable = false,
-		-- Icon filled from GameConfig.Assets.ForgeRecipeIcons after paste
+		-- Mirrored at load from GameConfig.Assets.ForgeRecipeIcons
 		Icon = "rbxassetid://0",
 	},
 	GravityInverterBlueprint = {
@@ -702,7 +702,7 @@ GameConfig.ForgeRecipes = {
 		DurationSeconds = 7200,
 		Inputs = { AetherShard = 2, MagmaCore = 2 },
 		Unbuyable = false,
-		Icon = "rbxassetid://0",
+		Icon = "rbxassetid://0", -- mirrored from ForgeRecipeIcons
 	},
 	ChronoBootsRelic = {
 		Label = "Chrono Boots Relic",
@@ -710,7 +710,7 @@ GameConfig.ForgeRecipes = {
 		DurationSeconds = 14400,
 		Unbuyable = true,
 		Inputs = { AetherShard = 3, FrostCrystal = 3, Obsidian = 8 },
-		Icon = "rbxassetid://0",
+		Icon = "rbxassetid://0", -- mirrored from ForgeRecipeIcons
 	},
 }
 
@@ -937,8 +937,7 @@ GameConfig.StoreCatalog = {
 			Title = "Expanded Obby Plot",
 			Subtitle = "Expand your build area and raise your piece cap",
 			PriceLabel = "249 R$",
-			-- TODO: rbxassetid://... Paste the uploaded Expanded Plot icon ID.
-			Icon = "rbxassetid://105356091135278",
+			Icon = "rbxassetid://105356091135278", -- live Creator Hub icon
 			Accent = Color3.fromRGB(100, 195, 255),
 		},
 		{
@@ -947,8 +946,7 @@ GameConfig.StoreCatalog = {
 			Title = "2x Quarry Ores",
 			Subtitle = "Double quarry ores & scavenged drops permanently",
 			PriceLabel = "299 R$",
-			-- TODO: rbxassetid://... Paste the uploaded Double Ores icon ID.
-			Icon = "rbxassetid://82038624114237",
+			Icon = "rbxassetid://82038624114237", -- live Creator Hub icon
 			Accent = Color3.fromRGB(64, 214, 255),
 		},
 		{
@@ -957,8 +955,7 @@ GameConfig.StoreCatalog = {
 			Title = "VIP Architect",
 			Subtitle = "+25% creator royalties, VIP block theme & forge slot",
 			PriceLabel = "399 R$",
-			-- TODO: rbxassetid://... Paste the uploaded VIP Architect icon ID.
-			Icon = "rbxassetid://81634455860919",
+			Icon = "rbxassetid://81634455860919", -- live Creator Hub icon
 			Accent = Color3.fromRGB(255, 204, 64),
 		},
 	},
@@ -969,8 +966,7 @@ GameConfig.StoreCatalog = {
 			Title = "Starter Ore Pack",
 			Subtitle = "50 Iron, 15 Titanium & 5 Obsidian",
 			PriceLabel = "49 R$",
-			-- TODO: rbxassetid://... Paste the uploaded Starter Ore Pack icon ID.
-			Icon = "rbxassetid://87260867692996",
+			Icon = "rbxassetid://87260867692996", -- live Creator Hub icon
 			Accent = Color3.fromRGB(255, 206, 68),
 		},
 		{
@@ -979,8 +975,7 @@ GameConfig.StoreCatalog = {
 			Title = "Instant Forge Finish",
 			Subtitle = "Finish an active standard forge timer immediately",
 			PriceLabel = "30 R$",
-			-- TODO: rbxassetid://... Paste the uploaded Instant Forge icon ID.
-			Icon = "rbxassetid://137177023883663",
+			Icon = "rbxassetid://137177023883663", -- live Creator Hub icon
 			Accent = Color3.fromRGB(82, 235, 168),
 		},
 		{
@@ -1060,7 +1055,7 @@ GameConfig.Assets = {
 		ChronoBootsRelic = "rbxassetid://111914742586706",
 	},
 	MapTextures = {
-		HazardCaution = "rbxassetid://0", -- was 137113713840399 (invalid / unpublished)
+		HazardCaution = "rbxassetid://137115713840399",
 		HubSandstoneTile = "rbxassetid://130623744938724",
 		MeadowStylizedGrass = "rbxassetid://111730978316777",
 		QuarryEmberRock = "rbxassetid://82620979101045",
@@ -1185,8 +1180,9 @@ GameConfig.Assets = {
 		{ Priority = 3, Kind = "Mesh", Id = "GymKit_CoreCrucible", Prompt = "OPTIONAL Studio override — procedural DressKitBuilder default" },
 	},
 	--[[
-		Optional uploaded Animation overrides. Default is procedural poses in
-		AbilityPoseAnimator.luau (no uploads). Set a live rbxassetid:// to prefer assets.
+		DONE: AbilityPoseAnimator ships procedural R15 poses (incl. WallCling loops).
+		0 = intentional — no Creator Hub Animation uploads required for soft launch.
+		Paste a live rbxassetid:// here only if you want an uploaded override.
 	]]
 	AbilityAnims = {
 		HeavyPush = "rbxassetid://0",
@@ -1196,7 +1192,7 @@ GameConfig.Assets = {
 		Brace = "rbxassetid://0",
 		WallCling = "rbxassetid://0",
 	},
-	-- Optional Anim* paste slots (RblxaiQueue ids). AbilityPoseAnimator prefers live IDs here.
+	-- Optional Anim* override slots (same procedural default as AbilityAnims).
 	Anims = {
 		AnimHeavyPush = "rbxassetid://0",
 		AnimHighJump = "rbxassetid://0",
@@ -1365,8 +1361,8 @@ GameConfig.DailyChallenge = {
 -- Soft launch: feature flags + publish readiness (SoftLaunchGuard.server.luau)
 GameConfig.SoftLaunch = {
 	Enabled = true,
-	-- When true, SoftLaunchReady stays false until all StoreCatalog Ids are live (>1000)
-	RequireLiveProducts = false,
+	-- SoftLaunchReady stays false until all StoreCatalog Ids are live (>1000)
+	RequireLiveProducts = true,
 	-- Hide Id<=1000 Robux rows from Shop UI (still warn via SoftLaunchGuard)
 	HideUnpublishedProducts = true,
 	ShowWeeklyMerchantStar = true,

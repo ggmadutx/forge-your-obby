@@ -431,6 +431,8 @@ task.spawn(function()
 	else
 		print("[SoftLaunch] LanePath turns (Fwd/Left/Right/Up/Down) + plot corridor OK.")
 	end
+	-- AbilityAnims Ids may be 0; AbilityPoseAnimator procedural poses are the soft-launch default.
+	print("[SoftLaunch] Ability poses: procedural AbilityPoseAnimator (uploaded Anims optional).")
 
 	print("[SoftLaunch] Manual Studio smoke:")
 	print("  1) FIRST CLEAR: place stone → Start Pad → Finish → FIRST CLEAR card + GO MINE")
