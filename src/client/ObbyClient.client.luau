@@ -643,8 +643,14 @@ local function triggerBrace()
 	end
 end
 
+local lastMissingAbilityToastAt = 0
 local function triggerGroundPound()
 	if player:GetAttribute("Ability_GroundPound") ~= true then
+		local now = os.clock()
+		if (now - lastMissingAbilityToastAt) < 2.5 then
+			return
+		end
+		lastMissingAbilityToastAt = now
 		local def = getAbilityDef("GroundPound")
 		local req = if def then math.floor(tonumber(def.Required) or 40) else 40
 		local cur = tonumber(player:GetAttribute("Stat_Core")) or 5

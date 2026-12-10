@@ -652,15 +652,15 @@ local function makeZoneCurbRing(
 	return { north, south, east, west }
 end
 
-local function makeSign(parent: Instance, name: string, position: Vector3, title: string, subtitle: string, accent: Color3)
+local function makeSign(parent: Instance, name: string, position: Vector3, title: string, subtitle: string, accent: Color3, maxDist: number?)
 	local anchor = makePart(parent, name .. "_SignAnchor", Vector3.new(1, 1, 1), CFrame.new(position), accent, Enum.Material.Neon, true, false, 1)
 
 	local billboard = Instance.new("BillboardGui")
 	billboard.Name = name .. "_Label"
-	billboard.Size = UDim2.fromOffset(210, 58)
-	billboard.StudsOffset = Vector3.new(0, 3.4, 0)
+	billboard.Size = UDim2.fromOffset(200, 52)
+	billboard.StudsOffset = Vector3.new(0, 5.2, 0)
 	billboard.AlwaysOnTop = false
-	billboard.MaxDistance = 55
+	billboard.MaxDistance = maxDist or 42
 	billboard.Parent = anchor
 
 	local frame = Instance.new("Frame")
@@ -744,7 +744,7 @@ local function attachEasterEggPrompt(part: BasePart, eggId: string)
 	end)
 end
 
-local function addZoneSignOnPart(parent: BasePart, title: string, subtitle: string, accentColor: Color3, maxDist: number?)
+local function addZoneSignOnPart(parent: BasePart, title: string, subtitle: string, accentColor: Color3, maxDist: number?, studsY: number?)
 	local old = parent:FindFirstChild("ZoneBanner")
 	if old then
 		old:Destroy()
@@ -752,10 +752,11 @@ local function addZoneSignOnPart(parent: BasePart, title: string, subtitle: stri
 
 	local gui = Instance.new("BillboardGui")
 	gui.Name = "ZoneBanner"
-	gui.Size = UDim2.fromOffset(200, 50)
-	gui.StudsOffset = Vector3.new(0, 3.8, 0)
+	gui.Size = UDim2.fromOffset(176, 44)
+	-- Lift station labels above HUD/FTUE/toast stack so they don't crush into screen center
+	gui.StudsOffset = Vector3.new(0, studsY or 6.8, 0)
 	gui.AlwaysOnTop = false
-	gui.MaxDistance = maxDist or 28
+	gui.MaxDistance = maxDist or 18
 	gui.Parent = parent
 
 	local bg = Instance.new("Frame")
@@ -775,21 +776,21 @@ local function addZoneSignOnPart(parent: BasePart, title: string, subtitle: stri
 	stroke.Parent = bg
 
 	local titleLbl = Instance.new("TextLabel")
-	titleLbl.Size = UDim2.new(1, -12, 0, 28)
-	titleLbl.Position = UDim2.fromOffset(6, 4)
+	titleLbl.Size = UDim2.new(1, -10, 0, 22)
+	titleLbl.Position = UDim2.fromOffset(5, 3)
 	titleLbl.BackgroundTransparency = 1
 	titleLbl.Font = Enum.Font.GothamBlack
-	titleLbl.TextSize = 16
+	titleLbl.TextSize = 14
 	titleLbl.TextColor3 = accentColor
 	titleLbl.Text = title
 	titleLbl.Parent = bg
 
 	local subLbl = Instance.new("TextLabel")
-	subLbl.Size = UDim2.new(1, -12, 0, 22)
-	subLbl.Position = UDim2.fromOffset(6, 32)
+	subLbl.Size = UDim2.new(1, -10, 0, 16)
+	subLbl.Position = UDim2.fromOffset(5, 24)
 	subLbl.BackgroundTransparency = 1
 	subLbl.Font = Enum.Font.GothamMedium
-	subLbl.TextSize = 12
+	subLbl.TextSize = 11
 	subLbl.TextColor3 = Color3.fromRGB(220, 228, 240)
 	subLbl.Text = subtitle
 	subLbl.Parent = bg
@@ -1229,10 +1230,10 @@ local function buildWorldZones()
 	gym.Parent = root
 
 	local gymCenter = CFrame.new(110, 0, -40)
-	local gymFloorSize = Vector3.new(56, 1.4, 56)
+	local gymFloorSize = Vector3.new(64, 1.4, 64)
 	makePart(gym, "GymFloor", gymFloorSize, gymCenter * CFrame.new(0, -0.3, 0), Color3.fromRGB(72, 74, 82), Enum.Material.Cobblestone)
 	makeZoneCurbRing(gym, "Gym", gymCenter * CFrame.new(0, -0.3, 0), gymFloorSize, 1.1, 1.6, Color3.fromRGB(118, 96, 92))
-	makePart(gym, "GymCrimsonBorder", Vector3.new(56, 0.7, 1.4), gymCenter * CFrame.new(0, 0.2, -26), Color3.fromRGB(178, 78, 88), Enum.Material.Metal)
+	makePart(gym, "GymCrimsonBorder", Vector3.new(64, 0.7, 1.4), gymCenter * CFrame.new(0, 0.2, -30), Color3.fromRGB(178, 78, 88), Enum.Material.Metal)
 
 	-- Forge canopy over stations (roof non-colliding); pads / equipment coords unchanged
 	local canopyCf = gymCenter * CFrame.new(0, 0, 4)
@@ -1240,7 +1241,15 @@ local function buildWorldZones()
 		buildProceduralForgeCanopy(gym, "ForgeCanopy", canopyCf)
 	end)
 
-	makeSign(gym, "GymSign", gymCenter.Position + Vector3.new(0, 6, 16), "IRON FORGE GYM", "Craft gear • Train stats • Climb to Sky Anvil", Color3.fromRGB(210, 96, 108))
+	makeSign(
+		gym,
+		"GymSign",
+		gymCenter.Position + Vector3.new(0, 12, 24),
+		"IRON FORGE GYM",
+		"Craft gear • Train stats • Climb to Sky Anvil",
+		Color3.fromRGB(210, 96, 108),
+		32
+	)
 
 	local function tagGym(part: BasePart, equipId: string)
 		part:SetAttribute("EquipId", equipId)
@@ -1260,7 +1269,7 @@ local function buildWorldZones()
 		makePart(gym, "DumbbellPlateL2", Vector3.new(0.4, 1.2, 1.2), anchor * CFrame.new(-2.7, 2.6, 1.4), Color3.fromRGB(210, 120, 80), Enum.Material.Metal)
 		makePart(gym, "DumbbellPlateR1", Vector3.new(0.5, 1.6, 1.6), anchor * CFrame.new(2.3, 2.6, 1.4), Color3.fromRGB(230, 140, 95), Enum.Material.Metal)
 		makePart(gym, "DumbbellPlateR2", Vector3.new(0.4, 1.2, 1.2), anchor * CFrame.new(2.7, 2.6, 1.4), Color3.fromRGB(210, 120, 80), Enum.Material.Metal)
-		addZoneSignOnPart(bar, "ANVIL DUMBBELLS", "[1] Craft  |  [2] Train Upper", Color3.fromRGB(230, 140, 95), 30)
+		addZoneSignOnPart(bar, "ANVIL DUMBBELLS", "[1] Craft  |  [2] Train Upper", Color3.fromRGB(230, 140, 95), 16, 7.2)
 	end
 
 	local function buildSquatStation(anchor: CFrame)
@@ -1273,7 +1282,7 @@ local function buildWorldZones()
 		makePart(gym, "SquatSafetyL", Vector3.new(1.4, 0.3, 0.6), anchor * CFrame.new(-2.2, 3.2, 0.6), Color3.fromRGB(200, 160, 80), Enum.Material.Metal)
 		makePart(gym, "SquatSafetyR", Vector3.new(1.4, 0.3, 0.6), anchor * CFrame.new(2.2, 3.2, 0.6), Color3.fromRGB(200, 160, 80), Enum.Material.Metal)
 		makePart(gym, "SquatPiston", Vector3.new(0.7, 2.4, 0.7), anchor * CFrame.new(0, 2.0, -1.6), Color3.fromRGB(120, 160, 200), Enum.Material.Metal)
-		addZoneSignOnPart(cross, "PISTON SQUAT RACK", "[3] Craft  |  [4] Train Lower", Color3.fromRGB(230, 180, 95), 30)
+		addZoneSignOnPart(cross, "PISTON SQUAT RACK", "[3] Craft  |  [4] Train Lower", Color3.fromRGB(230, 180, 95), 16, 7.2)
 	end
 
 	local function buildTreadmillStation(anchor: CFrame)
@@ -1285,7 +1294,7 @@ local function buildWorldZones()
 		makePart(gym, "TreadRailR", Vector3.new(0.25, 1.2, 6.5), anchor * CFrame.new(1.7, 1.8, 0.2), Color3.fromRGB(110, 200, 150), Enum.Material.Metal)
 		makePart(gym, "TreadConsole", Vector3.new(2.4, 1.6, 0.6), anchor * CFrame.new(0, 2.4, -3.2), Color3.fromRGB(70, 78, 90), Enum.Material.SmoothPlastic)
 		makePart(gym, "TreadTurbine", Vector3.new(1.8, 1.8, 0.8), anchor * CFrame.new(0, 2.0, 3.6), Color3.fromRGB(90, 220, 180), Enum.Material.Neon, true, false, 0.2)
-		addZoneSignOnPart(belt, "TURBINE TREADMILL", "[5] Craft  |  [6] Train Cardio", Color3.fromRGB(110, 200, 150), 30)
+		addZoneSignOnPart(belt, "TURBINE TREADMILL", "[5] Craft  |  [6] Train Cardio", Color3.fromRGB(110, 200, 150), 16, 7.2)
 	end
 
 	local function buildCoreCrucibleStation(anchor: CFrame)
@@ -1308,13 +1317,14 @@ local function buildWorldZones()
 			makePart(gym, "CoreEmber", Vector3.new(2.2, 1.4, 2.2), anchor * CFrame.new(0, 2.2, 0), Color3.fromRGB(255, 120, 48), Enum.Material.Neon, true, false, 0.15)
 			makePart(gym, "CoreRing", Vector3.new(4.4, 0.35, 4.4), anchor * CFrame.new(0, 1.9, 0), Color3.fromRGB(190, 90, 255), Enum.Material.Metal)
 		end
-		addZoneSignOnPart(bowl, "CORE CRUCIBLE", "[7] Craft  |  [8] Train Core", Color3.fromRGB(210, 120, 255), 30)
+		addZoneSignOnPart(bowl, "CORE CRUCIBLE", "[7] Craft  |  [8] Train Core", Color3.fromRGB(210, 120, 255), 16, 7.2)
 	end
 
-	buildDumbbellStation(gymCenter * CFrame.new(-12, 0, 4))
-	buildSquatStation(gymCenter * CFrame.new(0, 0, 4))
-	buildTreadmillStation(gymCenter * CFrame.new(12, 0, 4))
-	buildCoreCrucibleStation(gymCenter * CFrame.new(0, 0, -12))
+	-- Spread stations so billboards don't stack in the same screen column
+	buildDumbbellStation(gymCenter * CFrame.new(-18, 0, 6))
+	buildSquatStation(gymCenter * CFrame.new(0, 0, 10))
+	buildTreadmillStation(gymCenter * CFrame.new(18, 0, 6))
+	buildCoreCrucibleStation(gymCenter * CFrame.new(0, 0, -18))
 
 	for stepIdx = 1, 6 do
 		local stepCf = gymCenter * CFrame.new(14 + stepIdx * 2.2, stepIdx * 5.5, -10 - stepIdx * 1.5)

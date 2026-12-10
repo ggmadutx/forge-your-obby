@@ -241,12 +241,27 @@ local function createObbySmartDockWidgets(ctx: any): any
 		end)
 	end)
 	local btnTemplates = makeDockBtn("Templates", Color3.fromRGB(120, 90, 160))
+	local templateScrim = Instance.new("TextButton")
+	templateScrim.Name = "TemplatePickerScrim"
+	templateScrim.Size = UDim2.fromScale(1, 1)
+	templateScrim.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+	templateScrim.BackgroundTransparency = 0.4
+	templateScrim.BorderSizePixel = 0
+	templateScrim.Text = ""
+	templateScrim.AutoButtonColor = false
+	templateScrim.Visible = false
+	templateScrim.ZIndex = 60
+	templateScrim.Parent = screenGui
+
 	local templateModal = Instance.new("Frame")
 	templateModal.Name = "TemplatePickerModal"
-	templateModal.Size = UDim2.fromOffset(320, 200)
-	templateModal.Position = UDim2.new(0.5, -160, 0.5, -100)
-	styleCard(templateModal, Color3.fromRGB(140, 110, 200), 12)
+	templateModal.Size = UDim2.fromOffset(360, 260)
+	templateModal.Position = UDim2.new(0.5, -180, 0.5, -130)
+	styleCard(templateModal, Color3.fromRGB(180, 140, 255), 12)
+	templateModal.BackgroundColor3 = Color3.fromRGB(28, 24, 48)
+	templateModal.BackgroundTransparency = 0.02
 	templateModal.Visible = false
+	templateModal.ZIndex = 61
 	templateModal.Parent = screenGui
 	local templateTitle = Instance.new("TextLabel")
 	templateTitle.Size = UDim2.new(1, -20, 0, 28)
@@ -256,11 +271,36 @@ local function createObbySmartDockWidgets(ctx: any): any
 	templateTitle.TextSize = 15
 	templateTitle.TextXAlignment = Enum.TextXAlignment.Left
 	templateTitle.TextColor3 = Color3.fromRGB(235, 220, 255)
-	templateTitle.Text = "LANE TEMPLATES (empty lane)"
+	templateTitle.Text = "LANE TEMPLATES"
+	templateTitle.ZIndex = 62
 	templateTitle.Parent = templateModal
-	local templateClose = makeActionBtn(templateModal, UDim2.fromOffset(70, 28), UDim2.new(1, -82, 0, 8), "CLOSE", Color3.fromRGB(60, 70, 90), Color3.fromRGB(230, 236, 248))
+	local templateHint = Instance.new("TextLabel")
+	templateHint.Size = UDim2.new(1, -20, 0, 20)
+	templateHint.Position = UDim2.fromOffset(10, 34)
+	templateHint.BackgroundTransparency = 1
+	templateHint.Font = Enum.Font.GothamMedium
+	templateHint.TextSize = 12
+	templateHint.TextXAlignment = Enum.TextXAlignment.Left
+	templateHint.TextColor3 = Color3.fromRGB(190, 175, 230)
+	templateHint.Text = "Requires an empty lane (Clear first)."
+	templateHint.ZIndex = 62
+	templateHint.Parent = templateModal
+	local templateClose = makeActionBtn(templateModal, UDim2.fromOffset(70, 28), UDim2.new(1, -82, 0, 8), "CLOSE", Color3.fromRGB(80, 70, 110), Color3.fromRGB(240, 235, 255))
+	templateClose.ZIndex = 62
+	local function setTemplateOpen(open: boolean)
+		templateModal.Visible = open
+		templateScrim.Visible = open
+		local pieces = math.max(0, math.floor(tonumber(player:GetAttribute("ObbyCount")) or 0))
+		templateHint.Text = if pieces > 0
+			then ("Lane has %d pieces — Clear first, then pick a template."):format(pieces)
+			else "Empty lane ready — pick a starter course."
+		templateHint.TextColor3 = if pieces > 0 then Color3.fromRGB(255, 190, 140) else Color3.fromRGB(170, 230, 190)
+	end
 	templateClose.MouseButton1Click:Connect(function()
-		templateModal.Visible = false
+		setTemplateOpen(false)
+	end)
+	templateScrim.MouseButton1Click:Connect(function()
+		setTemplateOpen(false)
 	end)
 	local TEMPLATE_CHOICES = {
 		{ Idx = 1, Label = "1 · Bronze Starter (Easy)" },
@@ -270,20 +310,23 @@ local function createObbySmartDockWidgets(ctx: any): any
 	for i, choice in ipairs(TEMPLATE_CHOICES) do
 		local btn = makeActionBtn(
 			templateModal,
-			UDim2.new(1, -24, 0, 36),
-			UDim2.fromOffset(12, 44 + (i - 1) * 42),
+			UDim2.new(1, -24, 0, 40),
+			UDim2.fromOffset(12, 60 + (i - 1) * 48),
 			choice.Label,
-			Color3.fromRGB(48, 40, 70),
-			Color3.fromRGB(235, 220, 255)
+			Color3.fromRGB(70, 55, 110),
+			Color3.fromRGB(245, 235, 255)
 		)
+		btn.ZIndex = 62
 		btn.MouseButton1Click:Connect(function()
-			templateModal.Visible = false
 			local ok, msg = ctx.applyTemplateFunc:InvokeServer(choice.Idx)
 			showToast(tostring(msg), if ok then Color3.fromRGB(125, 240, 165) else Color3.fromRGB(255, 140, 120))
+			if ok then
+				setTemplateOpen(false)
+			end
 		end)
 	end
 	btnTemplates.MouseButton1Click:Connect(function()
-		templateModal.Visible = true
+		setTemplateOpen(true)
 	end)
 	local btnPreview = makeDockBtn("Preview Off", Color3.fromRGB(70, 88, 120))
 	local btnTurn = makeDockBtn(keyLabel("R", "Turn Fwd"), Color3.fromRGB(55, 78, 110))
@@ -398,11 +441,20 @@ local function createObbySmartDockWidgets(ctx: any): any
 			return
 		end
 		forgeShop.Visible = open
+		forgeShop.ZIndex = 51
 		local scrim = screenGui:FindFirstChild("ForgeShopScrim")
 		if scrim and scrim:IsA("GuiObject") then
 			scrim.Visible = open
+			scrim.ZIndex = 50
 			if scrim:IsA("GuiButton") then
 				(scrim :: GuiButton).Modal = open
+			end
+		end
+		if open then
+			for _, child in ipairs(forgeShop:GetDescendants()) do
+				if child:IsA("GuiObject") then
+					child.ZIndex = math.max(child.ZIndex, 52)
+				end
 			end
 		end
 		forgeShop.Modal = open

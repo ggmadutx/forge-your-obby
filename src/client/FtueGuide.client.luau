@@ -31,12 +31,13 @@ gui.Parent = PlayerGui
 local banner = Instance.new("Frame")
 banner.Name = "FtueBanner"
 banner.Size = UDim2.fromOffset(if TOUCH_ONLY then 520 else 560, if TOUCH_ONLY then 58 else 52)
-banner.Position = UDim2.new(0.5, 0, 0, 144)
-banner.AnchorPoint = Vector2.new(0.5, 0)
-banner.BackgroundColor3 = Color3.fromRGB(20, 26, 40)
-banner.BackgroundTransparency = 0.1
-banner.Visible = false
-banner.Parent = gui
+banner.Position = UDim2.new(0.5, 0, 0, 138)
+	banner.AnchorPoint = Vector2.new(0.5, 0)
+	banner.BackgroundColor3 = Color3.fromRGB(20, 26, 40)
+	banner.BackgroundTransparency = 0.08
+	banner.ZIndex = 20
+	banner.Visible = false
+	banner.Parent = gui
 
 local corner = Instance.new("UICorner")
 corner.CornerRadius = UDim.new(0, 12)
@@ -63,6 +64,13 @@ label.Parent = banner
 -- 0 Place stone → 1 Complete lane → 2 Mine ore → 3 Craft gear → 4 Unlock ability → 5+ done
 local function refreshFtue()
 	local step = math.max(0, math.floor(tonumber(LocalPlayer:GetAttribute("FtueStep")) or 0))
+	-- Client-side catch-up while server reconcile/sync catches soft-launch out-of-order craft
+	if step < 4 and LocalPlayer:GetAttribute("Equip_AnvilDumbbells") == true then
+		step = 4
+	end
+	if step < 5 and LocalPlayer:GetAttribute("Ability_HeavyPush") == true then
+		step = 5
+	end
 	if step == 0 then
 		banner.Visible = true
 		label.Text = if TOUCH_ONLY
@@ -90,4 +98,6 @@ local function refreshFtue()
 end
 
 LocalPlayer:GetAttributeChangedSignal("FtueStep"):Connect(refreshFtue)
+LocalPlayer:GetAttributeChangedSignal("Equip_AnvilDumbbells"):Connect(refreshFtue)
+LocalPlayer:GetAttributeChangedSignal("Ability_HeavyPush"):Connect(refreshFtue)
 refreshFtue()

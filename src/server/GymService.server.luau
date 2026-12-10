@@ -156,6 +156,8 @@ craftFunc.OnServerInvoke = function(player: Player, equipName: any): (boolean, s
 	end
 
 	if ownsEquipment(profile, equipName) then
+		-- Soft-launch / out-of-order craft can leave FtueStep behind; catch up on re-press.
+		DataManager.ReconcileFtueFromProgress(player)
 		return false, "You already forged " .. equipName .. "."
 	end
 
@@ -193,9 +195,10 @@ craftFunc.OnServerInvoke = function(player: Player, equipName: any): (boolean, s
 	end
 
 	DataManager.SetProfileBusy(player, false)
-	DataManager.SyncAttributes(player)
 	AnalyticsTracker.LogStep(player, 5, "Crafted_First_Equipment")
 	DataManager.AdvanceFtueStep(player, 4)
+	DataManager.ReconcileFtueFromProgress(player)
+	DataManager.SyncAttributes(player)
 
 	return true, "Forged " .. equipName .. "!"
 end

@@ -620,6 +620,55 @@ function DataManager.ApplyRustFromOffline(profile: any, elapsedSeconds: number):
 	return stacks
 end
 
+local function profileOwnsGymEquip(profile: any, equipName: string): boolean
+	if type(profile.OwnedEquipment) == "table" and profile.OwnedEquipment[equipName] == true then
+		return true
+	end
+	if type(profile.GymEquipment) == "table" then
+		if profile.GymEquipment[equipName] == true then
+			return true
+		end
+		for _, owned in ipairs(profile.GymEquipment) do
+			if owned == equipName then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+-- Catch-up FTUE when soft-launch / seeded ores let players craft before mining banner beats.
+function DataManager.ReconcileFtueFromProgress(player: Player)
+	local profile = profilesByUserId[player.UserId]
+	if not profile then
+		return
+	end
+	local step = math.max(0, math.floor(tonumber(profile.FtueStep) or 0))
+	local bumped = step
+
+	local ownsCraftedGear = false
+	for equipId, _ in pairs(GameConfig.GymEquipment) do
+		if type(equipId) == "string" and profileOwnsGymEquip(profile, equipId) then
+			ownsCraftedGear = true
+			break
+		end
+	end
+	-- Craft beat is step 4 (banner shows 5/5 train). Don't leave players stuck on 4/5 after forge.
+	if ownsCraftedGear and bumped < 4 then
+		bumped = 4
+	end
+
+	local abilities = if type(profile.UnlockedAbilities) == "table" then profile.UnlockedAbilities else nil
+	if abilities and abilities.HeavyPush == true and bumped < 5 then
+		bumped = 5
+	end
+
+	if bumped ~= step then
+		profile.FtueStep = bumped
+		player:SetAttribute("FtueStep", bumped)
+	end
+end
+
 function DataManager.AdvanceFtueStep(player: Player, targetStep: number)
 	local step = math.floor(tonumber(targetStep) or 0)
 	if step ~= step or step == math.huge or step < 0 then
@@ -630,13 +679,14 @@ function DataManager.AdvanceFtueStep(player: Player, targetStep: number)
 		return
 	end
 	local current = math.max(0, math.floor(tonumber(profile.FtueStep) or 0))
-	-- Strict +1 for early FTUE (blocks mining 0→3). Allow catch-up from step 3+ so
-	-- craft/train/ability unlocks aren't stuck if the player skipped a banner beat.
-	local canAdvance = step == current + 1 or (step > current and current >= 3 and step <= 5)
+	-- Strict +1 for early FTUE (blocks mining 0→3). Catch-up from step 2+ so soft-launch
+	-- craft after lane clear (before mine) can still reach the ability beat.
+	local canAdvance = step == current + 1 or (step > current and current >= 2 and step <= 5)
 	if canAdvance then
 		profile.FtueStep = step
 		player:SetAttribute("FtueStep", step)
 	end
+	DataManager.ReconcileFtueFromProgress(player)
 end
 
 function DataManager.RecordLaneOutcome(ownerUserId: number, didClear: boolean)
@@ -1449,6 +1499,7 @@ function DataManager.SyncAttributes(player: Player)
 	player:SetAttribute("MaxForgeSlots", tonumber(profile.MaxForgeSlots) or 2)
 	player:SetAttribute("PendingForgeSkips", math.max(0, math.floor(tonumber(profile.PendingForgeSkips) or 0)))
 
+	DataManager.ReconcileFtueFromProgress(player)
 	player:SetAttribute("FtueStep", math.max(0, math.floor(tonumber(profile.FtueStep) or 0)))
 	player:SetAttribute("FirstJoinAt", math.max(0, math.floor(tonumber(profile.FirstJoinAt) or 0)))
 	player:SetAttribute("LaneFails", math.max(0, math.floor(tonumber(profile.LaneFails) or 0)))

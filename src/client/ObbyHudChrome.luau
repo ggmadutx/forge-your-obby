@@ -23,6 +23,8 @@ local function createObbyHud(ctx: any): any
 	screenGui.ResetOnSpawn = false
 	screenGui.IgnoreGuiInset = true
 	screenGui.DisplayOrder = 20
+	-- Sibling: modal children aren't buried under a full-screen scrim (Global ZIndex bug)
+	screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	screenGui.Parent = playerGui
 	
 	-- Stacked top chrome (IgnoreGuiInset): sit below Roblox core buttons
@@ -32,9 +34,10 @@ local function createObbyHud(ctx: any): any
 	-- Mid-screen stack (shared with FtueGuide / Spectate / ServerShout): one band per job
 	local STACK_GUIDE_Y = HUD_BELOW_TOP + 4 -- FTUE / clutch spectate (~144)
 	local STACK_STATUS_Y = HUD_BELOW_TOP + 62 -- run timer / chaos / shout (~202)
-	local STACK_TOAST_Y = HUD_BELOW_TOP + 96 -- toast pool (~236)
-	local STACK_PROMO_Y = HUD_BELOW_TOP + 214 -- weekly gift / soft-launch publish (~354)
-	local STACK_OFFLINE_Y = HUD_BELOW_TOP + 270 -- welcome-back / rust (~410)
+	-- Keep toasts below FTUE + status so gym billboards + ability hints don't crush together
+	local STACK_TOAST_Y = HUD_BELOW_TOP + 118 -- toast pool (~258)
+	local STACK_PROMO_Y = HUD_BELOW_TOP + 232 -- weekly gift / soft-launch publish (~372)
+	local STACK_OFFLINE_Y = HUD_BELOW_TOP + 288 -- welcome-back / rust (~428)
 	
 	local function styleCard(frame: GuiObject, strokeColor: Color3, radius: number?)
 		frame.BackgroundColor3 = Color3.fromRGB(16, 20, 28)

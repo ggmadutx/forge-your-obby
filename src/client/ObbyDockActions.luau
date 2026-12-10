@@ -481,24 +481,30 @@ local function wireObbySmartDock(ctx: any, W: any): any
 	shopScrim.Name = "ForgeShopScrim"
 	shopScrim.Size = UDim2.fromScale(1, 1)
 	shopScrim.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
-	shopScrim.BackgroundTransparency = 0.45
+	shopScrim.BackgroundTransparency = 0.35
 	shopScrim.BorderSizePixel = 0
 	shopScrim.Text = ""
 	shopScrim.AutoButtonColor = false
 	shopScrim.Visible = false
-	shopScrim.ZIndex = 8
+	shopScrim.ZIndex = 50
 	shopScrim.Modal = false
 	shopScrim.Parent = W.screenGui
 	
 	local shopModal = Instance.new("Frame")
 	shopModal.Name = "ForgeShopModal"
-	shopModal.Size = UDim2.fromOffset(680, 390)
-	shopModal.Position = UDim2.new(0.5, -340, 0.5, -195)
+	shopModal.Size = UDim2.fromOffset(680, 420)
+	shopModal.Position = UDim2.new(0.5, -340, 0.5, -210)
 	W.styleCard(shopModal, Color3.fromRGB(255, 200, 65), 12)
+	shopModal.BackgroundColor3 = Color3.fromRGB(22, 28, 40)
+	shopModal.BackgroundTransparency = 0.02
 	shopModal.Visible = false
 	shopModal.Active = true
-	shopModal.ZIndex = 10
+	shopModal.ZIndex = 51
 	shopModal.Parent = W.screenGui
+
+	local function raiseShopChild(gui: GuiObject)
+		gui.ZIndex = 52
+	end
 	
 	local shopHeader = Instance.new("TextLabel")
 	shopHeader.Size = UDim2.new(1, -24, 0, 32)
@@ -509,9 +515,11 @@ local function wireObbySmartDock(ctx: any, W: any): any
 	shopHeader.TextColor3 = Color3.fromRGB(255, 215, 70)
 	shopHeader.TextXAlignment = Enum.TextXAlignment.Left
 	shopHeader.Text = "FORGE UPGRADES, 5-MIN MERCHANT, TRAILS & REBIRTH"
+	shopHeader.ZIndex = 52
 	shopHeader.Parent = shopModal
 	
-	local closeShopBtn = W.makeActionBtn(shopModal, UDim2.fromOffset(if W.IS_TOUCH then 88 else 70, if W.IS_TOUCH then 44 else 26), UDim2.new(1, if W.IS_TOUCH then -100 else -82, 0, 10), W.keyLabel("B", "CLOSE"), Color3.fromRGB(130, 48, 48))
+	local closeShopBtn = W.makeActionBtn(shopModal, UDim2.fromOffset(if W.IS_TOUCH then 88 else 70, if W.IS_TOUCH then 44 else 26), UDim2.new(1, if W.IS_TOUCH then -100 else -82, 0, 10), W.keyLabel("B", "CLOSE"), Color3.fromRGB(160, 55, 55), Color3.fromRGB(255, 240, 240))
+	raiseShopChild(closeShopBtn)
 	closeShopBtn.MouseButton1Click:Connect(function()
 		W.setTrophyShopOpen(false)
 	end)
@@ -522,18 +530,25 @@ local function wireObbySmartDock(ctx: any, W: any): any
 		W.setTrophyShopOpen(not shopModal.Visible)
 	end)
 	
-	-- Left Column: Permanent Trophy Upgrades + Rebirth
-	local upgPickaxeBtn = W.makeActionBtn(shopModal, UDim2.fromOffset(310, 34), UDim2.fromOffset(14, 48), "Upgrade Pickaxe", Color3.fromRGB(45, 58, 82))
-	local upgGymBtn = W.makeActionBtn(shopModal, UDim2.fromOffset(310, 34), UDim2.fromOffset(14, 88), "Upgrade Gym Amplifier", Color3.fromRGB(45, 58, 82))
-	local upgCapBtn = W.makeActionBtn(shopModal, UDim2.fromOffset(310, 34), UDim2.fromOffset(14, 128), "Upgrade Architect Max Pieces", Color3.fromRGB(45, 58, 82))
+	-- Left Column: Permanent Trophy Upgrades + Rebirth (brighter than modal so labels read)
+	local shopBtnBg = Color3.fromRGB(58, 78, 112)
+	local shopBtnText = Color3.fromRGB(245, 250, 255)
+	local upgPickaxeBtn = W.makeActionBtn(shopModal, UDim2.fromOffset(310, 34), UDim2.fromOffset(14, 48), "Upgrade Pickaxe", shopBtnBg, shopBtnText)
+	local upgGymBtn = W.makeActionBtn(shopModal, UDim2.fromOffset(310, 34), UDim2.fromOffset(14, 88), "Upgrade Gym Amplifier", shopBtnBg, shopBtnText)
+	local upgCapBtn = W.makeActionBtn(shopModal, UDim2.fromOffset(310, 34), UDim2.fromOffset(14, 128), "Upgrade Architect Max Pieces", shopBtnBg, shopBtnText)
+	raiseShopChild(upgPickaxeBtn)
+	raiseShopChild(upgGymBtn)
+	raiseShopChild(upgCapBtn)
 	local rebirthReq = math.max(1, math.floor(tonumber(GameConfig.Rebirth.RequiredTotalStats) or 180))
 	local rebirthBtn = W.makeActionBtn(
 		shopModal,
 		UDim2.fromOffset(310, 38),
 		UDim2.fromOffset(14, 170),
 		("REBIRTH (Req: %d Total Stats)"):format(rebirthReq),
-		Color3.fromRGB(145, 65, 195)
+		Color3.fromRGB(145, 65, 195),
+		Color3.fromRGB(250, 240, 255)
 	)
+	raiseShopChild(rebirthBtn)
 	
 	upgPickaxeBtn.MouseButton1Click:Connect(function()
 		local ok, msg = W.buyUpgradeFunc:InvokeServer("PickaxeTier")
@@ -553,9 +568,12 @@ local function wireObbySmartDock(ctx: any, W: any): any
 	end)
 	
 	-- Trails Row
-	local trailEmberBtn = W.makeActionBtn(shopModal, UDim2.fromOffset(100, 32), UDim2.fromOffset(14, 220), "Ember (5 T)", Color3.fromRGB(120, 58, 35))
-	local trailBlueBtn = W.makeActionBtn(shopModal, UDim2.fromOffset(100, 32), UDim2.fromOffset(119, 220), "Cyber (12 T)", Color3.fromRGB(35, 85, 125))
-	local trailGoldBtn = W.makeActionBtn(shopModal, UDim2.fromOffset(100, 32), UDim2.fromOffset(224, 220), "Gold (30 T)", Color3.fromRGB(125, 102, 32))
+	local trailEmberBtn = W.makeActionBtn(shopModal, UDim2.fromOffset(100, 32), UDim2.fromOffset(14, 220), "Ember (5 T)", Color3.fromRGB(160, 78, 42), shopBtnText)
+	local trailBlueBtn = W.makeActionBtn(shopModal, UDim2.fromOffset(100, 32), UDim2.fromOffset(119, 220), "Cyber (12 T)", Color3.fromRGB(42, 110, 160), shopBtnText)
+	local trailGoldBtn = W.makeActionBtn(shopModal, UDim2.fromOffset(100, 32), UDim2.fromOffset(224, 220), "Gold (30 T)", Color3.fromRGB(160, 130, 40), shopBtnText)
+	raiseShopChild(trailEmberBtn)
+	raiseShopChild(trailBlueBtn)
+	raiseShopChild(trailGoldBtn)
 	
 	trailEmberBtn.MouseButton1Click:Connect(function()
 		local ok, msg = W.equipTrailFunc:InvokeServer("Ember")
@@ -573,9 +591,12 @@ local function wireObbySmartDock(ctx: any, W: any): any
 	-- Gift Blueprint picker (cycle target + owned blueprint, then send)
 	local giftTargetIdx = 1
 	local giftPieceIdx = 1
-	local giftTargetBtn = W.makeActionBtn(shopModal, UDim2.fromOffset(150, 30), UDim2.fromOffset(14, 264), "Target: —", Color3.fromRGB(42, 68, 58))
-	local giftPieceBtn = W.makeActionBtn(shopModal, UDim2.fromOffset(150, 30), UDim2.fromOffset(174, 264), "Piece: —", Color3.fromRGB(42, 68, 58))
-	local giftSendBtn = W.makeActionBtn(shopModal, UDim2.fromOffset(310, 30), UDim2.fromOffset(14, 298), "Send Gift Blueprint", Color3.fromRGB(48, 110, 85))
+	local giftTargetBtn = W.makeActionBtn(shopModal, UDim2.fromOffset(150, 30), UDim2.fromOffset(14, 264), "Target: —", Color3.fromRGB(48, 95, 78), shopBtnText)
+	local giftPieceBtn = W.makeActionBtn(shopModal, UDim2.fromOffset(150, 30), UDim2.fromOffset(174, 264), "Piece: —", Color3.fromRGB(48, 95, 78), shopBtnText)
+	local giftSendBtn = W.makeActionBtn(shopModal, UDim2.fromOffset(310, 30), UDim2.fromOffset(14, 298), "Send Gift Blueprint", Color3.fromRGB(55, 140, 100), shopBtnText)
+	raiseShopChild(giftTargetBtn)
+	raiseShopChild(giftPieceBtn)
+	raiseShopChild(giftSendBtn)
 	
 	local function listGiftTargets(): { Player }
 		local list: { Player } = {}
@@ -699,12 +720,26 @@ local function wireObbySmartDock(ctx: any, W: any): any
 	merchantHeader.TextSize = 12
 	merchantHeader.TextColor3 = Color3.fromRGB(115, 225, 255)
 	merchantHeader.TextXAlignment = Enum.TextXAlignment.Left
+	merchantHeader.ZIndex = 52
 	merchantHeader.Parent = shopModal
 	
 	local merchBtns: { TextButton } = {}
 	for idx = 1, 3 do
-		local mBtn = W.makeActionBtn(shopModal, UDim2.fromOffset(326, 42), UDim2.fromOffset(340, 76 + (idx - 1) * 50), "Merchant Slot " .. idx, Color3.fromRGB(38, 52, 72))
+		local mBtn = W.makeActionBtn(
+			shopModal,
+			UDim2.fromOffset(326, 42),
+			UDim2.fromOffset(340, 76 + (idx - 1) * 50),
+			"Merchant Slot " .. idx,
+			shopBtnBg,
+			shopBtnText
+		)
+		raiseShopChild(mBtn)
 		table.insert(merchBtns, mBtn)
+	end
+	for _, child in ipairs(shopModal:GetDescendants()) do
+		if child:IsA("GuiObject") then
+			child.ZIndex = math.max(child.ZIndex, 52)
+		end
 	end
 	
 	local activeMerchIds: { string } = {}
@@ -747,8 +782,8 @@ local function wireObbySmartDock(ctx: any, W: any): any
 					merchBtns[idx].TextColor3 = Color3.fromRGB(255, 220, 120)
 				else
 					merchBtns[idx].Text = ("%s — %d Trophies (Stock: %d)"):format(item.Label, item.TrophyCost, item.BaseStock)
-					merchBtns[idx].BackgroundColor3 = Color3.fromRGB(38, 52, 72)
-					merchBtns[idx].TextColor3 = Color3.fromRGB(235, 245, 255)
+					merchBtns[idx].BackgroundColor3 = shopBtnBg
+					merchBtns[idx].TextColor3 = shopBtnText
 				end
 			end
 		end
