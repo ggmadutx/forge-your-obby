@@ -292,7 +292,7 @@ local function createObbyHud(ctx: any): any
 	offlineTitle.TextSize = 14
 	offlineTitle.TextXAlignment = Enum.TextXAlignment.Left
 	offlineTitle.TextColor3 = Color3.fromRGB(255, 230, 120)
-	offlineTitle.Text = "WELCOME BACK"
+	offlineTitle.Text = "WHILE YOU WERE AWAY"
 	offlineTitle.Parent = offlineBanner
 	
 	local offlineText = Instance.new("TextLabel")
@@ -307,17 +307,41 @@ local function createObbyHud(ctx: any): any
 	offlineText.TextColor3 = Color3.fromRGB(245, 248, 255)
 	offlineText.Parent = offlineBanner
 	
-	local claimOfflineBtn = makeActionBtn(offlineBanner, UDim2.fromOffset(118, 44), UDim2.new(1, -128, 0.5, -22), "CLAIM", Color3.fromRGB(70, 200, 115), Color3.fromRGB(16, 24, 18))
+	local claimOfflineBtn = makeActionBtn(offlineBanner, UDim2.fromOffset(118, 44), UDim2.new(1, -128, 0, 10), "CLAIM", Color3.fromRGB(70, 200, 115), Color3.fromRGB(16, 24, 18))
+	local claimGiftOnAwayBtn = makeActionBtn(
+		offlineBanner,
+		UDim2.fromOffset(118, 36),
+		UDim2.new(1, -128, 1, -46),
+		"CLAIM GIFT",
+		Color3.fromRGB(70, 170, 220),
+		Color3.fromRGB(16, 24, 28)
+	)
+	claimGiftOnAwayBtn.Visible = false
 	claimOfflineBtn.MouseButton1Click:Connect(function()
 		local ok, msg = claimOfflineFunc:InvokeServer()
 		showToast(tostring(msg), if ok then Color3.fromRGB(255, 220, 80) else Color3.fromRGB(255, 120, 120))
 		if ok then
-			offlineBanner.Visible = false
 			-- Mutation claims also fire FirstLaneGrew / LaneGrewClaimed → teleport + juice
+			task.defer(function()
+				local refresh = (ctx :: any)._refreshWhileAway
+				if typeof(refresh) == "function" then
+					refresh()
+				end
+			end)
 		end
 	end)
+	claimGiftOnAwayBtn.MouseButton1Click:Connect(function()
+		local ok, msg = claimWeeklyGiftFunc:InvokeServer()
+		showToast(tostring(msg), if ok then Color3.fromRGB(120, 230, 255) else Color3.fromRGB(255, 120, 120))
+		task.defer(function()
+			local refresh = (ctx :: any)._refreshWhileAway
+			if typeof(refresh) == "function" then
+				refresh()
+			end
+		end)
+	end)
 	
-	-- Warm-up rust: temporary sluggish mine/train after long absence (stats never deleted)
+	-- Legacy rust banner kept hidden — Phase 4 folds rust into WHILE YOU WERE AWAY
 	local rustBanner = Instance.new("Frame")
 	rustBanner.Name = "RustWarmupBanner"
 	rustBanner.Size = UDim2.fromOffset(500, 56)
@@ -338,29 +362,99 @@ local function createObbyHud(ctx: any): any
 	rustText.Text = ""
 	rustText.Parent = rustBanner
 	
-	local function refreshRustBanner()
+	local function refreshWhileAway()
+		local pendingT = math.max(0, math.floor(tonumber(player:GetAttribute("PendingOfflineTrophies")) or 0))
+		local pendingI = math.max(0, math.floor(tonumber(player:GetAttribute("PendingOfflineIron")) or 0))
+		local pendingR = math.max(0, math.floor(tonumber(player:GetAttribute("PendingOfflineRuns")) or 0))
+		local pendingM = math.max(0, math.floor(tonumber(player:GetAttribute("PendingOfflineMutations")) or 0))
 		local stacks = math.max(0, math.floor(tonumber(player:GetAttribute("RustStacks")) or 0))
 		local repsLeft = math.max(0, math.floor(tonumber(player:GetAttribute("RustRepsLeft")) or 0))
-		if stacks <= 0 then
-			rustBanner.Visible = false
+		local giftUp = player:GetAttribute("WeeklyGiftAvailable") == true
+		local giftLabel = tostring(player:GetAttribute("WeeklyGiftLabel") or "Weekly Gift")
+		local hasOffline = pendingT > 0
+		local hasRust = stacks > 0
+		local hasAny = hasOffline or hasRust or giftUp
+
+		rustBanner.Visible = false
+		if not hasAny then
+			offlineBanner.Visible = false
+			claimGiftOnAwayBtn.Visible = false
 			return
 		end
-		-- Sit under offline banner when both show
-		local offlineUp = offlineBanner.Visible
-		rustBanner.Position = UDim2.new(0.5, -250, 0, if offlineUp then STACK_OFFLINE_Y + 82 else STACK_OFFLINE_Y)
-		rustText.Text = ("You're rusty (x%d) — mining hits softer until you warm up.\nTrain %d gym rep%s or clear your own lane to shake it off."):format(
-			stacks,
-			math.max(1, repsLeft),
-			if repsLeft == 1 then "" else "s"
-		)
-		rustBanner.Visible = true
+
+		local lines: { string } = {}
+		if hasOffline then
+			if pendingM > 0 then
+				table.insert(
+					lines,
+					("%d pieces mutated · visitors left +%d Trophies & +%d Iron (%d runs)"):format(
+						pendingM,
+						pendingT,
+						pendingI,
+						pendingR
+					)
+				)
+			else
+				table.insert(
+					lines,
+					("Visitors left +%d Trophies & +%d Iron (%d runs)"):format(pendingT, pendingI, pendingR)
+				)
+			end
+		end
+		if hasRust then
+			table.insert(
+				lines,
+				("Rust x%d — train %d gym rep%s or clear your lane"):format(
+					stacks,
+					math.max(1, repsLeft),
+					if repsLeft == 1 then "" else "s"
+				)
+			)
+		end
+		if giftUp then
+			table.insert(lines, ("Gift ready: %s"):format(giftLabel))
+		end
+
+		offlineTitle.Text = "WHILE YOU WERE AWAY"
+		offlineTitle.TextColor3 = if pendingM > 0
+			then Color3.fromRGB(230, 180, 255)
+			elseif hasRust and not hasOffline then Color3.fromRGB(255, 220, 170)
+			else Color3.fromRGB(255, 230, 120)
+		offlineText.Text = table.concat(lines, "\n")
+		local lineCount = math.max(1, #lines)
+		local bannerH = math.clamp(56 + lineCount * 18, 72, 120)
+		offlineBanner.Size = UDim2.fromOffset(520, bannerH)
+		offlineBanner.Position = UDim2.new(0.5, -260, 0, STACK_OFFLINE_Y)
+		local stroke = offlineBanner:FindFirstChildOfClass("UIStroke")
+		if stroke then
+			stroke.Color = if pendingM > 0 then Color3.fromRGB(195, 120, 255) else Color3.fromRGB(255, 215, 70)
+			stroke.Thickness = if pendingM > 0 then 2.5 else 2
+		end
+		claimOfflineBtn.Visible = hasOffline
+		claimOfflineBtn.Text = if pendingM > 0 then "CLAIM & SEE" else "CLAIM"
+		claimOfflineBtn.Position = if giftUp
+			then UDim2.new(1, -128, 0, 8)
+			else UDim2.new(1, -128, 0.5, -22)
+		claimGiftOnAwayBtn.Visible = giftUp
+		claimGiftOnAwayBtn.Position = if hasOffline
+			then UDim2.new(1, -128, 1, -46)
+			else UDim2.new(1, -128, 0.5, -18)
+		offlineBanner.Visible = true
+	end
+	;(ctx :: any)._refreshWhileAway = refreshWhileAway
+
+	local function refreshRustBanner()
+		refreshWhileAway()
 	end
 	
-	player:GetAttributeChangedSignal("RustStacks"):Connect(refreshRustBanner)
-	player:GetAttributeChangedSignal("RustRepsLeft"):Connect(refreshRustBanner)
+	player:GetAttributeChangedSignal("RustStacks"):Connect(refreshWhileAway)
+	player:GetAttributeChangedSignal("RustRepsLeft"):Connect(refreshWhileAway)
 	player:GetAttributeChangedSignal("PendingOfflineTrophies"):Connect(function()
-		task.defer(refreshRustBanner)
+		task.defer(refreshWhileAway)
 	end)
+	player:GetAttributeChangedSignal("PendingOfflineIron"):Connect(refreshWhileAway)
+	player:GetAttributeChangedSignal("PendingOfflineRuns"):Connect(refreshWhileAway)
+	player:GetAttributeChangedSignal("PendingOfflineMutations"):Connect(refreshWhileAway)
 	
 	-- Soft-launch: Studio-only style publish reminder when catalog Ids are still placeholders
 	local publishBanner = Instance.new("Frame")
@@ -394,7 +488,7 @@ local function createObbyHud(ctx: any): any
 	refreshPublishBanner()
 	ReplicatedStorage:GetAttributeChangedSignal("SoftLaunchMissingProducts"):Connect(refreshPublishBanner)
 	
-	-- Saturday Update Gift banner (once / UTC week)
+	-- Saturday gift folds into WHILE YOU WERE AWAY (Phase 4) — keep stub for Hud exports
 	local weeklyGiftBanner = Instance.new("Frame")
 	weeklyGiftBanner.Name = "WeeklyUpdateGiftBanner"
 	weeklyGiftBanner.Size = UDim2.fromOffset(460, 48)
@@ -426,16 +520,13 @@ local function createObbyHud(ctx: any): any
 	claimWeeklyGiftBtn.MouseButton1Click:Connect(function()
 		local ok, msg = claimWeeklyGiftFunc:InvokeServer()
 		showToast(tostring(msg), if ok then Color3.fromRGB(120, 230, 255) else Color3.fromRGB(255, 120, 120))
-		if ok then
-			weeklyGiftBanner.Visible = false
-		end
+		task.defer(refreshWhileAway)
 	end)
 	
 	local function refreshWeeklyGiftBanner()
-		local available = player:GetAttribute("WeeklyGiftAvailable") == true
-		local label = tostring(player:GetAttribute("WeeklyGiftLabel") or "Weekly Gift")
-		weeklyGiftText.Text = ("SATURDAY UPDATE GIFT — %s"):format(label)
-		weeklyGiftBanner.Visible = available
+		-- Phase 4: one while-away line — do not stack a second gift banner
+		weeklyGiftBanner.Visible = false
+		refreshWhileAway()
 	end
 	refreshWeeklyGiftBanner()
 	player:GetAttributeChangedSignal("WeeklyGiftAvailable"):Connect(refreshWeeklyGiftBanner)
@@ -727,6 +818,7 @@ local function createObbyHud(ctx: any): any
 		rustBanner = rustBanner,
 		rustText = rustText,
 		refreshRustBanner = refreshRustBanner,
+		refreshWhileAway = refreshWhileAway,
 		publishBanner = publishBanner,
 		publishText = publishText,
 		refreshPublishBanner = refreshPublishBanner,

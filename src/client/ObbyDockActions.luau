@@ -121,9 +121,9 @@ local function wireObbySmartDock(ctx: any, W: any): any
 	ReplicatedStorage:GetAttributeChangedSignal("WeeklyFeaturedPiece"):Connect(refreshWeeklyPill)
 	
 	local ZONE_BANNER: { [string]: string } = {
-		Quarry = "EMBER QUARRY — Mine ores. Swing near glowing veins.",
-		Gym = "IRON FORGE GYM — Craft gear, then train reps here.",
-		Plaza = "OBBY LANE — Build pieces, run lanes, clear for trophies.",
+		Quarry = "QUARRY — mine Fe/Ti/Obs for gym + early pieces",
+		Gym = "GYM — craft, train, unlock abilities (not free at spawn)",
+		Plaza = "LANE — build what you earned, race visitors' courses",
 	}
 	local lastZoneBannerAt = 0
 	
@@ -175,6 +175,10 @@ local function wireObbySmartDock(ctx: any, W: any): any
 		end
 	
 		if announce == true and zone ~= prevZone then
+			-- Phase 4: zone swap peels the dock open so quarry/gym/lane actions are one tap away
+			if W.dockCollapsed == true and typeof(W.setDockCollapsed) == "function" then
+				W.setDockCollapsed(false)
+			end
 			local now = os.clock()
 			if (now - lastZoneBannerAt) >= 1.25 then
 				lastZoneBannerAt = now

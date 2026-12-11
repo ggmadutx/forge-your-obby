@@ -195,11 +195,8 @@ local trophyBadge = Hud.trophyBadge
 local verifiedBadge = Hud.verifiedBadge
 local subStatusPill = Hud.subStatusPill
 local showToast = Hud.showToast
-local offlineBanner = Hud.offlineBanner
-local offlineTitle = Hud.offlineTitle
-local offlineText = Hud.offlineText
-local claimOfflineBtn = Hud.claimOfflineBtn
 local refreshRustBanner = Hud.refreshRustBanner
+local refreshWhileAwayHud = Hud.refreshWhileAway
 local lastRunOwnerId = Hud.lastRunOwnerId
 local lastRunOwnerName = Hud.lastRunOwnerName
 local lastRunPb = Hud.lastRunPb
@@ -296,50 +293,12 @@ local function refreshUnifiedHud()
 		GameConfig.Rebirth.RequiredTotalStats
 	)
 
-	local pendingT = tonumber(player:GetAttribute("PendingOfflineTrophies")) or 0
-	local pendingI = tonumber(player:GetAttribute("PendingOfflineIron")) or 0
-	local pendingR = tonumber(player:GetAttribute("PendingOfflineRuns")) or 0
-	local pendingM = tonumber(player:GetAttribute("PendingOfflineMutations")) or 0
-	if pendingT > 0 then
-		if pendingM > 0 then
-			offlineBanner.Size = UDim2.fromOffset(520, 92)
-			offlineBanner.Position = UDim2.new(0.5, -260, 0, HUD_BELOW_TOP + 270)
-			local stroke = offlineBanner:FindFirstChildOfClass("UIStroke")
-			if stroke then
-				stroke.Color = Color3.fromRGB(195, 120, 255)
-				stroke.Thickness = 2.5
-			end
-			offlineTitle.Text = "OVERNIGHT: YOUR LANE MUTATED"
-			offlineTitle.TextColor3 = Color3.fromRGB(230, 180, 255)
-			offlineText.Text = ("%d pieces glowed up while you were gone.\nVisitors left +%d Trophies & +%d Iron (%d runs). Claim, then walk the glow!"):format(
-				pendingM,
-				pendingT,
-				pendingI,
-				pendingR
-			)
-			claimOfflineBtn.Text = "CLAIM & SEE"
-		else
-			offlineBanner.Size = UDim2.fromOffset(500, 76)
-			offlineBanner.Position = UDim2.new(0.5, -250, 0, HUD_BELOW_TOP + 270)
-			local stroke = offlineBanner:FindFirstChildOfClass("UIStroke")
-			if stroke then
-				stroke.Color = Color3.fromRGB(255, 215, 70)
-				stroke.Thickness = 2
-			end
-			offlineTitle.Text = "OVERNIGHT REWARDS"
-			offlineTitle.TextColor3 = Color3.fromRGB(255, 230, 120)
-			offlineText.Text = ("While you were away, visitors left +%d Trophies & +%d Iron (%d runs)."):format(
-				pendingT,
-				pendingI,
-				pendingR
-			)
-			claimOfflineBtn.Text = "CLAIM"
-		end
-		offlineBanner.Visible = true
+	-- Phase 4: offline + rust + weekly gift share one WHILE YOU WERE AWAY line
+	if typeof(refreshWhileAwayHud) == "function" then
+		refreshWhileAwayHud()
 	else
-		offlineBanner.Visible = false
+		refreshRustBanner()
 	end
-	refreshRustBanner()
 end
 
 for _, attr in ipairs({
@@ -499,6 +458,48 @@ end
 -- Procedural R15 poses by default; live AbilityAnims rbxassetid:// overrides when set
 local function playAbilityAnim(abilityName: string)
 	AbilityPoseAnimator.Play(abilityName)
+end
+
+-- Phase 4: first unlock juice (pose + VFX) — abilities stay gym-earned, never free at spawn
+local ABILITY_JUICE: { [string]: string } = {
+	HeavyPush = "AbilityPush",
+	HighJump = "AbilityJump",
+	AirDash = "AbilityDash",
+	Brace = "AbilityBrace",
+	GroundPound = "AbilityPound",
+	WallCling = "AbilityCling",
+	IceGrip = "AbilityIceGrip",
+	SecondWind = "AbilitySecondWind",
+}
+local knownAbilityUnlock: { [string]: boolean } = {}
+for abilityName, _ in pairs(ABILITY_JUICE) do
+	knownAbilityUnlock[abilityName] = player:GetAttribute("Ability_" .. abilityName) == true
+end
+local function celebrateAbilityUnlock(abilityName: string)
+	if knownAbilityUnlock[abilityName] then
+		return
+	end
+	if player:GetAttribute("Ability_" .. abilityName) ~= true then
+		return
+	end
+	knownAbilityUnlock[abilityName] = true
+	-- Pose + VFX only here; GymClient owns the unlock toast + earned-placeable line
+	local poseId = if abilityName == "IceGrip"
+		then "HighJump"
+		elseif abilityName == "SecondWind" then "AirDash"
+		else abilityName
+	playAbilityAnim(poseId)
+	local juiceKind = ABILITY_JUICE[abilityName]
+	if juiceBus and juiceKind then
+		juiceBus:Fire(juiceKind)
+	end
+end
+for abilityName, _ in pairs(ABILITY_JUICE) do
+	player:GetAttributeChangedSignal("Ability_" .. abilityName):Connect(function()
+		if player:GetAttribute("Ability_" .. abilityName) == true then
+			celebrateAbilityUnlock(abilityName)
+		end
+	end)
 end
 
 local function triggerHighJump()

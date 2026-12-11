@@ -216,6 +216,7 @@ GameConfig.GymTraining = {
 	Tier 2 — Brace / IceGrip / GroundPound (mid pieces + Core gym)
 	Tier 3 — WallCling / SecondWind (mastery + post-rebirth Cardio)
 	Forge Pulse intentionally omitted (overlaps HeavyPush).
+	Phase 4: never grant AirDash (or any ability) free at spawn — gym unlock only.
 ]]
 GameConfig.Abilities = {
 	HeavyPush = {

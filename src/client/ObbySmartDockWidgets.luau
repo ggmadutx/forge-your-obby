@@ -60,8 +60,9 @@ local function createObbySmartDockWidgets(ctx: any): any
 	
 	local dock = Instance.new("Frame")
 	dock.Name = "BottomActionDock"
-	local dockRowH = if IS_TOUCH then 50 else 42
-	local dockChromeH = if IS_TOUCH then 36 else 28
+	-- Phase 4: chrome tall enough for ≥44px tabs; row tall enough for ≥44px actions
+	local dockRowH = if IS_TOUCH then math.max(52, TOUCH_MIN_PX + 8) else 42
+	local dockChromeH = if IS_TOUCH then math.max(48, TOUCH_MIN_PX + 4) else 28
 	local dockActiveH = dockChromeH + dockRowH + 6
 	local dockBottomPad = if IS_TOUCH then MOBILE_CONTROL_CLEARANCE else 14
 	local function dockBottomOffset(height: number): number
@@ -415,7 +416,8 @@ local function createObbySmartDockWidgets(ctx: any): any
 	for _, info in ipairs(ADVANCED_BUILD) do
 		local btn = Instance.new("TextButton")
 		btn.Name = "Adv_" .. info.Id
-		btn.Size = UDim2.fromOffset(if IS_TOUCH then 88 else 78, if IS_TOUCH then 40 else 32)
+		-- Phase 4: keep advanced piece chips ≥44px on touch
+		btn.Size = UDim2.fromOffset(if IS_TOUCH then 96 else 78, if IS_TOUCH then math.max(44, TOUCH_MIN_PX) else 32)
 		btn.BackgroundColor3 = info.Color
 		btn.Font = Enum.Font.GothamBold
 		btn.TextSize = if IS_TOUCH then 11 else 10

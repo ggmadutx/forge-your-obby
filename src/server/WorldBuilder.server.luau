@@ -964,7 +964,15 @@ local function buildWorldZones()
 
 	local towerBase = CFrame.new(0, 0, -56)
 	makePart(tower, "TrialBasePad", Vector3.new(24, 1.5, 24), towerBase * CFrame.new(0, 0.4, 0), Color3.fromRGB(42, 46, 66), Enum.Material.Slate)
-	makeSign(tower, "TrialSign", towerBase.Position + Vector3.new(0, 6, 10), "ARCHITECT'S TRIAL", "No Checkpoints • Unbuyable Mastery Rewards", Color3.fromRGB(255, 86, 128))
+	-- Phase 4: leave climb geometry alone until wipe-rate data says it's too easy
+	makeSign(
+		tower,
+		"TrialSign",
+		towerBase.Position + Vector3.new(0, 6, 10),
+		"ARCHITECT'S TRIAL",
+		"Expect wipes • No checkpoints • Mastery only",
+		Color3.fromRGB(255, 86, 128)
+	)
 
 	for stage = 1, 10 do
 		local angle = math.rad(stage * 32)
