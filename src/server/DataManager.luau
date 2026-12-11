@@ -79,6 +79,8 @@ local function createDefaultProfile()
 		LaneClears = 0,
 		-- Sprint 03: real-guest competitive stats (revision-scoped + lifetime); NPC excluded
 		CompetitiveMeta = nil,
+		-- Sprint 04: architect rank + weekly objectives (no currency rewards)
+		RetentionMeta = nil,
 		StarterLaneSeeded = false,
 		StarterPackClaimed = false,
 		-- Paid chaos windows awaiting TriggerChaosBindable (survives ProcessReceipt grant)
@@ -353,6 +355,12 @@ local function hydrateProfile(raw: any)
 	do
 		local CourseCompetition = require(ReplicatedStorage.Shared.CourseCompetition)
 		profile.CompetitiveMeta = CourseCompetition.HydrateMeta(profile.CompetitiveMeta)
+	end
+	do
+		local ArchitectRecognition = require(ReplicatedStorage.Shared.ArchitectRecognition)
+		profile.RetentionMeta = ArchitectRecognition.HydrateRetentionMeta(profile.RetentionMeta)
+		local weekIndex = if type(GameConfig.GetUtcWeekIndex) == "function" then GameConfig.GetUtcWeekIndex() else math.floor(os.time() / (86400 * 7))
+		ArchitectRecognition.EnsureWeeklyWeek(profile.RetentionMeta, weekIndex)
 	end
 	profile.StarterLaneSeeded = profile.StarterLaneSeeded == true
 	profile.StarterPackClaimed = profile.StarterPackClaimed == true
@@ -817,6 +825,7 @@ function DataManager.RecordGuestCompetitive(ownerPlayer: Player, kind: string, r
 	meta.DifficultyClass = class
 	meta.DifficultySource = source
 	syncCompetitiveAttributes(ownerPlayer, profile)
+	DataManager.EvaluateArchitectRecognition(ownerPlayer)
 	return true
 end
 
@@ -849,6 +858,134 @@ function DataManager.OnCourseRevisionBumped(player: Player, newRev: number)
 	profile.CompetitiveMeta = meta
 	CourseCompetition.ResetRevisionStats(meta, newRev, profile.ObbySegments)
 	syncCompetitiveAttributes(player, profile)
+	-- Lifetime recognition is NOT reset on revision (rank never decreases)
+	DataManager.EvaluateArchitectRecognition(player)
+end
+
+local function syncRetentionAttributes(player: Player, profile: any)
+	local ArchitectRecognition = require(ReplicatedStorage.Shared.ArchitectRecognition)
+	local retention = ArchitectRecognition.HydrateRetentionMeta(profile.RetentionMeta)
+	profile.RetentionMeta = retention
+	local weekIndex = if type(GameConfig.GetUtcWeekIndex) == "function" then GameConfig.GetUtcWeekIndex() else math.floor(os.time() / (86400 * 7))
+	ArchitectRecognition.EnsureWeeklyWeek(retention, weekIndex)
+	local rank = tostring(retention.ArchitectRank or "Apprentice")
+	player:SetAttribute("ArchitectRank", rank)
+	player:SetAttribute("ArchitectTitle", ArchitectRecognition.RankLabel(rank))
+	local done, total = ArchitectRecognition.WeeklyProgress(retention)
+	player:SetAttribute("WeeklyObjDone", done)
+	player:SetAttribute("WeeklyObjTotal", total)
+	player:SetAttribute("WeeklyObjLine", string.sub(ArchitectRecognition.WeeklySummaryLine(retention), 1, 140))
+	player:SetAttribute("RustFeatureEnabled", (type(GameConfig.Rust) == "table" and GameConfig.Rust.Enabled == true))
+end
+
+function DataManager.EvaluateArchitectRecognition(player: Player): (boolean, string?)
+	local profile = profilesByUserId[player.UserId]
+	if not profile then
+		return false, nil
+	end
+	local ArchitectRecognition = require(ReplicatedStorage.Shared.ArchitectRecognition)
+	local CourseCompetition = require(ReplicatedStorage.Shared.CourseCompetition)
+	local retention = ArchitectRecognition.HydrateRetentionMeta(profile.RetentionMeta)
+	profile.RetentionMeta = retention
+	local comp = CourseCompetition.HydrateMeta(profile.CompetitiveMeta)
+	profile.CompetitiveMeta = comp
+	local moments = if type(GameConfig.FirstMoments) == "table" then GameConfig.FirstMoments else nil
+	local starterN = math.max(1, math.floor(tonumber(moments and moments.StarterLaneStoneCount) or 3))
+	local segments = if type(profile.ObbySegments) == "table" then profile.ObbySegments else {}
+	local evidence = {
+		FtueStep = math.max(0, math.floor(tonumber(profile.FtueStep) or 0)),
+		HasManualPiece = ArchitectRecognition.SegmentsHaveManual(segments, starterN),
+		CourseVerified = profile.CourseVerified == true,
+		HasHeavyPushGate = ArchitectRecognition.SegmentsHaveHeavyPushGate(segments),
+		UniquePieceTypes = ArchitectRecognition.CountUniquePieceTypes(segments),
+		CompLifeAttempts = comp.LifetimeAttempts,
+		CompLifeClears = comp.LifetimeClears,
+		CompLifeWipes = comp.LifetimeWipes,
+		GuestCompletions = math.max(0, math.floor(tonumber(profile.GuestCompletions) or 0)),
+		HasVerifiedBestTime = tonumber(profile.VerifiedBestTime) ~= nil and (tonumber(profile.VerifiedBestTime) or 0) > 0,
+		Rebirths = math.max(0, math.floor(tonumber(profile.Rebirths) or 0)),
+	}
+	local computed = ArchitectRecognition.EvaluateRank(evidence)
+	local prev = tostring(retention.ArchitectRank or "Apprentice")
+	local nextRank = ArchitectRecognition.MaxRank(prev, computed)
+	local upgraded = ArchitectRecognition.RankIndex(nextRank) > ArchitectRecognition.RankIndex(prev)
+	retention.ArchitectRank = nextRank
+	syncRetentionAttributes(player, profile)
+	if upgraded then
+		return true, nextRank
+	end
+	return false, nextRank
+end
+
+-- Weekly objective marks (idempotent; week boundary via EnsureWeeklyWeek)
+function DataManager.MarkWeeklyObjective(player: Player, key: string, pieceType: string?): boolean
+	local profile = profilesByUserId[player.UserId]
+	if not profile then
+		return false
+	end
+	local weeklyCfg = if type(GameConfig.WeeklyArchitectObjectives) == "table" then GameConfig.WeeklyArchitectObjectives else nil
+	if weeklyCfg and weeklyCfg.Enabled == false then
+		return false
+	end
+	local ArchitectRecognition = require(ReplicatedStorage.Shared.ArchitectRecognition)
+	local retention = ArchitectRecognition.HydrateRetentionMeta(profile.RetentionMeta)
+	profile.RetentionMeta = retention
+	local weekIndex = if type(GameConfig.GetUtcWeekIndex) == "function" then GameConfig.GetUtcWeekIndex() else math.floor(os.time() / (86400 * 7))
+	ArchitectRecognition.EnsureWeeklyWeek(retention, weekIndex)
+	local w = retention.Weekly
+	local changed = false
+	if key == "PlaceVerify" and not w.PlaceVerify and profile.CourseVerified == true then
+		w.PlaceVerify = true
+		changed = true
+	elseif key == "GuestClearOther" and not w.GuestClearOther then
+		w.GuestClearOther = true
+		changed = true
+	elseif key == "EditAfterGuest" and not w.EditAfterGuest then
+		w.EditAfterGuest = true
+		changed = true
+	elseif key == "PersonalBest" and not w.PersonalBest then
+		w.PersonalBest = true
+		changed = true
+	elseif key == "ShowcaseOrMastery" and not w.ShowcaseOrMastery then
+		w.ShowcaseOrMastery = true
+		changed = true
+	elseif key == "Variety" and type(pieceType) == "string" and pieceType ~= "" then
+		if type(w.VarietyTypes) ~= "table" then
+			w.VarietyTypes = {}
+		end
+		local resolved = if type(GameConfig.ResolveObstacleId) == "function"
+			then (GameConfig.ResolveObstacleId(pieceType) or pieceType)
+			else pieceType
+		if w.VarietyTypes[resolved] ~= true then
+			local n = 0
+			for _, v in pairs(w.VarietyTypes) do
+				if v == true then
+					n += 1
+				end
+			end
+			if n < 12 then
+				w.VarietyTypes[resolved] = true
+				changed = true
+			end
+		end
+	end
+	if changed then
+		syncRetentionAttributes(player, profile)
+		-- Bounded custom: objective key ordinal only (no free-form strings / user ids)
+		local keyOrdinal = if key == "PlaceVerify" then 1
+			elseif key == "GuestClearOther" then 2
+			elseif key == "EditAfterGuest" then 3
+			elseif key == "PersonalBest" then 4
+			elseif key == "Variety" then 5
+			elseif key == "ShowcaseOrMastery" then 6
+			else 0
+		local done, total = ArchitectRecognition.WeeklyProgress(retention)
+		AnalyticsTracker.LogCustom(player, "WeeklyObjProgress", keyOrdinal, "weekly_obj_" .. tostring(weekIndex) .. "_" .. key)
+		if done >= total and total > 0 then
+			AnalyticsTracker.LogCustom(player, "WeeklyObjComplete", weekIndex, "weekly_complete_" .. tostring(weekIndex))
+		end
+	end
+	return changed
 end
 
 function DataManager.AddPrestigeCharges(player: Player, amount: number, reason: string?): (boolean, string?, string?)
@@ -1653,6 +1790,7 @@ function DataManager.SyncAttributes(player: Player)
 	player:SetAttribute("LaneFails", math.max(0, math.floor(tonumber(profile.LaneFails) or 0)))
 	player:SetAttribute("LaneClears", math.max(0, math.floor(tonumber(profile.LaneClears) or 0)))
 	syncCompetitiveAttributes(player, profile)
+	syncRetentionAttributes(player, profile)
 	player:SetAttribute("StarterPackClaimed", profile.StarterPackClaimed == true)
 	player:SetAttribute("LastFriendQuestDayUtc", math.max(0, math.floor(tonumber(profile.LastFriendQuestDayUtc) or 0)))
 	local utcDay = math.floor(os.time() / 86400)
@@ -1782,6 +1920,18 @@ local function loadPlayer(player: Player)
 		end
 	end
 	local prevFirstOfflineGrowth = loadedProfile.FirstOfflineGrowthSeen == true
+	local prevCourseVerified = loadedProfile.CourseVerified == true
+	-- Shallow+V2 clones: revision bump mutates these tables in place
+	local prevCompetitiveMeta = if type(loadedProfile.CompetitiveMeta) == "table"
+		then table.clone(loadedProfile.CompetitiveMeta)
+		else nil
+	local prevAnalyticsMeta: any = nil
+	if type(loadedProfile.AnalyticsMeta) == "table" then
+		prevAnalyticsMeta = table.clone(loadedProfile.AnalyticsMeta)
+		if type(loadedProfile.AnalyticsMeta.V2) == "table" then
+			prevAnalyticsMeta.V2 = table.clone(loadedProfile.AnalyticsMeta.V2)
+		end
+	end
 
 	local accrued = false
 	local nowUnix = os.time()
@@ -1848,6 +1998,17 @@ local function loadPlayer(player: Player)
 			end
 			if mutatedNow > 0 then
 				loadedProfile.PendingOffline.Mutations = prevMutations + mutatedNow
+				-- Mutations change the course — same integrity as a place: unverified until re-cleared.
+				-- Lifetime Comp* / ArchitectRank are NOT reset (revision bump only).
+				if loadedProfile.CourseVerified == true then
+					loadedProfile.CourseVerified = false
+				end
+				local newRev = AnalyticsTracker.BumpCourseRevision(loadedProfile)
+				DataManager.OnCourseRevisionBumped(
+					-- player may not be fully session-bound yet; OnCourseRevisionBumped needs Player
+					player,
+					newRev
+				)
 			end
 
 			loadedProfile.FirstOfflineGrowthSeen = true
@@ -1874,6 +2035,9 @@ local function loadPlayer(player: Player)
 			loadedProfile.FirstOfflineGrowthSeen = prevFirstOfflineGrowth
 			loadedProfile.RustStacks = prevRustStacks
 			loadedProfile.RustRepsLeft = prevRustReps
+			loadedProfile.CourseVerified = prevCourseVerified
+			loadedProfile.CompetitiveMeta = prevCompetitiveMeta
+			loadedProfile.AnalyticsMeta = prevAnalyticsMeta
 		else
 			local soft = if type(GameConfig.SoftLaunch) == "table" then GameConfig.SoftLaunch else nil
 			local mutCount = math.max(0, math.floor(tonumber(loadedProfile.PendingOffline.Mutations) or 0))

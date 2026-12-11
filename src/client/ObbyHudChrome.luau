@@ -291,6 +291,13 @@ local function createObbyHud(ctx: any): any
 		showToast(tostring(msg), if typeof(col) == "Color3" then col else nil)
 	end)
 	
+	-- Sprint 03 rematch + Sprint 04 return summary (hoisted for Welcome Back closure)
+	local lastRunOwnerId: number? = nil
+	local lastRunOwnerName: string? = nil
+	local lastRunPb: number? = nil
+	local returnBannerDismissed = false
+	local returnSummaryLogged = false
+
 	-- 4. Welcome-Back Offline Progress Banner (hero when lane grew)
 	local offlineBanner = Instance.new("Frame")
 	offlineBanner.Name = "OfflineRewardBanner"
@@ -304,7 +311,7 @@ local function createObbyHud(ctx: any): any
 	
 	local offlineTitle = Instance.new("TextLabel")
 	offlineTitle.Name = "OfflineTitle"
-	offlineTitle.Size = UDim2.new(1, -140, 0, 20)
+	offlineTitle.Size = UDim2.new(1, -168, 0, 20)
 	offlineTitle.Position = UDim2.fromOffset(12, 6)
 	offlineTitle.BackgroundTransparency = 1
 	offlineTitle.Font = Enum.Font.GothamBlack
@@ -315,7 +322,7 @@ local function createObbyHud(ctx: any): any
 	offlineTitle.Parent = offlineBanner
 	
 	local offlineText = Instance.new("TextLabel")
-	offlineText.Size = UDim2.new(1, -140, 1, -28)
+	offlineText.Size = UDim2.new(1, -168, 1, -28)
 	offlineText.Position = UDim2.fromOffset(12, 26)
 	offlineText.BackgroundTransparency = 1
 	offlineText.Font = Enum.Font.GothamBold
@@ -325,12 +332,38 @@ local function createObbyHud(ctx: any): any
 	offlineText.TextYAlignment = Enum.TextYAlignment.Top
 	offlineText.TextColor3 = Color3.fromRGB(245, 248, 255)
 	offlineText.Parent = offlineBanner
+
+	local dismissAwayBtn = Instance.new("TextButton")
+	dismissAwayBtn.Name = "DismissAway"
+	dismissAwayBtn.Size = UDim2.fromOffset(28, 28)
+	dismissAwayBtn.Position = UDim2.new(1, -34, 0, 4)
+	dismissAwayBtn.BackgroundColor3 = Color3.fromRGB(50, 48, 40)
+	dismissAwayBtn.Font = Enum.Font.GothamBold
+	dismissAwayBtn.TextSize = 14
+	dismissAwayBtn.TextColor3 = Color3.fromRGB(220, 220, 220)
+	dismissAwayBtn.Text = "✕"
+	dismissAwayBtn.Parent = offlineBanner
+	local dismissCorner = Instance.new("UICorner")
+	dismissCorner.CornerRadius = UDim.new(0, 6)
+	dismissCorner.Parent = dismissAwayBtn
+	dismissAwayBtn.MouseButton1Click:Connect(function()
+		returnBannerDismissed = true
+		offlineBanner.Visible = false
+		if claimGiftOnAwayBtn then
+			claimGiftOnAwayBtn.Visible = false
+		end
+		if clientMetric then
+			pcall(function()
+				clientMetric:FireServer("ReturnSummaryDismiss", 1)
+			end)
+		end
+	end)
 	
-	local claimOfflineBtn = makeActionBtn(offlineBanner, UDim2.fromOffset(118, 44), UDim2.new(1, -128, 0, 10), "CLAIM", Color3.fromRGB(70, 200, 115), Color3.fromRGB(16, 24, 18))
+	local claimOfflineBtn = makeActionBtn(offlineBanner, UDim2.fromOffset(118, 44), UDim2.new(1, -158, 0, 10), "CLAIM", Color3.fromRGB(70, 200, 115), Color3.fromRGB(16, 24, 18))
 	local claimGiftOnAwayBtn = makeActionBtn(
 		offlineBanner,
 		UDim2.fromOffset(118, 36),
-		UDim2.new(1, -128, 1, -46),
+		UDim2.new(1, -158, 1, -46),
 		"CLAIM GIFT",
 		Color3.fromRGB(70, 170, 220),
 		Color3.fromRGB(16, 24, 28)
@@ -382,17 +415,49 @@ local function createObbyHud(ctx: any): any
 	rustText.Parent = rustBanner
 	
 	local function refreshWhileAway()
+		-- Sprint 04: FTUE players keep the world clear — no stacked return modal during early coach
+		local ftue = math.max(0, math.floor(tonumber(player:GetAttribute("FtueStep")) or 0))
+		if ftue < 5 then
+			offlineBanner.Visible = false
+			claimGiftOnAwayBtn.Visible = false
+			rustBanner.Visible = false
+			return
+		end
+		if returnBannerDismissed then
+			offlineBanner.Visible = false
+			claimGiftOnAwayBtn.Visible = false
+			rustBanner.Visible = false
+			return
+		end
+
 		local pendingT = math.max(0, math.floor(tonumber(player:GetAttribute("PendingOfflineTrophies")) or 0))
 		local pendingI = math.max(0, math.floor(tonumber(player:GetAttribute("PendingOfflineIron")) or 0))
 		local pendingR = math.max(0, math.floor(tonumber(player:GetAttribute("PendingOfflineRuns")) or 0))
 		local pendingM = math.max(0, math.floor(tonumber(player:GetAttribute("PendingOfflineMutations")) or 0))
-		local stacks = math.max(0, math.floor(tonumber(player:GetAttribute("RustStacks")) or 0))
+		local rustFeatureOn = player:GetAttribute("RustFeatureEnabled") == true
+			or (type(GameConfig.Rust) == "table" and GameConfig.Rust.Enabled == true)
+		local stacks = if rustFeatureOn then math.max(0, math.floor(tonumber(player:GetAttribute("RustStacks")) or 0)) else 0
 		local repsLeft = math.max(0, math.floor(tonumber(player:GetAttribute("RustRepsLeft")) or 0))
 		local giftUp = player:GetAttribute("WeeklyGiftAvailable") == true
 		local giftLabel = tostring(player:GetAttribute("WeeklyGiftLabel") or "Weekly Gift")
-		local hasOffline = pendingT > 0
-		local hasRust = stacks > 0
-		local hasAny = hasOffline or hasRust or giftUp
+		local hasOffline = pendingT > 0 or pendingI > 0 or pendingR > 0 or pendingM > 0
+		local hasRust = rustFeatureOn and stacks > 0
+		local verified = player:GetAttribute("CourseVerified") == true
+		local title = tostring(player:GetAttribute("ArchitectTitle") or "")
+		local weeklyLine = tostring(player:GetAttribute("WeeklyObjLine") or "")
+		local weeklyDone = math.max(0, math.floor(tonumber(player:GetAttribute("WeeklyObjDone")) or 0))
+		local weeklyTotal = math.max(0, math.floor(tonumber(player:GetAttribute("WeeklyObjTotal")) or 0))
+		local revAtt = math.max(0, math.floor(tonumber(player:GetAttribute("CompRevAttempts")) or 0))
+		local revClear = math.max(0, math.floor(tonumber(player:GetAttribute("CompRevClears")) or 0))
+		local revWipe = math.max(0, math.floor(tonumber(player:GetAttribute("CompRevWipes")) or 0))
+		local insight = tostring(player:GetAttribute("CompInsight") or "")
+		local hasComp = revAtt > 0 or insight ~= ""
+		local hasWeekly = weeklyTotal > 0 and weeklyLine ~= ""
+		local hasRematch = lastRunOwnerId ~= nil and lastRunOwnerId ~= player.UserId
+			and Players:GetPlayerByUserId(lastRunOwnerId :: number) ~= nil
+		-- Prefer actionable return signals; title alone only for ranks above Apprentice
+		local showRank = title ~= "" and title ~= "Apprentice"
+		local hasAny = hasOffline or hasRust or giftUp or hasComp or hasWeekly or hasRematch or showRank
 
 		rustBanner.Visible = false
 		if not hasAny then
@@ -402,11 +467,20 @@ local function createObbyHud(ctx: any): any
 		end
 
 		local lines: { string } = {}
+		if showRank or (title ~= "" and (hasOffline or hasComp or hasWeekly or hasRematch)) then
+			table.insert(lines, ("You are %s%s"):format(
+				if title ~= "" then title else "Architect",
+				if verified then " · course verified" else " · course unverified"
+			))
+		elseif verified and (hasOffline or hasComp or hasWeekly) then
+			table.insert(lines, "Your course is verified")
+		end
 		if hasOffline then
+			-- Simulated / offline accrual — never labeled as real guests
 			if pendingM > 0 then
 				table.insert(
 					lines,
-					("%d pieces mutated · visitors left +%d Trophies & +%d Iron (%d runs)"):format(
+					("SIM/OFFLINE: %d mutations · +%d Trophies & +%d Iron (%d sim runs) — not live players"):format(
 						pendingM,
 						pendingT,
 						pendingI,
@@ -416,9 +490,31 @@ local function createObbyHud(ctx: any): any
 			else
 				table.insert(
 					lines,
-					("Visitors left +%d Trophies & +%d Iron (%d runs)"):format(pendingT, pendingI, pendingR)
+					("SIM/OFFLINE visitors: +%d Trophies & +%d Iron (%d runs) — not live rivals"):format(
+						pendingT,
+						pendingI,
+						pendingR
+					)
 				)
 			end
+		end
+		if hasComp then
+			table.insert(
+				lines,
+				("REAL guests (this revision): %d att · %d clear · %d wipe"):format(revAtt, revClear, revWipe)
+			)
+			if insight ~= "" then
+				table.insert(lines, insight)
+			end
+		end
+		if hasRematch then
+			local rival = Players:GetPlayerByUserId(lastRunOwnerId :: number)
+			if rival then
+				table.insert(lines, ("Rematch available: %s is on this server"):format(rival.DisplayName))
+			end
+		end
+		if hasWeekly then
+			table.insert(lines, ("Weekly architect objectives: %d/%d"):format(weeklyDone, weeklyTotal))
 		end
 		if hasRust then
 			table.insert(
@@ -434,15 +530,15 @@ local function createObbyHud(ctx: any): any
 			table.insert(lines, ("Gift ready: %s"):format(giftLabel))
 		end
 
-		offlineTitle.Text = "WHILE YOU WERE AWAY"
+		offlineTitle.Text = "WELCOME BACK"
 		offlineTitle.TextColor3 = if pendingM > 0
 			then Color3.fromRGB(230, 180, 255)
-			elseif hasRust and not hasOffline then Color3.fromRGB(255, 220, 170)
+			elseif hasComp then Color3.fromRGB(170, 230, 200)
 			else Color3.fromRGB(255, 230, 120)
 		offlineText.Text = table.concat(lines, "\n")
 		offlineText.TextWrapped = true
 		local lineCount = math.max(1, #lines)
-		local bannerH = math.clamp(56 + lineCount * 18, 72, 140)
+		local bannerH = math.clamp(56 + lineCount * 16, 72, 168)
 		local bw = clampBannerWidth(520)
 		offlineBanner.Size = UDim2.fromOffset(bw, bannerH)
 		offlineBanner.Position = UDim2.new(0.5, -math.floor(bw / 2), 0, STACK_OFFLINE_Y)
@@ -454,13 +550,19 @@ local function createObbyHud(ctx: any): any
 		claimOfflineBtn.Visible = hasOffline
 		claimOfflineBtn.Text = if pendingM > 0 then "CLAIM & SEE" else "CLAIM"
 		claimOfflineBtn.Position = if giftUp
-			then UDim2.new(1, -128, 0, 8)
-			else UDim2.new(1, -128, 0.5, -22)
+			then UDim2.new(1, -158, 0, 8)
+			else UDim2.new(1, -158, 0.5, -22)
 		claimGiftOnAwayBtn.Visible = giftUp
 		claimGiftOnAwayBtn.Position = if hasOffline
-			then UDim2.new(1, -128, 1, -46)
-			else UDim2.new(1, -128, 0.5, -18)
+			then UDim2.new(1, -158, 1, -46)
+			else UDim2.new(1, -158, 0.5, -18)
 		offlineBanner.Visible = true
+		if not returnSummaryLogged and clientMetric then
+			returnSummaryLogged = true
+			pcall(function()
+				clientMetric:FireServer("ReturnSummaryShown", 1)
+			end)
+		end
 	end
 	;(ctx :: any)._refreshWhileAway = refreshWhileAway
 
@@ -476,6 +578,13 @@ local function createObbyHud(ctx: any): any
 	player:GetAttributeChangedSignal("PendingOfflineIron"):Connect(refreshWhileAway)
 	player:GetAttributeChangedSignal("PendingOfflineRuns"):Connect(refreshWhileAway)
 	player:GetAttributeChangedSignal("PendingOfflineMutations"):Connect(refreshWhileAway)
+	player:GetAttributeChangedSignal("ArchitectTitle"):Connect(refreshWhileAway)
+	player:GetAttributeChangedSignal("WeeklyObjDone"):Connect(refreshWhileAway)
+	player:GetAttributeChangedSignal("WeeklyObjLine"):Connect(refreshWhileAway)
+	player:GetAttributeChangedSignal("CompRevAttempts"):Connect(refreshWhileAway)
+	player:GetAttributeChangedSignal("CompInsight"):Connect(refreshWhileAway)
+	player:GetAttributeChangedSignal("CourseVerified"):Connect(refreshWhileAway)
+	player:GetAttributeChangedSignal("RustFeatureEnabled"):Connect(refreshWhileAway)
 	
 	-- Soft-launch: Studio-only style publish reminder when catalog Ids are still placeholders
 	local publishBanner = Instance.new("Frame")
@@ -555,11 +664,7 @@ local function createObbyHud(ctx: any): any
 	player:GetAttributeChangedSignal("WeeklyGiftAvailable"):Connect(refreshWeeklyGiftBanner)
 	player:GetAttributeChangedSignal("WeeklyGiftLabel"):Connect(refreshWeeklyGiftBanner)
 	
-	-- Phase 12: End-of-run card + featured lane browser
-	local lastRunOwnerId: number? = nil
-	local lastRunOwnerName: string? = nil
-	local lastRunPb: number? = nil
-	
+	-- Phase 12: End-of-run card + featured lane browser (lastRun* hoisted above Welcome Back)
 	local runCard = Instance.new("Frame")
 	runCard.Name = "EndOfRunCard"
 	runCard.Size = UDim2.fromOffset(360, 188)
@@ -696,6 +801,11 @@ local function createObbyHud(ctx: any): any
 		teleportToStartPad(pad)
 		if ownerId ~= player.UserId then
 			attemptedOwners[ownerId] = true
+			if clientMetric then
+				pcall(function()
+					clientMetric:FireServer("RematchInitiate", 1)
+				end)
+			end
 		end
 		showToast("Rematch — touch the Start Pad to begin!", Color3.fromRGB(110, 235, 145))
 	end
@@ -815,6 +925,9 @@ local function createObbyHud(ctx: any): any
 			local lifeA = tonumber(player:GetAttribute("CompLifeAttempts")) or 0
 			local fastest = tonumber(player:GetAttribute("CompFastestGuest")) or 0
 			local insight = tostring(player:GetAttribute("CompInsight") or "")
+			local archTitle = tostring(player:GetAttribute("ArchitectTitle") or "Architect")
+			local weeklyDone = tonumber(player:GetAttribute("WeeklyObjDone")) or 0
+			local weeklyTotal = tonumber(player:GetAttribute("WeeklyObjTotal")) or 0
 			local vbt = tonumber(player:GetAttribute("VerifiedBestTime"))
 			local sub = ("Rev %d att · %d clear · %d wipe · %d abandon · Life att %d"):format(att, clears, wipes, abandons, lifeA)
 			if fastest > 0 then
@@ -823,11 +936,15 @@ local function createObbyHud(ctx: any): any
 			if vbt and vbt > 0 then
 				sub ..= (" · Your PB %.2fs"):format(vbt)
 			end
+			if weeklyTotal > 0 then
+				sub ..= (" · Week %d/%d"):format(weeklyDone, weeklyTotal)
+			end
 			if insight ~= "" then
 				sub ..= "\n  " .. insight
 			end
 			addCourseRow({
-				Title = ("Yours · %d pcs · %s%s · %s"):format(
+				Title = ("%s · %d pcs · %s%s · %s"):format(
+					archTitle,
 					pieces,
 					diff,
 					if src ~= "" then ("/" .. src) else "",
@@ -928,7 +1045,9 @@ local function createObbyHud(ctx: any): any
 				local fastest = tonumber(plr:GetAttribute("CompFastestGuest")) or 0
 				local vbt = tonumber(plr:GetAttribute("VerifiedBestTime"))
 				local active = att > 0
-				local title = ("%s · %d pcs · %s%s"):format(
+				local archTitle = tostring(plr:GetAttribute("ArchitectTitle") or "")
+				local title = ("%s%s · %d pcs · %s%s"):format(
+					if archTitle ~= "" then (archTitle .. " ") else "",
 					plr.DisplayName,
 					pieces,
 					diff,

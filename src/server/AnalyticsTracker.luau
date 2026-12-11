@@ -278,13 +278,14 @@ function AnalyticsTracker.MarkRealGuestActivity(profile: any)
 	meta.V2.PendingGuestEditCredit = true
 end
 
-function AnalyticsTracker.TryCourseEditedAfterGuest(player: Player, profile: any)
+function AnalyticsTracker.TryCourseEditedAfterGuest(player: Player, profile: any): boolean
 	local meta = AnalyticsTracker.EnsureMeta(profile)
 	if not meta or meta.V2.PendingGuestEditCredit ~= true then
-		return
+		return false
 	end
 	meta.V2.PendingGuestEditCredit = false
 	AnalyticsTracker.LogCustom(player, "CourseEditedAfterGuest", 1, "course_edit_after_guest_" .. tostring(meta.V2.CourseRevision))
+	return true
 end
 
 function AnalyticsTracker.TryBuilderActivated(player: Player, profile: any)
@@ -508,6 +509,9 @@ local function clientMetricAllowed(metricName: string): boolean
 		or metricName == "SpectateStarted"
 		or metricName == "PlacementRoundTripMs"
 		or metricName == "ChallengePromptOpen"
+		or metricName == "ReturnSummaryShown"
+		or metricName == "ReturnSummaryDismiss"
+		or metricName == "RematchInitiate"
 end
 
 local clientMetric = Remotes.GetEvent("ClientMetric")
@@ -545,6 +549,12 @@ clientMetric.OnServerEvent:Connect(function(player: Player, metricName: any, val
 		AnalyticsTracker.LogCustom(player, "LaneBrowserSelect", 1)
 	elseif metricName == "SpectateStarted" then
 		AnalyticsTracker.LogCustom(player, "SpectateStarted", 1)
+	elseif metricName == "ReturnSummaryShown" then
+		AnalyticsTracker.LogCustom(player, "ReturnSummaryShown", 1)
+	elseif metricName == "ReturnSummaryDismiss" then
+		AnalyticsTracker.LogCustom(player, "ReturnSummaryDismiss", 1)
+	elseif metricName == "RematchInitiate" then
+		AnalyticsTracker.LogCustom(player, "RematchInitiate", 1)
 	elseif metricName == "PlacementRoundTripMs" then
 		local ms = tonumber(value)
 		if ms and ms == ms and ms >= 0 and ms < 120000 then

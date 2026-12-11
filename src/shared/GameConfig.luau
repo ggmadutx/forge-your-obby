@@ -1372,7 +1372,10 @@ GameConfig.OreShortLabels = {
 
 -- Temporary warm-up after long absence (never deletes Stats — session rust only until cleared)
 GameConfig.Rust = {
-	Enabled = true,
+	-- Sprint 04 retention experiment: punitive rust disabled (AUTHORIZED exception).
+	-- Multipliers short-circuit to 1; ApplyRustFromOffline returns 0; no RustApplied emit.
+	-- Persisted RustStacks remain for hydration / restore via Enabled=true.
+	Enabled = false,
 	-- Must finish FTUE before rust can apply (don't punish brand-new players)
 	MinFtueStep = 5,
 	MinOfflineSeconds = 30 * 60, -- 30 minutes away
@@ -1382,6 +1385,48 @@ GameConfig.Rust = {
 	MineDamagePenaltyPerStack = 0.08,
 	TrainGainPenaltyPerStack = 0.12,
 	GymRepsToClear = 3, -- any gym reps shake it off; own-lane clear also clears
+}
+
+--[[
+	Sprint 04 — Architect recognition (earned; no economy multipliers).
+	Thresholds are PROPOSED — not empirically validated D1/D7 cohorts.
+	VIPArchitect gamepass remains a separate paid identity surface.
+]]
+GameConfig.ArchitectRecognition = {
+	Labels = {
+		Apprentice = "Apprentice",
+		Forgemaster = "Forgemaster",
+		CourseEngineer = "Course Engineer",
+		ArenaArchitect = "Arena Architect",
+		LegendaryArchitect = "Legendary Architect",
+	},
+	Thresholds = {
+		EngineerUniquePieces = 4,
+		EngineerLifeClears = 3,
+		ArenaLifeAttempts = 5,
+		LegendaryLifeClears = 12,
+		LegendaryLifeAttempts = 20,
+		LegendaryGuestCompletions = 50,
+	},
+	EligibilityNotes = "Manual construction, verified courses, piece variety, real guest Comp* stats, verified PB. Not wipe-farming, wealth, Robux, or playtime.",
+}
+
+--[[
+	Sprint 04 — weekly architect objectives (progress/recognition feedback only).
+	Period = GameConfig.GetUtcWeekIndex() (same clock as WeeklyUpdateGift).
+	No new trophies/materials/Robux for completion in this sprint.
+]]
+GameConfig.WeeklyArchitectObjectives = {
+	Enabled = true,
+	VarietyPieceTypes = 3,
+	Objectives = {
+		"PlaceVerify — place and hold a verified course this week",
+		"GuestClearOther — clear another real player's course",
+		"EditAfterGuest — improve your course after real guest activity",
+		"PersonalBest — set/improve VerifiedBestTime",
+		"Variety — place ≥3 distinct obstacle types",
+		"ShowcaseOrMastery — apply a template or place a mastery/showcase piece",
+	},
 }
 
 GameConfig.Upgrades = {
@@ -1454,6 +1499,16 @@ GameConfig.Analytics = {
 	FunnelV2Name = "ActivationLoop_v2",
 	PlacementDiagSampleRate = 1,
 	ClientMetricMinIntervalSeconds = 0.35,
+	--[[
+		Sprint 04 retention customs (bounded cardinality; no user/course ids):
+		- ArchitectRankEarned: value=rank index 1–5; onceKey=rank id (once per rank/life)
+		- WeeklyObjProgress: value=objective ordinal 1–6; onceKey=weekIndex+key
+		- WeeklyObjComplete: value=utc week index; onceKey=week
+		- ReturnSummaryShown / ReturnSummaryDismiss: ClientMetric (session UX)
+		- RematchInitiate: existing challenge path (same-server only)
+		RustApplied: unchanged semantics — emits ONLY when stacks newly applied (Enabled=true).
+		Do not claim D1/D7 retention lift without cohort measurement.
+	]]
 }
 
 --[[

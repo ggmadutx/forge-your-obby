@@ -10,6 +10,7 @@ local Workspace = game:GetService("Workspace")
 
 local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
+local ArchitectRecognition = require(ReplicatedStorage.Shared.ArchitectRecognition)
 local DataManager = require(ServerScriptService.Server.DataManager)
 local ObstacleRuntime = require(script.Parent:WaitForChild("ObstacleRuntime"))
 local FeaturedLanes = require(script.Parent:WaitForChild("FeaturedLanes"))
@@ -1456,6 +1457,26 @@ local function tryCompleteRun(runner: Player)
 		recordBonusGranted,
 		firstClearBonus
 	)
+
+	-- Sprint 04 retention marks (no currency; recognition / weekly progress only)
+	if isGuestRun then
+		DataManager.MarkWeeklyObjective(runner, "GuestClearOther")
+	else
+		if newlyVerified or runnerProfile.CourseVerified == true then
+			DataManager.MarkWeeklyObjective(runner, "PlaceVerify")
+		end
+		if verifiedPbToast then
+			DataManager.MarkWeeklyObjective(runner, "PersonalBest")
+		end
+	end
+	local rankUp, newRank = DataManager.EvaluateArchitectRecognition(runner)
+	if rankUp and type(newRank) == "string" then
+		AnalyticsTracker.LogCustom(runner, "ArchitectRankEarned", ArchitectRecognition.RankIndex(newRank), newRank)
+		feedbackEvent:FireClient(runner, "Info", 0, ("Architect recognition: %s"):format(tostring(runner:GetAttribute("ArchitectTitle") or newRank)))
+	end
+	if ownerPlayer and isGuestRun then
+		DataManager.EvaluateArchitectRecognition(ownerPlayer)
+	end
 end
 
 -- Idempotent touch wiring (rebuild + CollectionService GetInstanceAddedSignal)
@@ -1799,7 +1820,8 @@ local function rebuildPlayerObby(ownerPlayer: Player, clearActiveRuns: boolean?)
 			finishCf,
 			facingAfter,
 			verified,
-			isFeaturedFallback
+			isFeaturedFallback,
+			if isFeaturedFallback then nil else tostring(ownerPlayer:GetAttribute("ArchitectTitle") or "")
 		)
 	end
 
@@ -2113,8 +2135,23 @@ placeFunc.OnServerInvoke = function(player: Player, pieceType: any, turnArg: any
 	-- Sprint 01: revision + guest-edit + builder milestones (piggybacked on this or next save)
 	local newRev = AnalyticsTracker.BumpCourseRevision(profile)
 	DataManager.OnCourseRevisionBumped(player, newRev)
-	AnalyticsTracker.TryCourseEditedAfterGuest(player, profile)
+	if AnalyticsTracker.TryCourseEditedAfterGuest(player, profile) then
+		DataManager.MarkWeeklyObjective(player, "EditAfterGuest")
+	end
 	AnalyticsTracker.MarkBuilderManualPlace(player, profile)
+	DataManager.MarkWeeklyObjective(player, "Variety", pieceType)
+	local pieceDef = GameConfig.ObbyPieces[pieceType]
+	if type(pieceDef) == "table" and (pieceDef.Category == "Mastery" or pieceDef.Unbuyable == true) then
+		DataManager.MarkWeeklyObjective(player, "ShowcaseOrMastery")
+	end
+	if profile.CourseVerified == true then
+		DataManager.MarkWeeklyObjective(player, "PlaceVerify")
+	end
+	local rankUp, newRank = DataManager.EvaluateArchitectRecognition(player)
+	if rankUp and type(newRank) == "string" then
+		AnalyticsTracker.LogCustom(player, "ArchitectRankEarned", ArchitectRecognition.RankIndex(newRank), newRank)
+		feedbackEvent:FireClient(player, "Info", 0, ("Architect recognition: %s"):format(tostring(player:GetAttribute("ArchitectTitle") or newRank)))
+	end
 	if pieceType == "HeavyPushGate" then
 		local meta = AnalyticsTracker.EnsureMeta(profile)
 		if meta and meta.V2.FirstHeavyPushGatePlaced ~= true then
@@ -2309,6 +2346,8 @@ applyTemplateFunc.OnServerInvoke = function(player: Player, presetIndex: any): (
 	end
 	local tmplRev = AnalyticsTracker.BumpCourseRevision(profile)
 	DataManager.OnCourseRevisionBumped(player, tmplRev)
+	DataManager.MarkWeeklyObjective(player, "ShowcaseOrMastery")
+	DataManager.EvaluateArchitectRecognition(player)
 	DataManager.SetProfileBusy(player, false)
 	DataManager.SyncAttributes(player)
 	rebuildPlayerObby(player, true)

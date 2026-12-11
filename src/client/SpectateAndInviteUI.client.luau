@@ -46,7 +46,7 @@ questBtn.BackgroundColor3 = Color3.fromRGB(255, 196, 64)
 questBtn.Font = Enum.Font.GothamBold
 questBtn.TextSize = 12
 questBtn.TextColor3 = Color3.fromRGB(20, 24, 32)
-questBtn.Text = "CLAIM FRIEND QUEST"
+questBtn.Text = "CLAIM CO-OP PRESENCE QUEST"
 questBtn.Visible = false
 questBtn.Parent = gui
 local questCorner = Instance.new("UICorner")
@@ -90,6 +90,13 @@ LocalPlayer:GetAttributeChangedSignal("FtueStep"):Connect(refreshInviteLabel)
 refreshInviteLabel()
 
 inviteBtn.MouseButton1Click:Connect(function()
+	local toastBus = PlayerGui:FindFirstChild("ForgeToastBus") :: BindableEvent?
+	if toastBus then
+		toastBus:Fire(
+			"Invite a friend, then Browse Lanes → Challenge / Rematch / Spectate for shared play",
+			Color3.fromRGB(170, 210, 255)
+		)
+	end
 	local ok, canInvite = pcall(function()
 		return SocialService:CanSendGameInviteAsync(LocalPlayer)
 	end)
@@ -101,8 +108,15 @@ inviteBtn.MouseButton1Click:Connect(function()
 end)
 
 questBtn.MouseButton1Click:Connect(function()
-	local ok, msg = friendQuestFunc:InvokeServer()
 	local toastBus = PlayerGui:FindFirstChild("ForgeToastBus") :: BindableEvent?
+	-- Presence quest ≠ course clear — keep contract clear (Sprint 04)
+	if toastBus then
+		toastBus:Fire(
+			"Daily quest rewards friend presence on this server — clearing their course is separate (+15% when co-op).",
+			Color3.fromRGB(255, 210, 140)
+		)
+	end
+	local ok, msg = friendQuestFunc:InvokeServer()
 	if toastBus then
 		toastBus:Fire(tostring(msg), if ok then Color3.fromRGB(125, 240, 165) else Color3.fromRGB(255, 140, 120))
 	end

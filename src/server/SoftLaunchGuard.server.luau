@@ -480,6 +480,9 @@ task.spawn(function()
 	print("  Sprint03: Course discovery filters · Comp* guest stats · difficulty blend")
 	print("  Sprint03: SendCourseChallenge / ChallengeInvite · spectate EXIT restore")
 	print("  Sprint03: solo showcase labeled · NPC vs real guests separated")
+	print("  Sprint04: Architect recognition ranks · weekly objectives (no currency)")
+	print("  Sprint04: Rust.Enabled=false (retention experiment) · SIM/OFFLINE return copy")
+	print("  Sprint04: Welcome Back banner · friend presence quest labeled distinctly")
 	local identity = if type(GameConfig.WorldIdentity) == "table" then GameConfig.WorldIdentity else nil
 	if identity then
 		print(("[SoftLaunch] WorldIdentity art=%s · forge=%s · arenas=%s · resources=%s"):format(

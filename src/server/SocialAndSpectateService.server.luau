@@ -101,7 +101,7 @@ task.defer(recomputeFriendCoOp)
 -- Phase 13: once/day trophy when a friend is present (claimable after co-op activates)
 friendQuestFunc.OnServerInvoke = function(player: Player): (boolean, string)
 	if player:GetAttribute("FriendCoOpActive") ~= true then
-		return false, "Invite a friend into this server to unlock the daily co-op quest."
+		return false, "Invite a friend into this server to unlock the daily presence quest."
 	end
 	local profile = DataManager.GetProfile(player)
 	if not profile then
@@ -110,11 +110,12 @@ friendQuestFunc.OnServerInvoke = function(player: Player): (boolean, string)
 	local utcDay = math.floor(os.time() / 86400)
 	local last = math.max(0, math.floor(tonumber(profile.LastFriendQuestDayUtc) or 0))
 	if last >= utcDay then
-		return false, "Friend co-op quest already claimed today. Come back tomorrow!"
+		return false, "Friend presence quest already claimed today. Come back tomorrow!"
 	end
 	if DataManager.IsProfileBusy(player) then
 		return false, "Please wait for current save to finish."
 	end
+	-- PRESENCE reward contract (unchanged): friend on same server — not course clear / rematch.
 	local reward = math.max(1, math.floor(tonumber(GameConfig.FriendDailyQuest and GameConfig.FriendDailyQuest.TrophyReward) or 5))
 	DataManager.SetProfileBusy(player, true)
 	local prevDay = profile.LastFriendQuestDayUtc
@@ -131,8 +132,8 @@ friendQuestFunc.OnServerInvoke = function(player: Player): (boolean, string)
 	end
 	DataManager.SetProfileBusy(player, false)
 	DataManager.SyncAttributes(player)
-	feedbackEvent:FireClient(player, "Info", 0, ("Friend Co-Op quest! +%d Trophies"):format(reward))
-	return true, ("Claimed +%d Trophies for playing with a friend!"):format(reward)
+	feedbackEvent:FireClient(player, "Info", 0, ("Friend presence quest! +%d Trophies"):format(reward))
+	return true, ("Claimed +%d Trophies for friend presence (not a clear reward)."):format(reward)
 end
 
 -- Sprint 03: same-server course challenge (no rewards; StartPad remains authoritative)

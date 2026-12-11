@@ -240,7 +240,8 @@ function WorldIdentityBuilder.DressArchitectArena(
 	finishCf: CFrame?,
 	facingAfter: string?,
 	courseVerified: boolean,
-	isShowcase: boolean
+	isShowcase: boolean,
+	architectTitle: string?
 )
 	local existing = folder:FindFirstChild("ArenaDress")
 	if existing then
@@ -278,7 +279,10 @@ function WorldIdentityBuilder.DressArchitectArena(
 	plateText.Font = Enum.Font.GothamBold
 	plateText.TextScaled = true
 	plateText.TextColor3 = if isShowcase then MOLTEN else accent
-	local label = if isShowcase then ("SHOWCASE · " .. ownerName) else (ownerName .. "'s Arena")
+	local titleBit = if type(architectTitle) == "string" and architectTitle ~= "" and not isShowcase
+		then (architectTitle .. " · ")
+		else ""
+	local label = if isShowcase then ("SHOWCASE · " .. ownerName) else (titleBit .. ownerName .. "'s Arena")
 	if courseVerified then
 		label = "★ " .. label
 	end
