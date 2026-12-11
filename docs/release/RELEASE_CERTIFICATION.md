@@ -12,7 +12,7 @@ Static inspection and deterministic harness results are insufficient for public 
 |-------|-------|
 | Baseline commit | `de75f2c` (`checkpoint/sprint04-retention`) |
 | Pre-cert checkpoint | `checkpoint/pre-release-certification` → `de75f2c` |
-| Candidate commit | *(see git tip after Sprint 05A commit)* |
+| Candidate commit | `2518099bf5ace58157a16095dfe222da0eea13d1` |
 | Candidate checkpoint | `checkpoint/sprint05a-release-candidate` |
 | Branch | `feat/phase6-progression-and-ux` |
 | Feature freeze | Active — defect remediation / tests / docs / release safeguards only |
