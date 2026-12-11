@@ -41,7 +41,7 @@ Static inspection and deterministic harness results are insufficient for public 
 | `rojo build default.project.json -o /tmp/fyo-cert.rbxlx` | PASS — ~892KB place built |
 | `rojo build … /tmp/fyo-cert2.rbxlx` (post-fix) | PASS |
 | Python static scan (strict headers, remotes, requires) | PASS — 41 `.luau` files, all `--!strict`; all Remotes mentioned on server |
-| `python3 tests/run_certification_tests.py` | **PASS — 25/25** |
+| `python3 tests/run_certification_tests.py` | **PASS — 26/26** |
 | `selene` / `luau-analyze` / `stylua` | **NOT EXECUTED** — tools not installed on host |
 | Studio playtest / multi-client | **NOT EXECUTED** — no Studio runtime from Cursor |
 | Roblox analytics Creator Hub verification | **NOT EXECUTED** |
@@ -54,7 +54,7 @@ Static inspection and deterministic harness results are insufficient for public 
 
 | Status | Count | Notes |
 |--------|-------|-------|
-| PASS | 25 | Deterministic harness (`tests/run_certification_tests.py`) |
+| PASS | 26 | Deterministic harness (`tests/run_certification_tests.py`) |
 | FAIL | 0 | Harness |
 | BLOCKED | Many runtime rows | See `TEST_MATRIX.md` |
 | NOT EXECUTED | Studio/runtime/analytics/monetization/perf/mobile | Required for certification |

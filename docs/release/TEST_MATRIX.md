@@ -24,7 +24,7 @@ Harness rows executed via `python3 tests/run_certification_tests.py` (2026-12-11
 
 | ID | Test | Status |
 |----|------|--------|
-| REC-01..10 | Architect recognition + integrity | PASS |
+| REC-01..11 | Architect recognition + integrity | PASS |
 | WEEK-01..04 | UTC week + rollover | PASS |
 | COMP-01..04 | Revision vs lifetime + classify | PASS |
 | RUST-01..02 | Rust feature flag multipliers | PASS |
