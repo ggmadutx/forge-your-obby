@@ -1,8 +1,9 @@
 # P0 Incident — Empty Grey Baseplate Recovery
 
-**Status: NOT CLOSED** — requires Studio runtime verification by product owner.  
+**Status: EMPTY-WORLD INIT = RUNTIME-VERIFIED RECOVERED** (`WorldZones parts=299`, `SoftLaunchReady=true`).  
+**Decorative ServerStorage kits:** still OPEN — see `P0_ASSET_INTEGRITY.md`.  
 **Incident checkpoint:** `checkpoint/incident-p0-empty-world` → `7b7da7b`  
-**Recovery commit:** (tip after this change)
+**Hardened WorldBuilder:** `checkpoint/incident-p0-worldbuilder-hardened` / later tips
 
 ---
 

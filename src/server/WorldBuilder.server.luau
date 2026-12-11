@@ -34,6 +34,7 @@ do
 		local okReq, modOrErr = pcall(require, identityInst)
 		if okReq then
 			WorldIdentityBuilder = modOrErr
+			print("[WorldBuilder] WorldIdentityBuilder loaded — GrandForge path available")
 		else
 			warn("[WorldBuilder] WorldIdentityBuilder require failed — using PlazaAnvil fallback:", modOrErr)
 		end
@@ -313,18 +314,34 @@ local function debugLogServerPropsOnce()
 	}
 	local found = {}
 	local missing = {}
+	local wrongType = {}
 	for _, name in ipairs(wanted) do
 		if findServerTemplate(name) then
 			table.insert(found, name)
 		else
-			table.insert(missing, name)
+			-- Same name may exist as Hat/Folder/etc. — not usable as decorative Model/BasePart
+			local anyNamed = ServerStorage:FindFirstChild(name, true)
+			if anyNamed and not (anyNamed:IsA("Model") or anyNamed:IsA("BasePart")) then
+				table.insert(wrongType, name .. " (" .. anyNamed.ClassName .. ")")
+			else
+				table.insert(missing, name)
+			end
 		end
 	end
 	if #found > 0 then
-		warn("[WorldBuilder] ServerStorage props found: ", table.concat(found, ", "))
+		print("[WorldBuilder] ServerStorage props found (Model/BasePart): ", table.concat(found, ", "))
+	end
+	if #wrongType > 0 then
+		warn(
+			"[WorldBuilder] ServerStorage props WRONG TYPE (need Model or BasePart; using procedural): ",
+			table.concat(wrongType, ", ")
+		)
 	end
 	if #missing > 0 then
-		warn("[WorldBuilder] ServerStorage props missing (using procedural): ", table.concat(missing, ", "))
+		warn(
+			"[WorldBuilder] ServerStorage props missing (optional place-file art; using procedural — expected if never imported): ",
+			table.concat(missing, ", ")
+		)
 	end
 	-- List direct ServerStorage children so rename typos are obvious in Output
 	local kids = {}
@@ -332,9 +349,9 @@ local function debugLogServerPropsOnce()
 		table.insert(kids, child.Name .. " (" .. child.ClassName .. ")")
 	end
 	if #kids > 0 then
-		warn("[WorldBuilder] ServerStorage children: ", table.concat(kids, " | "))
+		print("[WorldBuilder] ServerStorage children: ", table.concat(kids, " | "))
 	else
-		warn("[WorldBuilder] ServerStorage is empty in this session — kits must live in the place file ServerStorage (not Workspace).")
+		warn("[WorldBuilder] ServerStorage has no direct children — optional kits live in the place file (not Git/Rojo).")
 	end
 end
 
