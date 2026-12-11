@@ -84,7 +84,7 @@ header.Font = Enum.Font.GothamBold
 header.TextSize = 20
 header.TextXAlignment = Enum.TextXAlignment.Left
 header.TextColor3 = Color3.fromRGB(255, 255, 255)
-header.Text = "FORGE STORE & ANCIENT QUEUE"
+	header.Text = "LOOP STORE — passes · chaos · forge"
 header.Parent = modal
 
 local closeBtn = Instance.new("TextButton")
@@ -213,8 +213,11 @@ end
 
 makeTabBtn("ALL SECTIONS", nil, 1)
 refreshTabStyles()
-makeTabBtn("ROBUX STORE", "ROBUX STORE", 2)
-makeTabBtn("ANCIENT FORGE", "ANCIENT FORGE", 3)
+-- Phase 5: store is loop fuel — passes / chaos moments / boosts, then forge
+makeTabBtn("PASSES", "PASSES — LANES YOU BUILD", 2)
+makeTabBtn("CHAOS", "CHAOS MOMENTS", 3)
+makeTabBtn("BOOSTS", "LOOP BOOSTS", 4)
+makeTabBtn("FORGE", "ANCIENT FORGE", 5)
 
 local scrollTop = if IS_TOUCH then 118 else 102
 local scroll = Instance.new("ScrollingFrame")
@@ -337,63 +340,72 @@ local function addStoreRow(
 	buyBtn.MouseButton1Click:Connect(onClick)
 end
 
--- Catalog rows (IDs <= 1000 are placeholders and won't prompt)
-addSectionHeader("ROBUX STORE")
+-- Phase 5: catalog grouped by loop role (passes → chaos social → boosts)
 local catalog = GameConfig.StoreCatalog
-if type(catalog) == "table" then
-	local gamepasses = catalog.Gamepasses
-	if type(gamepasses) == "table" then
-		for _, gp in ipairs(gamepasses) do
-			if type(gp) == "table" then
-				local id = tonumber(gp.Id) or 0
+local soft = if type(GameConfig.SoftLaunch) == "table" then GameConfig.SoftLaunch else nil
+local hideUnpublished = soft ~= nil and soft.HideUnpublishedProducts ~= false
+
+local function addCatalogRows(entries: { any }, sectionTitle: string)
+	if type(entries) ~= "table" or #entries == 0 then
+		return
+	end
+	addSectionHeader(sectionTitle)
+	for _, entry in ipairs(entries) do
+		if type(entry) == "table" then
+			local id = tonumber(entry.Id) or 0
+			local live = GameConfig.IsLiveCatalogId(id)
+			local isPass = sectionTitle:find("PASSES", 1, true) ~= nil
+			if live or not hideUnpublished or isPass then
 				addStoreRow(
-					tostring(gp.Title or "Gamepass"),
-					tostring(gp.Subtitle or ""),
-					tostring(gp.PriceLabel or "BUY"),
-					tostring(gp.Icon or "rbxassetid://0"),
-					if typeof(gp.Accent) == "Color3" then gp.Accent else Color3.fromRGB(255, 204, 64),
+					tostring(entry.Title or if isPass then "Gamepass" else "Product"),
+					if live or isPass
+						then tostring(entry.Subtitle or "")
+						else "Coming soon — paste Creator Hub Id",
+					if live or isPass then tostring(entry.PriceLabel or "BUY") else "SOON",
+					tostring(entry.Icon or "rbxassetid://0"),
+					if typeof(entry.Accent) == "Color3" then entry.Accent else Color3.fromRGB(255, 188, 52),
 					function()
 						if id > 1000 then
-							MarketplaceService:PromptGamePassPurchase(LocalPlayer, id)
+							if isPass then
+								MarketplaceService:PromptGamePassPurchase(LocalPlayer, id)
+							else
+								MarketplaceService:PromptProductPurchase(LocalPlayer, id)
+							end
 						else
-							setStatus("Replace placeholder Gamepass Id before publish.", false)
+							setStatus(
+								("Paste live Creator Hub Id for %s before soft launch."):format(
+									tostring(entry.Key or entry.Title or "product")
+								),
+								false
+							)
 						end
 					end
 				)
 			end
 		end
 	end
+end
 
+if type(catalog) == "table" then
+	addCatalogRows(if type(catalog.Gamepasses) == "table" then catalog.Gamepasses else {}, "PASSES — LANES YOU BUILD")
+
+	local chaosProducts: { any } = {}
+	local boostProducts: { any } = {}
 	local products = catalog.DevProducts
-	local soft = if type(GameConfig.SoftLaunch) == "table" then GameConfig.SoftLaunch else nil
-	local hideUnpublished = soft ~= nil and soft.HideUnpublishedProducts ~= false
 	if type(products) == "table" then
 		for _, prod in ipairs(products) do
 			if type(prod) == "table" then
-				local id = tonumber(prod.Id) or 0
-				local live = GameConfig.IsLiveCatalogId(id)
-				if live or not hideUnpublished then
-					addStoreRow(
-						tostring(prod.Title or "Product"),
-						if live then tostring(prod.Subtitle or "") else "Coming soon — paste Creator Hub Id",
-						if live then tostring(prod.PriceLabel or "BUY") else "SOON",
-						tostring(prod.Icon or "rbxassetid://0"),
-						if typeof(prod.Accent) == "Color3" then prod.Accent else Color3.fromRGB(255, 188, 52),
-						function()
-							if live then
-								MarketplaceService:PromptProductPurchase(LocalPlayer, id)
-							else
-								setStatus(
-									("Paste live Creator Hub Id for %s before soft launch."):format(tostring(prod.Key or prod.Title or "product")),
-									false
-								)
-							end
-						end
-					)
+				local section = tostring(prod.Section or "")
+				if section == "Chaos" then
+					table.insert(chaosProducts, prod)
+				else
+					table.insert(boostProducts, prod)
 				end
 			end
 		end
 	end
+	addCatalogRows(chaosProducts, "CHAOS MOMENTS")
+	addCatalogRows(boostProducts, "LOOP BOOSTS")
 end
 
 addSectionHeader("ANCIENT FORGE")

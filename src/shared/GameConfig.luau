@@ -930,14 +930,16 @@ function GameConfig.LaneOriginOverlapsGym(origin: Vector3, plotLength: number?):
 end
 
 -- Live Creator Hub catalog IDs. Add only products that are published and purchasable.
+-- Phase 5: pitch as loop fuel (lanes you build / ores you mine / server moments) — not menu fluff.
 GameConfig.StoreCatalog = {
 	Gamepasses = {
 		{
 			Id = 2107635423,
 			Key = "ExpandedPlot",
 			Title = "Expanded Obby Plot",
-			Subtitle = "Expand your build area and raise your piece cap",
+			Subtitle = "Bigger lane · +20 piece cap on courses YOU build",
 			PriceLabel = "249 R$",
+			Section = "Passes",
 			Icon = "rbxassetid://105356091135278", -- live Creator Hub icon
 			Accent = Color3.fromRGB(100, 195, 255),
 		},
@@ -945,8 +947,9 @@ GameConfig.StoreCatalog = {
 			Id = 2105541906,
 			Key = "DoubleOres",
 			Title = "2x Quarry Ores",
-			Subtitle = "Double quarry ores & scavenged drops permanently",
+			Subtitle = "Mine once → place twice · permanent ore fuel for your lane",
 			PriceLabel = "299 R$",
+			Section = "Passes",
 			Icon = "rbxassetid://82038624114237", -- live Creator Hub icon
 			Accent = Color3.fromRGB(64, 214, 255),
 		},
@@ -954,8 +957,9 @@ GameConfig.StoreCatalog = {
 			Id = 2108751322,
 			Key = "VIPArchitect",
 			Title = "VIP Architect",
-			Subtitle = "+25% creator royalties, VIP block theme & forge slot",
+			Subtitle = "Gold lane flex · +25% royalties when visitors clear YOUR course",
 			PriceLabel = "399 R$",
+			Section = "Passes",
 			Icon = "rbxassetid://81634455860919", -- live Creator Hub icon
 			Accent = Color3.fromRGB(255, 204, 64),
 		},
@@ -965,8 +969,9 @@ GameConfig.StoreCatalog = {
 			Id = 3740806415,
 			Key = "StarterOrePack",
 			Title = "Starter Ore Pack",
-			Subtitle = "50 Iron, 15 Titanium & 5 Obsidian",
+			Subtitle = "Instant Fe/Ti/Obs to place your next lane pieces",
 			PriceLabel = "49 R$",
+			Section = "Boosts",
 			Icon = "rbxassetid://87260867692996", -- live Creator Hub icon
 			Accent = Color3.fromRGB(255, 206, 68),
 		},
@@ -974,8 +979,9 @@ GameConfig.StoreCatalog = {
 			Id = 3740805725,
 			Key = "InstantForge",
 			Title = "Instant Forge Finish",
-			Subtitle = "Finish an active standard forge timer immediately",
+			Subtitle = "Skip the wait · claim your blueprint and get back on the lane",
 			PriceLabel = "30 R$",
+			Section = "Boosts",
 			Icon = "rbxassetid://137177023883663", -- live Creator Hub icon
 			Accent = Color3.fromRGB(82, 235, 168),
 		},
@@ -983,8 +989,9 @@ GameConfig.StoreCatalog = {
 			Id = 3741439869,
 			Key = "TrophyFrenzyWindow",
 			Title = "Trophy Frenzy (5 min)",
-			Subtitle = "Start a server-wide 2x trophy chaos window",
+			Subtitle = "Ignite the server · 2x trophies — everyone races your moment",
 			PriceLabel = "99 R$",
+			Section = "Chaos",
 			Icon = "rbxassetid://131885403959056",
 			Accent = Color3.fromRGB(255, 196, 64),
 		},
@@ -992,8 +999,9 @@ GameConfig.StoreCatalog = {
 			Id = 3741439173,
 			Key = "LowGravityMeteorWindow",
 			Title = "Low-G Meteor (90s)",
-			Subtitle = "Trigger chaos low-g + Aether meteor rain",
+			Subtitle = "Drop low-g + meteors · whole server feels your chaos",
 			PriceLabel = "79 R$",
+			Section = "Chaos",
 			Icon = "rbxassetid://100949117847976",
 			Accent = Color3.fromRGB(150, 120, 255),
 		},

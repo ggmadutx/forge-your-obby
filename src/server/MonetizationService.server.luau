@@ -13,6 +13,7 @@ local Remotes = require(ReplicatedStorage.Shared.Remotes)
 local DataManager = require(script.Parent:WaitForChild("DataManager"))
 
 local feedbackEvent = Remotes.GetEvent("ObbyFeedback")
+local serverAnnounce = Remotes.GetEvent("ServerAnnounce")
 
 local function fireChaos(eventName: string, triggeredBy: string): boolean
 	local chaos = GameConfig.ChaosEvents[eventName]
@@ -32,6 +33,18 @@ local function fireChaos(eventName: string, triggeredBy: string): boolean
 	end
 	bindable:Fire(eventName, duration, triggeredBy)
 	return true
+end
+
+-- Phase 5: chaos products are social moments — shout the whole server
+local function shoutChaosMoment(buyerName: string, eventName: string)
+	local chaos = GameConfig.ChaosEvents[eventName]
+	local label = if type(chaos) == "table" and type(chaos.Name) == "string" then chaos.Name else eventName
+	local line = if eventName == "TrophyFrenzy"
+		then ("%s ignited TROPHY FRENZY — 2x clears for everyone!"):format(buyerName)
+		elseif eventName == "LowGravityMeteor"
+		then ("%s dropped LOW-G METEORS — float and scramble!"):format(buyerName)
+		else ("%s started %s!"):format(buyerName, label)
+	serverAnnounce:FireAllClients("ChaosShout", line)
 end
 
 local GAMEPASSES = GameConfig.Monetization.Gamepasses
@@ -143,11 +156,17 @@ MarketplaceService.PromptGamePassPurchaseFinished:Connect(function(player: Playe
 	if not purchased or not player.Parent then
 		return
 	end
+	-- Phase 5: pitch unlocked pass as loop fuel on lanes you build
+	local passPitch: { [string]: string } = {
+		ExpandedPlot = "Expanded Plot unlocked — build a longer course!",
+		DoubleOres = "2x Ores unlocked — mine once, place twice on your lane!",
+		VIPArchitect = "VIP Architect unlocked — gold theme + royalties on YOUR clears!",
+	}
 	for _, passKey in ipairs({ "ExpandedPlot", "DoubleOres", "VIPArchitect" }) do
 		local passId = tonumber(GAMEPASSES[passKey])
 		if GameConfig.IsLiveCatalogId(passId) and gamePassId == passId then
 			refreshGamepassAttributes(player)
-			feedbackEvent:FireClient(player, "Info", 0, "Gamepass perk unlocked!")
+			feedbackEvent:FireClient(player, "Info", 0, passPitch[passKey] or "Gamepass perk unlocked!")
 			return
 		end
 	end
@@ -256,7 +275,8 @@ MarketplaceService.ProcessReceipt = function(receiptInfo)
 			return true
 		end)
 		if ok then
-			feedbackEvent:FireClient(player, "Info", 0, "Trophy Frenzy ignited for the server!")
+			shoutChaosMoment(player.DisplayName, "TrophyFrenzy")
+			feedbackEvent:FireClient(player, "Info", 0, "You ignited Trophy Frenzy — the whole server races!")
 			return Enum.ProductPurchaseDecision.PurchaseGranted
 		end
 		return Enum.ProductPurchaseDecision.NotProcessedYet
@@ -272,7 +292,8 @@ MarketplaceService.ProcessReceipt = function(receiptInfo)
 			return true
 		end)
 		if ok then
-			feedbackEvent:FireClient(player, "Info", 0, "Low-G Meteor chaos started!")
+			shoutChaosMoment(player.DisplayName, "LowGravityMeteor")
+			feedbackEvent:FireClient(player, "Info", 0, "You dropped Low-G Meteors — everyone feels it!")
 			return Enum.ProductPurchaseDecision.PurchaseGranted
 		end
 		return Enum.ProductPurchaseDecision.NotProcessedYet

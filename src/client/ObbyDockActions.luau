@@ -76,14 +76,19 @@ local function wireObbySmartDock(ctx: any, W: any): any
 	local shoutToken = 0
 	if serverAnnounce then
 		serverAnnounce.OnClientEvent:Connect(function(kind: any, message: any)
-			if kind ~= "BountyShout" then
+			-- Phase 5: chaos buys are social moments (same banner as bounty shouts)
+			if kind ~= "BountyShout" and kind ~= "ChaosShout" then
 				return
 			end
 			shoutToken += 1
 			local myTok = shoutToken
-			shoutLabel.Text = tostring(message or "BOUNTY BEAT!")
+			local text = tostring(message or if kind == "ChaosShout" then "CHAOS!" else "BOUNTY BEAT!")
+			shoutLabel.Text = text
 			shoutBanner.Visible = true
-			W.showToast(tostring(message or "Bounty beat!"), Color3.fromRGB(255, 220, 75))
+			local toastColor = if kind == "ChaosShout"
+				then Color3.fromRGB(195, 130, 255)
+				else Color3.fromRGB(255, 220, 75)
+			W.showToast(text, toastColor)
 			task.delay(5.5, function()
 				if myTok == shoutToken then
 					shoutBanner.Visible = false

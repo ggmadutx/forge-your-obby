@@ -1028,7 +1028,11 @@ feedbackEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any,
 			Color3.fromRGB(130, 235, 165)
 		)
 	elseif kind == "ArenaEventStarted" then
-		showToast(("EVENT: %s — %s"):format(tostring(arg1 or "SURGE"), tostring(arg2 or "")), Color3.fromRGB(195, 130, 255))
+		-- Phase 5: chaos reads as a server moment, not inventory fluff
+		showToast(
+			("SERVER MOMENT: %s — %s"):format(tostring(arg1 or "SURGE"), tostring(arg2 or "")),
+			Color3.fromRGB(195, 130, 255)
+		)
 	elseif kind == "GiftReceived" then
 		showToast(("GIFT from %s: +1 %s Blueprint!"):format(tostring(arg1 or "A player"), tostring(arg2 or "Blueprint")), Color3.fromRGB(115, 240, 175))
 	elseif kind == "GateOpened" then
