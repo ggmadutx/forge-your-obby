@@ -93,7 +93,7 @@ local function ensureLikeHint(bg: Instance, ownerUserId: number?, layoutOrder: n
 		hint.Parent = bg
 	end
 	hint.LayoutOrder = layoutOrder
-	hint.Text = if ownerUserId and ownerUserId > 0 then "♥ Like · tap button / [G]" else ""
+	hint.Text = if ownerUserId and ownerUserId > 0 then "Visit · race their pad · ♥ Like / [G]" else ""
 	hint.Visible = ownerUserId ~= nil and ownerUserId > 0
 end
 
@@ -116,8 +116,8 @@ function FeaturedLanes.EnsureHologram(
 	local likes = if opts then math.max(0, math.floor(tonumber(opts.Likes) or 0)) else 0
 	local statsText = ("%d Fails  ·  %d Clears (%d%%)\n%d♥ likes"):format(safeFails, safeClears, rate, likes)
 	local vbt = tonumber(verifiedBestTime)
-	local pbText = if vbt and vbt > 0 then ("Verified PB: %.2fs"):format(vbt) else ""
-	local hasPb = pbText ~= ""
+	local pbText = if vbt and vbt > 0 then ("BEAT THIS PB: %.2fs — touch green pad"):format(vbt) else "No Verified PB yet — set one!"
+	local hasPb = true -- always show challenge line so lanes feel runnable
 	local courseVerified = if opts then opts.CourseVerified == true else false
 	local difficulty = if opts and type(opts.Difficulty) == "string" and opts.Difficulty ~= "" then opts.Difficulty else nil
 	local displayTitle = if difficulty then ("[%s] %s"):format(difficulty, titleText) else titleText
@@ -165,6 +165,7 @@ function FeaturedLanes.EnsureHologram(
 				pbLbl.Parent = bgFrame
 			end
 			pbLbl.Text = pbText
+			pbLbl.TextColor3 = Color3.fromRGB(110, 245, 170)
 			pbLbl.Visible = true
 			pbLbl.LayoutOrder = 3
 		elseif pbLbl then
@@ -254,7 +255,7 @@ function FeaturedLanes.EnsureHologram(
 	pb.Font = Enum.Font.GothamBold
 	pb.TextSize = 13
 	pb.TextXAlignment = Enum.TextXAlignment.Left
-	pb.TextColor3 = Color3.fromRGB(130, 235, 165)
+	pb.TextColor3 = Color3.fromRGB(110, 245, 170)
 	pb.Text = pbText
 	pb.Visible = hasPb
 	pb.LayoutOrder = 3

@@ -5,6 +5,7 @@ local RunService = game:GetService("RunService")
 local ServerScriptService = game:GetService("ServerScriptService")
 local ServerStorage = game:GetService("ServerStorage")
 local CollectionService = game:GetService("CollectionService")
+local Workspace = game:GetService("Workspace")
 
 local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
@@ -164,6 +165,73 @@ local function teleportPlayerToOwnStartPad(player: Player)
 	local runSign = tonumber(GameConfig.ObbyLayout and GameConfig.ObbyLayout.LaneRunSign) or 1
 	local lookTarget = startPad.Position + Vector3.new(0, 3, runSign * 24)
 	root.CFrame = CFrame.lookAt(startPad.Position + Vector3.new(0, 4.5, 0), lookTarget)
+end
+
+-- Phase 2: loud owner pings when someone plays their lane (no new economy — toast only on wipe)
+local function notifyLaneOwner(ownerUserId: number, kind: string, runnerName: string, extra: any?)
+	if ownerUserId <= 0 then
+		return
+	end
+	local owner = Players:GetPlayerByUserId(ownerUserId)
+	if not owner then
+		return
+	end
+	feedbackEvent:FireClient(owner, kind, runnerName, extra)
+end
+
+local lastSocialBoardRefresh = 0
+local function refreshServerRivalryBoard()
+	local now = os.clock()
+	if (now - lastSocialBoardRefresh) < 2.5 then
+		return
+	end
+	lastSocialBoardRefresh = now
+	local zones = Workspace:FindFirstChild("WorldZones")
+	local hub = zones and zones:FindFirstChild("HubPlaza")
+	local board = hub and hub:FindFirstChild("ServerRivalryBoard", true)
+	if not (board and board:IsA("BasePart")) then
+		return
+	end
+	local gui = board:FindFirstChild("RivalryBillboard") :: BillboardGui?
+	local body = gui and gui:FindFirstChild("Body", true) :: TextLabel?
+	if not body then
+		return
+	end
+
+	local bestPbName: string? = nil
+	local bestPb = math.huge
+	local wipeName: string? = nil
+	local wipeBest = -1
+	local clearName: string? = nil
+	local clearBest = -1
+	for _, plr in ipairs(Players:GetPlayers()) do
+		local pb = tonumber(plr:GetAttribute("VerifiedBestTime")) or 0
+		if pb > 0 and pb < bestPb then
+			bestPb = pb
+			bestPbName = plr.DisplayName
+		end
+		local fails = math.max(0, math.floor(tonumber(plr:GetAttribute("LaneFails")) or 0))
+		if fails > wipeBest then
+			wipeBest = fails
+			wipeName = plr.DisplayName
+		end
+		local clears = math.max(0, math.floor(tonumber(plr:GetAttribute("LaneClears")) or 0))
+		if clears > clearBest then
+			clearBest = clears
+			clearName = plr.DisplayName
+		end
+	end
+
+	local pbLine = if bestPbName and bestPb < math.huge
+		then ("Fastest Verified PB\n%s — %.2fs"):format(bestPbName, bestPb)
+		else "Fastest Verified PB\n— set one on your lane —"
+	local wipeLine = if wipeName and wipeBest > 0
+		then ("Most Visitor Wipes Attracted\n%s — %d"):format(wipeName, wipeBest)
+		else "Most Visitor Wipes Attracted\n— build mean, watch them bounce —"
+	local clearLine = if clearName and clearBest > 0
+		then ("Most Clears Hosted\n%s — %d"):format(clearName, clearBest)
+		else "Most Clears Hosted\n— get a clear on your course —"
+	body.Text = ("%s\n\n%s\n\n%s\n\nTouch any green Start Pad to race."):format(pbLine, wipeLine, clearLine)
 end
 
 local CLUTCH_PROGRESS_RATIO = 0.7
@@ -1216,6 +1284,9 @@ local function wireStartPadTouch(startPad: BasePart, ownerUserId: number, ownerP
 			syncOwnerGateCollision(ownerUserId)
 			feedbackEvent:FireClient(toucher, "ResetGates", ownerUserId)
 			feedbackEvent:FireClient(toucher, "RunStarted", segCount, ownerPlayer.Name, ownerUserId)
+			if toucher.UserId ~= ownerUserId then
+				notifyLaneOwner(ownerUserId, "VisitorStarted", toucher.DisplayName, segCount)
+			end
 		end
 	end)
 end
@@ -1510,6 +1581,7 @@ RunService.Heartbeat:Connect(function()
 			end
 		end
 	end
+	refreshServerRivalryBoard()
 end)
 
 local function bindPlayer(player: Player)
@@ -1517,10 +1589,14 @@ local function bindPlayer(player: Player)
 		local existing = runStateByRunnerId[player.UserId]
 		runStateByRunnerId[player.UserId] = nil
 		if existing and existing.Active then
-			DataManager.RecordLaneOutcome(existing.TargetOwnerId, false)
-			syncOwnerGateCollision(existing.TargetOwnerId)
-			feedbackEvent:FireClient(player, "ResetGates", existing.TargetOwnerId)
-			local ownerPlr = Players:GetPlayerByUserId(existing.TargetOwnerId)
+			local wipedOwnerId = existing.TargetOwnerId
+			DataManager.RecordLaneOutcome(wipedOwnerId, false)
+			syncOwnerGateCollision(wipedOwnerId)
+			feedbackEvent:FireClient(player, "ResetGates", wipedOwnerId)
+			if wipedOwnerId ~= player.UserId then
+				notifyLaneOwner(wipedOwnerId, "VisitorWiped", player.DisplayName, existing.ClearedIndex)
+			end
+			local ownerPlr = Players:GetPlayerByUserId(wipedOwnerId)
 			if ownerPlr then
 				refreshLaneHologram(ownerPlr)
 			end

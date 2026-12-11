@@ -989,10 +989,29 @@ feedbackEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any,
 			if how == "LaneClear" then "Rust shaken off — lane clear warmed you up!" else "Rust shaken off — you're sharp again!",
 			Color3.fromRGB(140, 230, 160)
 		)
+	elseif kind == "VisitorStarted" then
+		showToast(
+			("%s just started YOUR lane (%d pcs) — watch the wipe!"):format(tostring(arg1 or "Someone"), tonumber(arg2) or 0),
+			Color3.fromRGB(120, 210, 255)
+		)
+	elseif kind == "VisitorWiped" then
+		showToast(
+			("%s wiped on your course (checkpoint %d) — your traps work"):format(
+				tostring(arg1 or "A runner"),
+				tonumber(arg2) or 0
+			),
+			Color3.fromRGB(255, 170, 110)
+		)
 	elseif kind == "CreatorRoyalty" then
-		showToast(("+%d Creator Trophy! %s beat your obby!"):format(tonumber(arg1) or 1, tostring(arg2 or "A player")), Color3.fromRGB(255, 200, 95))
+		showToast(
+			("%s CLEARED your obby — +%d Creator Trophy!"):format(tostring(arg2 or "A player"), tonumber(arg1) or 1),
+			Color3.fromRGB(255, 200, 95)
+		)
 	elseif kind == "NpcRoyalty" then
-		showToast(("+%d Visitor Trophy! %s cleared your obby!"):format(tonumber(arg1) or 1, tostring(arg2 or "A visitor")), Color3.fromRGB(255, 200, 95))
+		showToast(
+			("NPC visitor cleared your lane — +%d Trophy!"):format(tonumber(arg1) or 1),
+			Color3.fromRGB(255, 200, 95)
+		)
 	elseif kind == "BountyBeat" then
 		showToast(
 			("BOUNTY! Beat Verified PB (%.2fs → %.2fs) — +%d Trophies"):format(

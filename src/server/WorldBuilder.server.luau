@@ -1222,6 +1222,63 @@ local function buildWorldZones()
 	)
 	tagMineNode(frostNode, "FrostCrystal", "FROST CRYSTAL", "Mine for frost  |  Tier 3", Color3.fromRGB(160, 235, 255))
 
+	-- Phase 2: server rivalry board (updated live by ObbyService)
+	local rivalryAnchor = makePart(
+		hub,
+		"ServerRivalryBoard",
+		Vector3.new(1.2, 1.2, 1.2),
+		CFrame.new(0, 6, 28),
+		Color3.fromRGB(255, 196, 54),
+		Enum.Material.Neon,
+		true,
+		false,
+		1
+	)
+	local rivalryGui = Instance.new("BillboardGui")
+	rivalryGui.Name = "RivalryBillboard"
+	rivalryGui.Size = UDim2.fromOffset(280, 200)
+	rivalryGui.StudsOffset = Vector3.new(0, 4.5, 0)
+	rivalryGui.MaxDistance = 55
+	rivalryGui.AlwaysOnTop = false
+	rivalryGui.Parent = rivalryAnchor
+	local rivalryBg = Instance.new("Frame")
+	rivalryBg.Size = UDim2.fromScale(1, 1)
+	rivalryBg.BackgroundColor3 = Color3.fromRGB(14, 18, 28)
+	rivalryBg.BackgroundTransparency = 0.08
+	rivalryBg.BorderSizePixel = 0
+	rivalryBg.Parent = rivalryGui
+	local rivalryCorner = Instance.new("UICorner")
+	rivalryCorner.CornerRadius = UDim.new(0, 10)
+	rivalryCorner.Parent = rivalryBg
+	local rivalryStroke = Instance.new("UIStroke")
+	rivalryStroke.Color = Color3.fromRGB(255, 196, 54)
+	rivalryStroke.Thickness = 2
+	rivalryStroke.Parent = rivalryBg
+	local rivalryTitle = Instance.new("TextLabel")
+	rivalryTitle.Name = "Title"
+	rivalryTitle.Size = UDim2.new(1, -16, 0, 22)
+	rivalryTitle.Position = UDim2.fromOffset(8, 8)
+	rivalryTitle.BackgroundTransparency = 1
+	rivalryTitle.Font = Enum.Font.GothamBlack
+	rivalryTitle.TextSize = 15
+	rivalryTitle.TextColor3 = Color3.fromRGB(255, 220, 120)
+	rivalryTitle.TextXAlignment = Enum.TextXAlignment.Left
+	rivalryTitle.Text = "SERVER RIVALRY"
+	rivalryTitle.Parent = rivalryBg
+	local rivalryBody = Instance.new("TextLabel")
+	rivalryBody.Name = "Body"
+	rivalryBody.Size = UDim2.new(1, -16, 1, -40)
+	rivalryBody.Position = UDim2.fromOffset(8, 34)
+	rivalryBody.BackgroundTransparency = 1
+	rivalryBody.Font = Enum.Font.GothamMedium
+	rivalryBody.TextSize = 13
+	rivalryBody.TextWrapped = true
+	rivalryBody.TextYAlignment = Enum.TextYAlignment.Top
+	rivalryBody.TextXAlignment = Enum.TextXAlignment.Left
+	rivalryBody.TextColor3 = Color3.fromRGB(230, 236, 248)
+	rivalryBody.Text = "Waiting for racers…"
+	rivalryBody.Parent = rivalryBg
+
 	-- Hub explore tour pad (was a dead sign — now ProximityPrompt cycles explore zones)
 	local exploreHint = makeSign(
 		hub,
