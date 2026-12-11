@@ -892,12 +892,18 @@ function DataManager.EvaluateArchitectRecognition(player: Player): (boolean, str
 	local moments = if type(GameConfig.FirstMoments) == "table" then GameConfig.FirstMoments else nil
 	local starterN = math.max(1, math.floor(tonumber(moments and moments.StarterLaneStoneCount) or 3))
 	local segments = if type(profile.ObbySegments) == "table" then profile.ObbySegments else {}
+	-- Sprint 05A integrity: template-applied segments are NOT manual construction.
+	-- AnalyticsMeta.V2.ManualPlace is set only by PlaceObbyPiece (authoritative).
+	local analytics = AnalyticsTracker.EnsureMeta(profile)
+	local trueManual = analytics ~= nil and type(analytics.V2) == "table" and analytics.V2.ManualPlace == true
+	local lengthSuggestsManual = ArchitectRecognition.SegmentsHaveManual(segments, starterN)
+	local hasManual = trueManual and lengthSuggestsManual
 	local evidence = {
 		FtueStep = math.max(0, math.floor(tonumber(profile.FtueStep) or 0)),
-		HasManualPiece = ArchitectRecognition.SegmentsHaveManual(segments, starterN),
+		HasManualPiece = hasManual,
 		CourseVerified = profile.CourseVerified == true,
-		HasHeavyPushGate = ArchitectRecognition.SegmentsHaveHeavyPushGate(segments),
-		UniquePieceTypes = ArchitectRecognition.CountUniquePieceTypes(segments),
+		HasHeavyPushGate = hasManual and ArchitectRecognition.SegmentsHaveHeavyPushGate(segments),
+		UniquePieceTypes = if hasManual then ArchitectRecognition.CountUniquePieceTypes(segments) else 0,
 		CompLifeAttempts = comp.LifetimeAttempts,
 		CompLifeClears = comp.LifetimeClears,
 		CompLifeWipes = comp.LifetimeWipes,

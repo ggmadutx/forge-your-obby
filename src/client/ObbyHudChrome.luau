@@ -452,12 +452,13 @@ local function createObbyHud(ctx: any): any
 		local revWipe = math.max(0, math.floor(tonumber(player:GetAttribute("CompRevWipes")) or 0))
 		local insight = tostring(player:GetAttribute("CompInsight") or "")
 		local hasComp = revAtt > 0 or insight ~= ""
-		local hasWeekly = weeklyTotal > 0 and weeklyLine ~= ""
+		-- Weekly attrs are always synced (total=6) — do NOT open the banner for empty week alone
+		local hasWeeklyProgress = weeklyDone > 0 and weeklyTotal > 0
 		local hasRematch = lastRunOwnerId ~= nil and lastRunOwnerId ~= player.UserId
 			and Players:GetPlayerByUserId(lastRunOwnerId :: number) ~= nil
 		-- Prefer actionable return signals; title alone only for ranks above Apprentice
 		local showRank = title ~= "" and title ~= "Apprentice"
-		local hasAny = hasOffline or hasRust or giftUp or hasComp or hasWeekly or hasRematch or showRank
+		local hasAny = hasOffline or hasRust or giftUp or hasComp or hasRematch or showRank
 
 		rustBanner.Visible = false
 		if not hasAny then
@@ -467,12 +468,12 @@ local function createObbyHud(ctx: any): any
 		end
 
 		local lines: { string } = {}
-		if showRank or (title ~= "" and (hasOffline or hasComp or hasWeekly or hasRematch)) then
+		if showRank or (title ~= "" and (hasOffline or hasComp or hasRematch)) then
 			table.insert(lines, ("You are %s%s"):format(
 				if title ~= "" then title else "Architect",
 				if verified then " · course verified" else " · course unverified"
 			))
-		elseif verified and (hasOffline or hasComp or hasWeekly) then
+		elseif verified and (hasOffline or hasComp) then
 			table.insert(lines, "Your course is verified")
 		end
 		if hasOffline then
@@ -513,8 +514,14 @@ local function createObbyHud(ctx: any): any
 				table.insert(lines, ("Rematch available: %s is on this server"):format(rival.DisplayName))
 			end
 		end
-		if hasWeekly then
-			table.insert(lines, ("Weekly architect objectives: %d/%d"):format(weeklyDone, weeklyTotal))
+		if weeklyTotal > 0 and weeklyLine ~= "" then
+			-- Progress line only when banner already open for a real return signal
+			table.insert(
+				lines,
+				if hasWeeklyProgress
+					then ("Weekly architect objectives: %d/%d"):format(weeklyDone, weeklyTotal)
+					else ("Weekly objectives available: 0/%d"):format(weeklyTotal)
+			)
 		end
 		if hasRust then
 			table.insert(

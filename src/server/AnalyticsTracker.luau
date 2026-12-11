@@ -555,6 +555,8 @@ clientMetric.OnServerEvent:Connect(function(player: Player, metricName: any, val
 		AnalyticsTracker.LogCustom(player, "ReturnSummaryDismiss", 1)
 	elseif metricName == "RematchInitiate" then
 		AnalyticsTracker.LogCustom(player, "RematchInitiate", 1)
+	elseif metricName == "ChallengePromptOpen" then
+		AnalyticsTracker.LogCustom(player, "ChallengePromptOpen", 1)
 	elseif metricName == "PlacementRoundTripMs" then
 		local ms = tonumber(value)
 		if ms and ms == ms and ms >= 0 and ms < 120000 then

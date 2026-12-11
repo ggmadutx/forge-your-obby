@@ -28,6 +28,8 @@ local REQUIRED_FUNCTIONS = {
 	"ClaimFriendDailyQuest",
 	"StartForge",
 	"ClaimForge",
+	"StartForgeRecipe", -- alias of StartForge
+	"ClaimCompletedForge", -- alias of ClaimForge
 	"BuyUpgrade",
 	"LikeObby",
 	"EquipTrail",

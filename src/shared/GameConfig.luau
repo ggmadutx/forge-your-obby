@@ -1406,9 +1406,11 @@ GameConfig.ArchitectRecognition = {
 		ArenaLifeAttempts = 5,
 		LegendaryLifeClears = 12,
 		LegendaryLifeAttempts = 20,
+		-- Deprecated for recognition (Sprint 05A): GuestCompletions alone is farmable by one ally.
+		-- Kept for docs/compat; EvaluateRank no longer uses this path.
 		LegendaryGuestCompletions = 50,
 	},
-	EligibilityNotes = "Manual construction, verified courses, piece variety, real guest Comp* stats, verified PB. Not wipe-farming, wealth, Robux, or playtime.",
+	EligibilityNotes = "Manual construction, verified courses, piece variety, real guest CompLifeClears, verified PB. Legendary requires verified+manual+clears. Not wipe-farming, wealth, Robux, playtime, or GuestCompletions-alone.",
 }
 
 --[[
@@ -1483,7 +1485,8 @@ GameConfig.SoftLaunch = {
 	HideUnpublishedProducts = true,
 	ShowWeeklyMerchantStar = true,
 	RebuildLaneAfterOfflineMutations = true,
-	-- Sprint 01: placement latency / rebuild diagnostics (tester places)
+	-- Soft-launch private places: keep diagnostics on. Before public launch set false
+	-- (or lower Analytics.PlacementDiagSampleRate) to bound custom-event volume.
 	PlacementDiagnostics = true,
 }
 

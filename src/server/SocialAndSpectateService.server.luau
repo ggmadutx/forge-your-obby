@@ -200,16 +200,18 @@ respondChallengeFunc.OnServerInvoke = function(player: Player, inviteIdAny: any,
 		return false, "Invalid challenge.", nil
 	end
 	local pending = pendingChallenges[inviteIdAny]
-	pendingChallenges[inviteIdAny] = nil
 	if not pending then
 		return false, "Challenge expired or already answered.", nil
 	end
+	-- Auth before consume — non-recipients must not burn invites (05A)
 	if pending.ToUserId ~= player.UserId then
 		return false, "That challenge is not for you.", nil
 	end
 	if os.clock() > pending.ExpiresAt then
+		pendingChallenges[inviteIdAny] = nil
 		return false, "Challenge expired.", nil
 	end
+	pendingChallenges[inviteIdAny] = nil
 	local from = Players:GetPlayerByUserId(pending.FromUserId)
 	local accept = acceptAny == true
 	if not accept then

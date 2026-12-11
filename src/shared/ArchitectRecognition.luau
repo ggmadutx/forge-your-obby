@@ -99,7 +99,7 @@ function ArchitectRecognition.EvaluateRank(ev: Evidence): RankId
 	local lifeClears = math.max(0, math.floor(ev.CompLifeClears))
 	local lifeAttempts = math.max(0, math.floor(ev.CompLifeAttempts))
 	local unique = math.max(0, math.floor(ev.UniquePieceTypes))
-	local guestComp = math.max(0, math.floor(ev.GuestCompletions))
+	-- GuestCompletions is a royalty/mastery counter — not used for Legendary (05A integrity)
 
 	local legendaryClears = math.max(8, math.floor(tonumber(t.LegendaryLifeClears) or 12))
 	local legendaryAttempts = math.max(15, math.floor(tonumber(t.LegendaryLifeAttempts) or 20))
@@ -107,10 +107,19 @@ function ArchitectRecognition.EvaluateRank(ev: Evidence): RankId
 	local engineerClears = math.max(2, math.floor(tonumber(t.EngineerLifeClears) or 3))
 	local engineerUnique = math.max(3, math.floor(tonumber(t.EngineerUniquePieces) or 4))
 
-	-- Legendary: sustained real-guest success OR deep verified competition
-	if lifeClears >= legendaryClears
-		or (lifeAttempts >= legendaryAttempts and ev.HasVerifiedBestTime)
-		or guestComp >= math.max(25, math.floor(tonumber(t.LegendaryGuestCompletions) or 50))
+	--[[
+		Legendary (integrity): requires verified manual architecture PLUS sustained
+		real-guest clears. GuestCompletions alone is NOT sufficient — one cooperating
+		friend farming clears must not mint Legendary. Recognition uses CompLifeClears.
+		Attempts+PB path still requires a minimum clear floor (anti-wipe-farm).
+	]]
+	local legendaryClearFloor = math.max(2, math.floor(legendaryClears / 3))
+	if ev.CourseVerified
+		and ev.HasManualPiece
+		and (
+			lifeClears >= legendaryClears
+			or (lifeAttempts >= legendaryAttempts and ev.HasVerifiedBestTime and lifeClears >= legendaryClearFloor)
+		)
 	then
 		return "LegendaryArchitect"
 	end
