@@ -69,13 +69,43 @@ local function createObbySmartDockWidgets(ctx: any): any
 		return height + dockBottomPad
 	end
 	
-	dock.Size = if IS_TOUCH then UDim2.new(1, -24, 0, dockActiveH) else UDim2.fromOffset(860, dockActiveH)
+	local function desktopDockWidth(): number
+		local cam = workspace.CurrentCamera
+		local vw = if cam then cam.ViewportSize.X else 1280
+		return math.max(480, math.min(860, math.floor(vw - 48)))
+	end
+	dock.Size = if IS_TOUCH
+		then UDim2.new(1, -24, 0, dockActiveH)
+		else UDim2.fromOffset(desktopDockWidth(), dockActiveH)
 	dock.Position = if IS_TOUCH
 		then UDim2.new(0.5, 0, 1, -dockBottomOffset(dockActiveH))
-		else UDim2.new(0.5, -430, 1, -dockBottomOffset(dockActiveH))
+		else UDim2.new(0.5, -math.floor(desktopDockWidth() / 2), 1, -dockBottomOffset(dockActiveH))
 	dock.AnchorPoint = if IS_TOUCH then Vector2.new(0.5, 0) else Vector2.new(0, 0)
 	dock.BackgroundTransparency = 1
 	dock.Parent = screenGui
+	local function refreshDockLayout()
+		if IS_TOUCH then
+			dock.Size = UDim2.new(1, -24, 0, dockActiveH)
+			dock.Position = UDim2.new(0.5, 0, 1, -dockBottomOffset(dockActiveH))
+			dock.AnchorPoint = Vector2.new(0.5, 0)
+		else
+			local w = desktopDockWidth()
+			dock.Size = UDim2.fromOffset(w, dockActiveH)
+			dock.Position = UDim2.new(0.5, -math.floor(w / 2), 1, -dockBottomOffset(dockActiveH))
+			dock.AnchorPoint = Vector2.new(0, 0)
+		end
+	end
+	local cam0 = workspace.CurrentCamera
+	if cam0 then
+		cam0:GetPropertyChangedSignal("ViewportSize"):Connect(refreshDockLayout)
+	end
+	workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+		local c = workspace.CurrentCamera
+		if c then
+			c:GetPropertyChangedSignal("ViewportSize"):Connect(refreshDockLayout)
+			refreshDockLayout()
+		end
+	end)
 	
 	local dockCard = Instance.new("Frame")
 	dockCard.Name = "SmartDockCard"

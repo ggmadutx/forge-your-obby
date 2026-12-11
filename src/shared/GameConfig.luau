@@ -1404,6 +1404,22 @@ GameConfig.SoftLaunch = {
 	HideUnpublishedProducts = true,
 	ShowWeeklyMerchantStar = true,
 	RebuildLaneAfterOfflineMutations = true,
+	-- Sprint 01: placement latency / rebuild diagnostics (tester places)
+	PlacementDiagnostics = true,
+}
+
+--[[
+	Sprint 01 analytics.
+	V1 CoreOnboardingLoop is deprecated for activation analysis (kept for history).
+	V2 ActivationLoop_v2 = multi-session onboarding completion for new/partial cohorts.
+	Roblox limits: ≤10 funnels, ≤100 custom event names, 120+(20*CCU) req/min.
+]]
+GameConfig.Analytics = {
+	FunnelV1Name = "CoreOnboardingLoop",
+	-- New-player conversion only; partial uses ActivationV2_PartialStep customs
+	FunnelV2Name = "ActivationLoop_v2",
+	PlacementDiagSampleRate = 1,
+	ClientMetricMinIntervalSeconds = 0.35,
 }
 
 --[[

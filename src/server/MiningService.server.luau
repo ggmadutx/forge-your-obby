@@ -295,6 +295,7 @@ mineEvent.OnServerEvent:Connect(function(player: Player, nodeId: any)
 
 		DataManager.SyncAttributes(player)
 		AnalyticsTracker.LogStep(player, 4, "Mined_First_Ore")
+		AnalyticsTracker.LogV2Step(player, profile, 4)
 		-- Phase 11 FTUE: after first lane (step 2), mining advances toward craft
 		DataManager.AdvanceFtueStep(player, 3)
 		-- Coalesce ore awards so abrupt server death loses less quarry progress

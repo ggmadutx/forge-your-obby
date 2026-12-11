@@ -196,6 +196,9 @@ craftFunc.OnServerInvoke = function(player: Player, equipName: any): (boolean, s
 
 	DataManager.SetProfileBusy(player, false)
 	AnalyticsTracker.LogStep(player, 5, "Crafted_First_Equipment")
+	if equipName == "AnvilDumbbells" then
+		AnalyticsTracker.LogV2Step(player, profile, 5)
+	end
 	DataManager.AdvanceFtueStep(player, 4)
 	DataManager.ReconcileFtueFromProgress(player)
 	DataManager.SyncAttributes(player)
@@ -319,6 +322,9 @@ trainEvent.OnServerEvent:Connect(function(player: Player, equipName: any)
 	applyMuscleScaling(player, profile.Stats)
 	if unlockedNow then
 		AnalyticsTracker.LogStep(player, 6, "Unlocked_First_Ability")
+		if unlockedNow == "HeavyPush" then
+			AnalyticsTracker.LogV2Step(player, profile, 6)
+		end
 		DataManager.AdvanceFtueStep(player, 5)
 		-- Persist ability + FTUE immediately so crash cannot drop Heavy Push / merchant gate
 		task.defer(function()

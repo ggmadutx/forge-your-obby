@@ -42,15 +42,42 @@ scrim.Parent = gui
 
 local modal = Instance.new("Frame")
 modal.Name = "ModalFrame"
-modal.Size = if IS_TOUCH then UDim2.new(1, -24, 1, -(MOBILE_CONTROL_CLEARANCE + 72)) else UDim2.fromOffset(640, 420)
-modal.Position = if IS_TOUCH then UDim2.new(0.5, 0, 0, 56) else UDim2.fromScale(0.5, 0.5)
-modal.AnchorPoint = if IS_TOUCH then Vector2.new(0.5, 0) else Vector2.new(0.5, 0.5)
+local function layoutStoreModal()
+	local cam = workspace.CurrentCamera
+	local vw = if cam then cam.ViewportSize.X else 1280
+	local vh = if cam then cam.ViewportSize.Y else 720
+	if IS_TOUCH then
+		modal.Size = UDim2.new(1, -24, 1, -(MOBILE_CONTROL_CLEARANCE + 72))
+		modal.Position = UDim2.new(0.5, 0, 0, 56)
+		modal.AnchorPoint = Vector2.new(0.5, 0)
+	else
+		local w = math.max(360, math.min(640, math.floor(vw - 48)))
+		local h = math.max(300, math.min(420, math.floor(vh - 80)))
+		modal.Size = UDim2.fromOffset(w, h)
+		modal.Position = UDim2.fromScale(0.5, 0.5)
+		modal.AnchorPoint = Vector2.new(0.5, 0.5)
+	end
+end
+layoutStoreModal()
 modal.BackgroundColor3 = Color3.fromRGB(18, 22, 32)
 modal.BackgroundTransparency = 0.06
 modal.Visible = false
 modal.Active = true
 modal.ZIndex = 20
 modal.Parent = gui
+do
+	local cam = workspace.CurrentCamera
+	if cam then
+		cam:GetPropertyChangedSignal("ViewportSize"):Connect(layoutStoreModal)
+	end
+	workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+		local c = workspace.CurrentCamera
+		if c then
+			c:GetPropertyChangedSignal("ViewportSize"):Connect(layoutStoreModal)
+			layoutStoreModal()
+		end
+	end)
+end
 
 local function setStoreOpen(open: boolean)
 	modal.Visible = open

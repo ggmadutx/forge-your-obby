@@ -115,12 +115,28 @@ autoCamBtn.MouseButton1Click:Connect(function()
 	autoCamBtn.BackgroundColor3 = if autoCam then Color3.fromRGB(42, 52, 70) else Color3.fromRGB(70, 48, 48)
 end)
 
+local clientMetric = Remotes.GetEvent("ClientMetric")
+
+local function viewportSize(): Vector2
+	local cam = Workspace.CurrentCamera
+	if cam then
+		return cam.ViewportSize
+	end
+	return Vector2.new(1280, 720)
+end
+
+local function clampBarWidth(desired: number): number
+	local vw = math.max(320, math.floor(viewportSize().X))
+	return math.max(220, math.min(desired, vw - 24))
+end
+
 -- Clutch Spectate Banner
 local spectateBar = Instance.new("Frame")
 spectateBar.Name = "ClutchSpectateBar"
-	-- Align with FtueGuide STACK_GUIDE_Y (~144); FTUE is done before clutch spectate unlocks
-	spectateBar.Size = UDim2.fromOffset(520, 46)
-	spectateBar.Position = UDim2.new(0.5, 0, 0, 144)
+-- Align with FtueGuide STACK_GUIDE_Y (~144); FTUE is done before clutch spectate unlocks
+local spectateW = clampBarWidth(520)
+spectateBar.Size = UDim2.fromOffset(spectateW, math.max(46, if IS_TOUCH then TOUCH_MIN_PX + 2 else 46))
+spectateBar.Position = UDim2.new(0.5, 0, 0, 144)
 spectateBar.AnchorPoint = Vector2.new(0.5, 0)
 spectateBar.BackgroundColor3 = Color3.fromRGB(32, 18, 44)
 spectateBar.Visible = false
@@ -136,10 +152,17 @@ alertText.Position = UDim2.fromOffset(12, 0)
 alertText.BackgroundTransparency = 1
 alertText.Font = Enum.Font.GothamBold
 alertText.TextSize = 13
+alertText.TextWrapped = true
 alertText.TextXAlignment = Enum.TextXAlignment.Left
 alertText.TextColor3 = Color3.fromRGB(255, 224, 112)
 alertText.Text = ""
 alertText.Parent = spectateBar
+
+local function refreshSpectateLayout()
+	local w = clampBarWidth(520)
+	local h = math.max(46, if IS_TOUCH then TOUCH_MIN_PX + 2 else 46)
+	spectateBar.Size = UDim2.fromOffset(w, h)
+end
 
 local watchBtn = Instance.new("TextButton")
 local watchH = if IS_TOUCH then TOUCH_MIN_PX else 30
@@ -179,6 +202,10 @@ local function startSpectating(uid: number)
 		Workspace.CurrentCamera.CameraSubject = targetHum
 		isSpectating = true
 		watchBtn.Text = "STOP"
+		-- SpectateStarted = actual camera takeover (clutch alert alone does not count)
+		pcall(function()
+			clientMetric:FireServer("SpectateStarted", 1)
+		end)
 		return true
 	end
 	return false
@@ -194,6 +221,20 @@ watchBtn.MouseButton1Click:Connect(function()
 	end
 	startSpectating(targetUserId)
 end)
+
+do
+	local function bindCam(cam: Camera?)
+		if cam then
+			cam:GetPropertyChangedSignal("ViewportSize"):Connect(refreshSpectateLayout)
+		end
+	end
+	bindCam(Workspace.CurrentCamera)
+	Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+		bindCam(Workspace.CurrentCamera)
+		refreshSpectateLayout()
+	end)
+	refreshSpectateLayout()
+end
 
 Players.PlayerRemoving:Connect(function(plr)
 	if targetUserId == plr.UserId then

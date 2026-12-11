@@ -45,7 +45,14 @@ local function createObbySmartDockUi(ctx: any): any
 			S.updateGhostPreview()
 			return
 		end
+		local t0 = os.clock()
 		local ok, msg = W.placeFunc:InvokeServer(pieceType, S.selectedTurn)
+		local rttMs = math.max(0, math.floor((os.clock() - t0) * 1000))
+		if W.clientMetric then
+			pcall(function()
+				W.clientMetric:FireServer("PlacementRoundTripMs", rttMs)
+			end)
+		end
 		W.showToast(tostring(msg), if ok then Color3.fromRGB(130, 240, 165) else Color3.fromRGB(255, 120, 120))
 		S.updateGhostPreview()
 	end

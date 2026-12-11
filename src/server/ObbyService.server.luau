@@ -1,4 +1,5 @@
 --!strict
+local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -531,7 +532,64 @@ type RunState = {
 	HasGoldenRing: boolean,
 	TouchedIndices: { [number]: boolean },
 	CourseTitle: string,
+	-- Sprint 01 guest lifecycle
+	RunId: string,
+	IsGuest: boolean,
+	TerminalEmitted: boolean,
+	CourseRevision: number,
+	HasHeavyPushGate: boolean,
+	HasManualPiece: boolean,
 }
+
+--[[
+	Guest terminal outcomes (exactly one per RunId):
+	- GuestRunCleared: finish pad validated clear
+	- GuestRunWiped: runner CharacterAdded (death/reset) while Active
+	- GuestRunAbandoned: disconnect, owner leave, course rebuild/clear replacing the run,
+	  or StartPad replacing a prior active guest run
+]]
+local function emitGuestTerminal(runnerId: number, state: RunState?, outcome: string, value: number?)
+	if not state or state.IsGuest ~= true or state.TerminalEmitted == true then
+		return
+	end
+	state.TerminalEmitted = true
+	state.Active = false
+	local runner = Players:GetPlayerByUserId(runnerId)
+	if not runner then
+		return
+	end
+	local v = if value ~= nil then value else math.max(0, math.floor(os.clock() - (state.StartedAt or os.clock())))
+	if outcome == "cleared" then
+		AnalyticsTracker.LogCustom(runner, "GuestRunCleared", v)
+	elseif outcome == "wiped" then
+		AnalyticsTracker.LogCustom(runner, "GuestRunWiped", v)
+	elseif outcome == "abandoned" then
+		AnalyticsTracker.LogCustom(runner, "GuestRunAbandoned", v)
+	end
+end
+
+local function segmentsHaveHeavyPushGate(segments: { any }): boolean
+	for _, seg in ipairs(segments) do
+		local pType = if type(seg) == "table" then tostring(seg.Type) else tostring(seg)
+		if pType == "HeavyPushGate" then
+			return true
+		end
+	end
+	return false
+end
+
+local function segmentsHaveManualPiece(segments: { any }, starterCount: number): boolean
+	if #segments > starterCount then
+		return true
+	end
+	for _, seg in ipairs(segments) do
+		local pType = if type(seg) == "table" then tostring(seg.Type) else tostring(seg)
+		if pType ~= "StoneBlock" then
+			return true
+		end
+	end
+	return false
+end
 
 local function snapshotCourseForRun(segments: { any }): (number, number, boolean)
 	local mutationSum = getCourseMutationMultiplierSum(segments)
@@ -699,9 +757,13 @@ local function syncOwnerGateCollision(ownerUserId: number)
 	end
 end
 
-local function clearRunsTargetingOwner(ownerUserId: number)
+local function clearRunsTargetingOwner(ownerUserId: number, abandonReason: string?)
 	for runnerId, state in pairs(runStateByRunnerId) do
 		if state.TargetOwnerId == ownerUserId then
+			if state.IsGuest and state.Active and not state.TerminalEmitted then
+				local seconds = math.max(0, math.floor(os.clock() - (state.StartedAt or os.clock())))
+				emitGuestTerminal(runnerId, state, "abandoned", seconds)
+			end
 			runStateByRunnerId[runnerId] = nil
 			local runner = Players:GetPlayerByUserId(runnerId)
 			if runner then
@@ -868,6 +930,10 @@ local function tryCompleteRun(runner: Player)
 		end
 		if not ownerPlayer.Parent then
 			completingRunByUserId[runnerId] = nil
+			if isGuestRun then
+				local seconds = math.max(0, math.floor(os.clock() - (state.StartedAt or os.clock())))
+				emitGuestTerminal(runnerId, state, "abandoned", seconds)
+			end
 			runStateByRunnerId[runnerId] = nil
 			return
 		end
@@ -880,6 +946,10 @@ local function tryCompleteRun(runner: Player)
 
 	if not ownerProfile then
 		completingRunByUserId[runnerId] = nil
+		if isGuestRun then
+			local seconds = math.max(0, math.floor(os.clock() - (state.StartedAt or os.clock())))
+			emitGuestTerminal(runnerId, state, "abandoned", seconds)
+		end
 		runStateByRunnerId[runnerId] = nil
 		return
 	end
@@ -887,6 +957,10 @@ local function tryCompleteRun(runner: Player)
 	-- Prefer the snapshot from run start so Soft Rebirth/Clear mid-run cannot erase a finished guest course
 	if segmentCount <= 0 then
 		completingRunByUserId[runnerId] = nil
+		if isGuestRun then
+			local seconds = math.max(0, math.floor(os.clock() - (state.StartedAt or os.clock())))
+			emitGuestTerminal(runnerId, state, "abandoned", seconds)
+		end
 		runStateByRunnerId[runnerId] = nil
 		return
 	end
@@ -900,6 +974,11 @@ local function tryCompleteRun(runner: Player)
 	local legit, legitReason = validateRunLegitimacy(runner, segmentCount, elapsed)
 	if not legit then
 		completingRunByUserId[runnerId] = nil
+		-- Rejected clear ends the run without reward — count as abandon, not wipe/clear
+		if isGuestRun then
+			local seconds = math.max(0, math.floor(elapsed))
+			emitGuestTerminal(runnerId, state, "abandoned", seconds)
+		end
 		runStateByRunnerId[runnerId] = nil
 		feedbackEvent:FireClient(runner, "Info", 0, "Clear rejected: " .. legitReason)
 		syncOwnerGateCollision(ownerUserId)
@@ -1056,6 +1135,21 @@ local function tryCompleteRun(runner: Player)
 	end
 	completingRunByUserId[runnerId] = nil
 
+	-- Guest terminal: cleared (at most one outcome per RunId)
+	if isGuestRun then
+		local clearMs = math.max(0, math.floor((os.clock() - (state.StartedAt or os.clock())) * 1000))
+		emitGuestTerminal(runnerId, state, "cleared", clearMs)
+		local ownerStillHere = Players:GetPlayerByUserId(ownerUserId)
+		if ownerStillHere then
+			local friendOk, isFriend = pcall(function()
+				return runner:IsFriendsWith(ownerUserId)
+			end)
+			if friendOk and isFriend == true then
+				AnalyticsTracker.LogCustom(runner, "FriendCourseCleared", clearMs)
+			end
+		end
+	end
+
 	-- Only consume the active run once the reward is durably saved
 	runStateByRunnerId[runnerId] = nil
 
@@ -1080,6 +1174,7 @@ local function tryCompleteRun(runner: Player)
 			firstClearBonus = starterTrophies
 			AnalyticsTracker.LogStep(runner, 3, "Completed_First_Lane")
 			AnalyticsTracker.LogCustom(runner, "FirstLaneClear", starterTrophies)
+			AnalyticsTracker.LogV2Step(runner, runnerProfile, 3)
 		else
 			runnerProfile.FtueStep = prevFtue
 			runnerProfile.Currency.Trophies = prevTrophies
@@ -1089,8 +1184,55 @@ local function tryCompleteRun(runner: Player)
 		AnalyticsTracker.LogStep(runner, 3, "Completed_First_Lane")
 	end
 
+	-- Builder milestone: own clear of a course that includes a manually placed piece
+	local analyticsDirty = false
+	if not isGuestRun and state.HasManualPiece == true then
+		AnalyticsTracker.MarkBuilderOwnClearWithManual(runner, runnerProfile)
+		analyticsDirty = true
+	end
+
+	-- CourseVerified custom = verification of the run-start course revision only.
+	-- If the course was edited mid-run (revision bumped without ending the run), skip.
+	if not isGuestRun and newlyVerified then
+		local rev = math.max(0, math.floor(tonumber(state.CourseRevision) or 0))
+		local meta = AnalyticsTracker.EnsureMeta(runnerProfile)
+		local currentRev = if meta then math.max(0, math.floor(tonumber(meta.V2.CourseRevision) or 0)) else rev
+		if meta and rev == currentRev then
+			meta.V2.LastVerifiedRevision = rev
+			if meta.V2.FirstCourseVerified ~= true then
+				meta.V2.FirstCourseVerified = true
+				AnalyticsTracker.LogCustom(runner, "FirstCourseVerified", rev, "first_course_verified")
+			end
+			AnalyticsTracker.LogCustom(runner, "CourseVerified", rev, "course_verified_rev_" .. tostring(rev))
+			analyticsDirty = true
+		end
+	end
+
+	-- V2 step 8: own-lane clear of HeavyPushGate course; snapshot must match current revision
+	-- and the live segments must still contain HeavyPushGate (no mid-run edit mismatch).
+	if not isGuestRun and state.HasHeavyPushGate == true then
+		local meta = AnalyticsTracker.EnsureMeta(runnerProfile)
+		local currentRev = if meta then math.max(0, math.floor(tonumber(meta.V2.CourseRevision) or 0)) else -1
+		local runRev = math.max(0, math.floor(tonumber(state.CourseRevision) or 0))
+		local gateStillPresent = segmentsHaveHeavyPushGate(runnerProfile.ObbySegments)
+		local revisionMatches = (runRev == currentRev)
+		if meta and gateStillPresent and revisionMatches then
+			if meta.V2.UpgradedCourseVerified ~= true then
+				meta.V2.UpgradedCourseVerified = true
+				AnalyticsTracker.LogV2Step(runner, runnerProfile, 8)
+				AnalyticsTracker.LogCustom(runner, "UpgradedCourseVerified", runRev, "upgraded_course_verified")
+				analyticsDirty = true
+			else
+				AnalyticsTracker.LogV2Step(runner, runnerProfile, 8)
+			end
+		end
+	end
+
 	DataManager.RecordLaneOutcome(ownerUserId, true)
 	DataManager.SyncAttributes(runner)
+	if analyticsDirty then
+		DataManager.RequestSaveSoon(runner, 2.5)
+	end
 	if ownerRecordPersisted and ownerPlayer then
 		DataManager.SyncAttributes(ownerPlayer)
 	end
@@ -1328,6 +1470,11 @@ local function wireStartPadTouch(startPad: BasePart, ownerUserId: number, ownerP
 		end
 		local existing = runStateByRunnerId[toucher.UserId]
 		if not existing or not existing.Active or existing.TargetOwnerId ~= ownerUserId or existing.ClearedIndex > 0 then
+			-- Replacing an active guest run → abandon prior RunId
+			if existing and existing.Active and existing.IsGuest and not existing.TerminalEmitted then
+				local seconds = math.max(0, math.floor(os.clock() - (existing.StartedAt or os.clock())))
+				emitGuestTerminal(toucher.UserId, existing, "abandoned", seconds)
+			end
 			local segCount, mutationSum, hasGoldenRing = snapshotCourseForRun(currentOwnerProfile.ObbySegments)
 			local courseTitle = "Lane Run"
 			if currentOwnerProfile.CourseVerified == true then
@@ -1337,6 +1484,10 @@ local function wireStartPadTouch(startPad: BasePart, ownerUserId: number, ownerP
 			else
 				courseTitle = ownerPlayer.Name .. "'s Lane"
 			end
+			local isGuest = toucher.UserId ~= ownerUserId
+			local meta = AnalyticsTracker.EnsureMeta(currentOwnerProfile)
+			local courseRevision = if meta then math.max(0, math.floor(tonumber(meta.V2.CourseRevision) or 0)) else 0
+			local starterCount = getStarterLaneStoneCount()
 			runStateByRunnerId[toucher.UserId] = {
 				Active = true,
 				TargetOwnerId = ownerUserId,
@@ -1348,12 +1499,36 @@ local function wireStartPadTouch(startPad: BasePart, ownerUserId: number, ownerP
 				HasGoldenRing = hasGoldenRing,
 				TouchedIndices = {},
 				CourseTitle = courseTitle,
+				RunId = HttpService:GenerateGUID(false),
+				IsGuest = isGuest,
+				TerminalEmitted = false,
+				CourseRevision = courseRevision,
+				HasHeavyPushGate = segmentsHaveHeavyPushGate(currentOwnerProfile.ObbySegments),
+				HasManualPiece = segmentsHaveManualPiece(currentOwnerProfile.ObbySegments, starterCount),
 			}
 			syncOwnerGateCollision(ownerUserId)
 			feedbackEvent:FireClient(toucher, "ResetGates", ownerUserId)
 			feedbackEvent:FireClient(toucher, "RunStarted", segCount, ownerPlayer.Name, ownerUserId)
-			if toucher.UserId ~= ownerUserId then
+			if isGuest then
 				notifyLaneOwner(ownerUserId, "VisitorStarted", toucher.DisplayName, segCount)
+				AnalyticsTracker.LogCustom(toucher, "GuestRunStarted", segCount)
+				AnalyticsTracker.MarkRealGuestActivity(currentOwnerProfile)
+				local runnerProfile = DataManager.GetProfile(toucher)
+				if runnerProfile then
+					AnalyticsTracker.MarkBuilderGuestAttempt(toucher, runnerProfile)
+					-- Piggyback guest milestone on next natural save (no forced write)
+					DataManager.RequestSaveSoon(toucher, 4)
+					DataManager.RequestSaveSoon(ownerPlayer, 4)
+				end
+			else
+				-- Own starter run for V2 step 2
+				local runnerProfile = DataManager.GetProfile(toucher)
+				if runnerProfile then
+					local ftue = math.max(0, math.floor(tonumber(runnerProfile.FtueStep) or 0))
+					if runnerProfile.StarterLaneSeeded == true and ftue <= 1 then
+						AnalyticsTracker.LogV2Step(toucher, runnerProfile, 2)
+					end
+				end
 			end
 		end
 	end)
@@ -1666,6 +1841,10 @@ local function bindPlayer(player: Player)
 		runStateByRunnerId[player.UserId] = nil
 		if existing and existing.Active then
 			local wipedOwnerId = existing.TargetOwnerId
+			-- Wipe = death/reset mid-run (distinct from disconnect abandon)
+			if existing.IsGuest and not existing.TerminalEmitted then
+				emitGuestTerminal(player.UserId, existing, "wiped", math.max(0, math.floor(tonumber(existing.ClearedIndex) or 0)))
+			end
 			DataManager.RecordLaneOutcome(wipedOwnerId, false)
 			syncOwnerGateCollision(wipedOwnerId)
 			feedbackEvent:FireClient(player, "ResetGates", wipedOwnerId)
@@ -1725,7 +1904,14 @@ Players.PlayerAdded:Connect(bindPlayer)
 
 Players.PlayerRemoving:Connect(function(player)
 	local userId = player.UserId
-	clearRunsTargetingOwner(userId)
+	-- Runner disconnect mid guest run → abandon
+	local ownRun = runStateByRunnerId[userId]
+	if ownRun and ownRun.Active and ownRun.IsGuest and not ownRun.TerminalEmitted then
+		local seconds = math.max(0, math.floor(os.clock() - (ownRun.StartedAt or os.clock())))
+		emitGuestTerminal(userId, ownRun, "abandoned", seconds)
+	end
+	-- Owner leave abandons guests targeting this lane
+	clearRunsTargetingOwner(userId, "owner_leave")
 	bounceDebounceByUserId[userId] = nil
 	speedBoostTokenByUserId[userId] = nil
 	if obbyFoldersByUserId[userId] then
@@ -1740,11 +1926,13 @@ Players.PlayerRemoving:Connect(function(player)
 end)
 
 placeFunc.OnServerInvoke = function(player: Player, pieceType: any, turnArg: any): (boolean, string)
+	local placeStartedAt = os.clock()
 	if type(pieceType) ~= "string" then
 		return false, "Invalid piece type."
 	end
 
 	if DataManager.IsProfileBusy(player) then
+		AnalyticsTracker.LogPlacementDiag(player, "PlacementBusyReject", 1)
 		return false, "Inventory busy. Try again in a moment."
 	end
 
@@ -1836,6 +2024,7 @@ placeFunc.OnServerInvoke = function(player: Player, pieceType: any, turnArg: any
 		usedBlueprint = true
 	elseif pieceDef.MerchantExclusive then
 		DataManager.SetProfileBusy(player, false)
+		AnalyticsTracker.LogPlacementDiag(player, "PlacementRejected", 1)
 		return false, ("Buy %s from the Forge Merchant first!"):format(pieceType)
 	else
 		local costTable = if type(pieceDef.Cost) == "table" then pieceDef.Cost else {}
@@ -1863,7 +2052,10 @@ placeFunc.OnServerInvoke = function(player: Player, pieceType: any, turnArg: any
 	profile.CourseVerified = false
 	resetVerifiedBestTime(profile)
 
+	local saveStartedAt = os.clock()
 	local saved = DataManager.SaveProfileNow(player)
+	local saveMs = math.max(0, math.floor((os.clock() - saveStartedAt) * 1000))
+	AnalyticsTracker.LogPlacementDiag(player, "PlacementSaveLatencyMs", saveMs)
 	if not saved then
 		if usedBlueprint then
 			profile.BlueprintInventory[pieceType] = if prevBlueprint > 0 then prevBlueprint else nil
@@ -1878,7 +2070,20 @@ placeFunc.OnServerInvoke = function(player: Player, pieceType: any, turnArg: any
 		profile.BountyClaimedBy = prevBountyClaimed
 		DataManager.SetProfileBusy(player, false)
 		DataManager.SyncAttributes(player)
+		AnalyticsTracker.LogPlacementDiag(player, "PlacementSaveFailed", 1)
 		return false, "Place failed to save. Please try again."
+	end
+
+	-- Sprint 01: revision + guest-edit + builder milestones (piggybacked on this or next save)
+	AnalyticsTracker.BumpCourseRevision(profile)
+	AnalyticsTracker.TryCourseEditedAfterGuest(player, profile)
+	AnalyticsTracker.MarkBuilderManualPlace(player, profile)
+	if pieceType == "HeavyPushGate" then
+		local meta = AnalyticsTracker.EnsureMeta(profile)
+		if meta and meta.V2.FirstHeavyPushGatePlaced ~= true then
+			meta.V2.FirstHeavyPushGatePlaced = true
+			AnalyticsTracker.LogV2Step(player, profile, 7)
+		end
 	end
 
 	-- Phase 8 FTUE: first StoneBlock place advances guide to step 1 (persist before unlock busy)
@@ -1896,10 +2101,16 @@ placeFunc.OnServerInvoke = function(player: Player, pieceType: any, turnArg: any
 
 	DataManager.SetProfileBusy(player, false)
 	DataManager.SyncAttributes(player)
+	-- AnalyticsMeta mutated after primary save — coalesce onto next persistence (no extra sync write)
+	DataManager.RequestSaveSoon(player, 2.5)
 
 	-- Ability-gated pieces placed mid-run can softlock guests who cannot clear them — reset those runs
 	local clearsRuns = type(pieceDef.RequiredAbility) == "string" and pieceDef.RequiredAbility ~= ""
+	local rebuildStartedAt = os.clock()
 	rebuildPlayerObby(player, clearsRuns)
+	AnalyticsTracker.LogPlacementDiag(player, "LaneRebuildMs", math.max(0, math.floor((os.clock() - rebuildStartedAt) * 1000)))
+	AnalyticsTracker.LogPlacementDiag(player, "PlacementServerMs", math.max(0, math.floor((os.clock() - placeStartedAt) * 1000)))
+	AnalyticsTracker.LogPlacementDiag(player, "PlacementSuccess", 1)
 
 	if not clearsRuns then
 		-- Re-open already-pushed gates for active runners (rebuild reseals gates)

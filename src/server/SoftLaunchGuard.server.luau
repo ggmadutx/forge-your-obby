@@ -465,5 +465,17 @@ task.spawn(function()
 	print("  5) EXPLORE: Grove / Scrap Yard / Magma Vent / Glacier nodes + Scrapyard egg")
 	print("  6) GYM LOOK: Anvil dumbbells, squat rack, turbine treadmill props")
 	print("  7) FTUE 3–5 + weekly gift / shop products")
+	print("  Sprint01: ActivationLoop_v2 = NEW cohort only · Partial = ActivationV2_PartialStep customs")
+	print("  Sprint01: GuestRun* exclusivity · BuilderActivated · SpectateStarted on WATCH only")
+	print("  Sprint01: mobile banner/shop clamp · Placement* diag · revision-matched verify")
 	print(("  SoftLaunchReady=%s"):format(tostring(ready)))
+
+	local analytics = if type(GameConfig.Analytics) == "table" then GameConfig.Analytics else nil
+	if analytics then
+		print(("[SoftLaunch] Analytics: V1=%s (deprecated activation) · V2=%s · diagSample=%.2f"):format(
+			tostring(analytics.FunnelV1Name or "CoreOnboardingLoop"),
+			tostring(analytics.FunnelV2Name or "ActivationLoop_v2"),
+			tonumber(analytics.PlacementDiagSampleRate) or 1
+		))
+	end
 end)

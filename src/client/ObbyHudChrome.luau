@@ -17,6 +17,7 @@ local function createObbyHud(ctx: any): any
 	local toastBus = ctx.toastBus
 	local claimOfflineFunc = ctx.claimOfflineFunc
 	local claimWeeklyGiftFunc = ctx.claimWeeklyGiftFunc
+	local clientMetric = ctx.clientMetric
 
 	local screenGui = Instance.new("ScreenGui")
 	screenGui.Name = "ForgeUnifiedHud"
@@ -26,6 +27,19 @@ local function createObbyHud(ctx: any): any
 	-- Sibling: modal children aren't buried under a full-screen scrim (Global ZIndex bug)
 	screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	screenGui.Parent = playerGui
+
+	local function viewportSize(): Vector2
+		local cam = workspace.CurrentCamera
+		if cam then
+			return cam.ViewportSize
+		end
+		return Vector2.new(1280, 720)
+	end
+	local function clampBannerWidth(desired: number, margin: number?): number
+		local m = math.max(16, math.floor(tonumber(margin) or 24))
+		local vw = math.max(320, math.floor(viewportSize().X))
+		return math.max(200, math.min(desired, vw - m))
+	end
 	
 	-- Stacked top chrome (IgnoreGuiInset): sit below Roblox core buttons
 	local HUD_TOP = 52
@@ -142,8 +156,10 @@ local function createObbyHud(ctx: any): any
 	local coursePill = makeTopStat(topRowPrimary, "CoursePill", 110, Color3.fromRGB(130, 235, 165), "OBBY: 0/20")
 	local trophiesPill = makeTopStat(topRowPrimary, "TrophiesPill", 150, Color3.fromRGB(255, 215, 70), "TROPHIES: 0 (R0)")
 	local statsPill = makeTopStat(topRowPrimary, "StatsPill", 210, Color3.fromRGB(255, 165, 95), "Up: 5 | Low: 5 | Cardio: 5")
-	local oresPill = makeTopStat(topRowSecondary, "OresPill", if IS_TOUCH then 520 else 620, Color3.fromRGB(175, 225, 255), "Loading mats…")
+	local oresPillDesired = if IS_TOUCH then 520 else 620
+	local oresPill = makeTopStat(topRowSecondary, "OresPill", clampBannerWidth(oresPillDesired), Color3.fromRGB(175, 225, 255), "Loading mats…")
 	oresPill.TextXAlignment = Enum.TextXAlignment.Center
+	oresPill.TextWrapped = IS_TOUCH
 	
 	-- Mutated ore bag (server syncs Mutated_Molten / Prismatic / VoidTouched)
 	local MUTATED_ORDER = { "Molten", "Prismatic", "VoidTouched" }
@@ -154,7 +170,7 @@ local function createObbyHud(ctx: any): any
 	}
 	local mutatedPill = Instance.new("TextLabel")
 	mutatedPill.Name = "MutatedOreBagPill"
-	mutatedPill.Size = UDim2.fromOffset(if IS_TOUCH then 340 else 300, 24)
+	mutatedPill.Size = UDim2.fromOffset(clampBannerWidth(if IS_TOUCH then 340 else 300), 24)
 	mutatedPill.Position = UDim2.new(0.5, 0, 0, HUD_BELOW_TOP)
 	mutatedPill.AnchorPoint = Vector2.new(0.5, 0)
 	mutatedPill.BackgroundColor3 = Color3.fromRGB(28, 22, 40)
@@ -277,8 +293,10 @@ local function createObbyHud(ctx: any): any
 	-- 4. Welcome-Back Offline Progress Banner (hero when lane grew)
 	local offlineBanner = Instance.new("Frame")
 	offlineBanner.Name = "OfflineRewardBanner"
-	offlineBanner.Size = UDim2.fromOffset(500, 72)
-	offlineBanner.Position = UDim2.new(0.5, -250, 0, STACK_OFFLINE_Y)
+	local offlineW = clampBannerWidth(500)
+	offlineBanner.Size = UDim2.fromOffset(offlineW, 72)
+	offlineBanner.Position = UDim2.new(0.5, -math.floor(offlineW / 2), 0, STACK_OFFLINE_Y)
+	offlineBanner.AnchorPoint = Vector2.new(0, 0)
 	styleCard(offlineBanner, Color3.fromRGB(255, 215, 70), 10)
 	offlineBanner.Visible = false
 	offlineBanner.Parent = screenGui
@@ -421,10 +439,12 @@ local function createObbyHud(ctx: any): any
 			elseif hasRust and not hasOffline then Color3.fromRGB(255, 220, 170)
 			else Color3.fromRGB(255, 230, 120)
 		offlineText.Text = table.concat(lines, "\n")
+		offlineText.TextWrapped = true
 		local lineCount = math.max(1, #lines)
-		local bannerH = math.clamp(56 + lineCount * 18, 72, 120)
-		offlineBanner.Size = UDim2.fromOffset(520, bannerH)
-		offlineBanner.Position = UDim2.new(0.5, -260, 0, STACK_OFFLINE_Y)
+		local bannerH = math.clamp(56 + lineCount * 18, 72, 140)
+		local bw = clampBannerWidth(520)
+		offlineBanner.Size = UDim2.fromOffset(bw, bannerH)
+		offlineBanner.Position = UDim2.new(0.5, -math.floor(bw / 2), 0, STACK_OFFLINE_Y)
 		local stroke = offlineBanner:FindFirstChildOfClass("UIStroke")
 		if stroke then
 			stroke.Color = if pendingM > 0 then Color3.fromRGB(195, 120, 255) else Color3.fromRGB(255, 215, 70)
@@ -459,8 +479,9 @@ local function createObbyHud(ctx: any): any
 	-- Soft-launch: Studio-only style publish reminder when catalog Ids are still placeholders
 	local publishBanner = Instance.new("Frame")
 	publishBanner.Name = "SoftLaunchPublishBanner"
-	publishBanner.Size = UDim2.fromOffset(520, 36)
-	publishBanner.Position = UDim2.new(0.5, -260, 0, STACK_PROMO_Y)
+	local publishW = clampBannerWidth(520)
+	publishBanner.Size = UDim2.fromOffset(publishW, 36)
+	publishBanner.Position = UDim2.new(0.5, -math.floor(publishW / 2), 0, STACK_PROMO_Y)
 	styleCard(publishBanner, Color3.fromRGB(255, 140, 70), 8)
 	publishBanner.Visible = false
 	publishBanner.Parent = screenGui
@@ -471,6 +492,7 @@ local function createObbyHud(ctx: any): any
 	publishText.BackgroundTransparency = 1
 	publishText.Font = Enum.Font.GothamBold
 	publishText.TextSize = 12
+	publishText.TextWrapped = true
 	publishText.TextXAlignment = Enum.TextXAlignment.Left
 	publishText.TextColor3 = Color3.fromRGB(255, 245, 230)
 	publishText.Text = "SOFT LAUNCH: paste live Creator Hub Ids for TrophyFrenzy / LowG products"
@@ -589,8 +611,10 @@ local function createObbyHud(ctx: any): any
 	
 	local browseModal = Instance.new("Frame")
 	browseModal.Name = "LaneBrowserModal"
-	browseModal.Size = UDim2.fromOffset(380, 320)
-	browseModal.Position = UDim2.new(0.5, -190, 0.5, -160)
+	local browseW = clampBannerWidth(380, 32)
+	local browseH = math.min(320, math.max(220, math.floor(viewportSize().Y * 0.55)))
+	browseModal.Size = UDim2.fromOffset(browseW, browseH)
+	browseModal.Position = UDim2.new(0.5, -math.floor(browseW / 2), 0.5, -math.floor(browseH / 2))
 	styleCard(browseModal, Color3.fromRGB(90, 160, 220), 12)
 	browseModal.Visible = false
 	browseModal.Parent = screenGui
@@ -688,6 +712,12 @@ local function createObbyHud(ctx: any): any
 					return
 				end
 				browseModal.Visible = false
+				if clientMetric then
+					-- value is always 1 server-side; never send userIds
+					pcall(function()
+						clientMetric:FireServer("LaneBrowserSelect", 1)
+					end)
+				end
 				teleportToStartPad(pad)
 				showToast(("Visiting %s — touch Start Pad to run!"):format(label), Color3.fromRGB(135, 215, 255))
 			end)
@@ -847,6 +877,33 @@ local function createObbyHud(ctx: any): any
 		refreshLaneBrowser = refreshLaneBrowser,
 		showEndOfRunCard = showEndOfRunCard,
 	}
+
+	local function refreshHudLayout()
+		local ow = clampBannerWidth(oresPillDesired)
+		oresPill.Size = UDim2.fromOffset(ow, 22)
+		mutatedPill.Size = UDim2.fromOffset(clampBannerWidth(if IS_TOUCH then 340 else 300), 24)
+		local pw = clampBannerWidth(520)
+		publishBanner.Size = UDim2.fromOffset(pw, publishBanner.Size.Y.Offset)
+		publishBanner.Position = UDim2.new(0.5, -math.floor(pw / 2), 0, STACK_PROMO_Y)
+		local bw = clampBannerWidth(520)
+		offlineBanner.Size = UDim2.fromOffset(bw, offlineBanner.Size.Y.Offset)
+		offlineBanner.Position = UDim2.new(0.5, -math.floor(bw / 2), 0, STACK_OFFLINE_Y)
+		local brW = clampBannerWidth(380, 32)
+		local brH = math.min(320, math.max(220, math.floor(viewportSize().Y * 0.55)))
+		browseModal.Size = UDim2.fromOffset(brW, brH)
+		browseModal.Position = UDim2.new(0.5, -math.floor(brW / 2), 0.5, -math.floor(brH / 2))
+	end
+	local cam = workspace.CurrentCamera
+	if cam then
+		cam:GetPropertyChangedSignal("ViewportSize"):Connect(refreshHudLayout)
+	end
+	workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+		local c = workspace.CurrentCamera
+		if c then
+			c:GetPropertyChangedSignal("ViewportSize"):Connect(refreshHudLayout)
+			refreshHudLayout()
+		end
+	end)
 end
 
 return createObbyHud

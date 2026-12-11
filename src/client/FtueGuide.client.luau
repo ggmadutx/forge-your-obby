@@ -1,9 +1,12 @@
 --!strict
--- Guides new players through CoreOnboardingLoop steps 1–6 (Place → Lane → Mine → Craft → Ability).
+-- Guides new players through FTUE beats (run starter → mine → craft → Heavy Push).
+-- Analytics funnel ActivationLoop_v2 is server-authoritative; this UI is coach-only.
+-- CoreOnboardingLoop (V1) remains for historical analytics continuity only.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
 
 local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
 
@@ -29,10 +32,25 @@ gui.DisplayOrder = 25
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui.Parent = PlayerGui
 
+local function viewportSize(): Vector2
+	local cam = Workspace.CurrentCamera
+	if cam then
+		return cam.ViewportSize
+	end
+	return Vector2.new(1280, 720)
+end
+
+local function bannerWidth(): number
+	local desired = if TOUCH_ONLY then 520 else 560
+	local vw = math.max(320, math.floor(viewportSize().X))
+	return math.max(220, math.min(desired, vw - 24))
+end
+
 -- Align with ForgeUnifiedHud STACK_GUIDE_Y (~144): below top pills, above status/toasts
 local banner = Instance.new("Frame")
 banner.Name = "FtueBanner"
-banner.Size = UDim2.fromOffset(if TOUCH_ONLY then 520 else 560, if TOUCH_ONLY then 58 else 52)
+local bw = bannerWidth()
+banner.Size = UDim2.fromOffset(bw, if TOUCH_ONLY then 58 else 52)
 banner.Position = UDim2.new(0.5, 0, 0, 126)
 banner.AnchorPoint = Vector2.new(0.5, 0)
 banner.BackgroundColor3 = Color3.fromRGB(20, 26, 40)
@@ -63,8 +81,19 @@ label.TextTransparency = 0
 label.Text = ""
 label.Parent = banner
 
+local function refreshLayout()
+	local w = bannerWidth()
+	local h = if TOUCH_ONLY then 58 else 52
+	-- Extra height on very narrow viewports so wrapped copy stays readable (keep ≥14pt)
+	if TOUCH_ONLY and w < 360 then
+		h = 72
+	end
+	banner.Size = UDim2.fromOffset(w, h)
+end
+
 -- FtueStep: 0 rare (pre-seed usually lands on 1) → 1 run starter → 2 mine → 3 Anvil → 4 Heavy Push → 5+ done
 local function refreshFtue()
+	refreshLayout()
 	local step = math.max(0, math.floor(tonumber(LocalPlayer:GetAttribute("FtueStep")) or 0))
 	-- Client-side catch-up while server reconcile/sync catches soft-launch out-of-order craft
 	if step < 4 and LocalPlayer:GetAttribute("Equip_AnvilDumbbells") == true then
@@ -105,3 +134,15 @@ LocalPlayer:GetAttributeChangedSignal("FtueStep"):Connect(refreshFtue)
 LocalPlayer:GetAttributeChangedSignal("Equip_AnvilDumbbells"):Connect(refreshFtue)
 LocalPlayer:GetAttributeChangedSignal("Ability_HeavyPush"):Connect(refreshFtue)
 refreshFtue()
+
+local function bindViewport(cam: Camera?)
+	if not cam then
+		return
+	end
+	cam:GetPropertyChangedSignal("ViewportSize"):Connect(refreshFtue)
+end
+bindViewport(Workspace.CurrentCamera)
+Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+	bindViewport(Workspace.CurrentCamera)
+	refreshFtue()
+end)

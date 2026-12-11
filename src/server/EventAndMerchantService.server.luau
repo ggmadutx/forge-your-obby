@@ -1560,6 +1560,8 @@ local function spawnNpcRunOnLane(ownerPlayer: Player)
 								DataManager.SetProfileBusy(currentOwner, false)
 								DataManager.SyncAttributes(currentOwner)
 								feedbackEvent:FireClient(currentOwner, "NpcRoyalty", royalty, npcName)
+								-- Explicit NPC metric — never alias as Guest*
+								AnalyticsTracker.LogCustom(currentOwner, "NpcLaneCleared", royalty)
 								return
 							end
 

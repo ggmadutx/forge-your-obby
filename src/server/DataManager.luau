@@ -90,6 +90,8 @@ local function createDefaultProfile()
 		-- Temporary warm-up rust (not a permanent stat cut)
 		RustStacks = 0,
 		RustRepsLeft = 0,
+		-- Sprint 01: analytics milestones piggybacked on normal saves (no extra DataStore writes)
+		AnalyticsMeta = nil,
 	}
 end
 
@@ -348,6 +350,11 @@ local function hydrateProfile(raw: any)
 	profile.LaneClears = math.max(0, math.floor(tonumber(profile.LaneClears) or 0))
 	profile.StarterLaneSeeded = profile.StarterLaneSeeded == true
 	profile.StarterPackClaimed = profile.StarterPackClaimed == true
+	-- Sprint 01 analytics metadata (backward-compatible; EnsureMeta fills defaults)
+	if type(profile.AnalyticsMeta) ~= "table" then
+		profile.AnalyticsMeta = {}
+	end
+	AnalyticsTracker.EnsureMeta(profile)
 	if type(profile.PendingPaidChaos) ~= "table" then
 		profile.PendingPaidChaos = {}
 	else
@@ -1771,6 +1778,8 @@ local function loadPlayer(player: Player)
 
 	DataManager.SyncAttributes(player)
 	AnalyticsTracker.StartPlayerSession(player)
+	-- V2 enroll / Profile_Ready (multi-session funnel; veterans skipped — no fabricated history)
+	AnalyticsTracker.OnProfileReady(player, loadedProfile)
 
 	-- Soft launch: rebuild world pieces so overnight mutations are visible
 	if mutatedLane then
