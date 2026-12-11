@@ -40,6 +40,23 @@ FeaturedLanes.Presets = {
 			{ Type = "WindUpdraft" },
 		},
 	},
+	-- Sprint 02A showcase aspiration (display-only on empty lanes)
+	{
+		Name = "Forge Masterwork",
+		Difficulty = "Showcase",
+		Segments = {
+			{ Type = "StoneBlock" },
+			{ Type = "HeavyPushGate" },
+			{ Type = "SpeedStrip" },
+			{ Type = "BouncePad" },
+			{ Type = "HighLedge" },
+			{ Type = "DashGap" },
+			{ Type = "SweeperBeam" },
+			{ Type = "WindUpdraft" },
+			{ Type = "CollapsingMagma" },
+			{ Type = "GlacierSlalom" },
+		},
+	},
 }
 
 local function verifiedBadgeImage(): string

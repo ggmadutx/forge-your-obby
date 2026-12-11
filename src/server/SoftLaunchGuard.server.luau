@@ -468,6 +468,16 @@ task.spawn(function()
 	print("  Sprint01: ActivationLoop_v2 = NEW cohort only · Partial = ActivationV2_PartialStep customs")
 	print("  Sprint01: GuestRun* exclusivity · BuilderActivated · SpectateStarted on WATCH only")
 	print("  Sprint01: mobile banner/shop clamp · Placement* diag · revision-matched verify")
+	print("  Sprint02A: GrandForge + ArchitectArena kit + resource dress + client WorldIdentityFx")
+	local identity = if type(GameConfig.WorldIdentity) == "table" then GameConfig.WorldIdentity else nil
+	if identity then
+		print(("[SoftLaunch] WorldIdentity art=%s · forge=%s · arenas=%s · resources=%s"):format(
+			tostring(identity.ArtDirection or "?"),
+			tostring(identity.GrandForgeEnabled ~= false),
+			tostring(identity.ArchitectArenaKitEnabled ~= false),
+			tostring(identity.ResourceDressEnabled ~= false)
+		))
+	end
 	print(("  SoftLaunchReady=%s"):format(tostring(ready)))
 
 	local analytics = if type(GameConfig.Analytics) == "table" then GameConfig.Analytics else nil

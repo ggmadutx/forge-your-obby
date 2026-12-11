@@ -10,6 +10,7 @@ local ServerStorage = game:GetService("ServerStorage")
 local Workspace = game:GetService("Workspace")
 
 local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
+local WorldIdentityBuilder = require(script.Parent:WaitForChild("WorldIdentityBuilder"))
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 local DataManager = require(script.Parent:WaitForChild("DataManager"))
 local SkyController = require(script.Parent:WaitForChild("SkyController"))
@@ -951,10 +952,18 @@ local function buildWorldZones()
 	fountainLight.Range = 22
 	fountainLight.Parent = fountainWater
 
-	-- Plaza monument + pillars (south of fountain so hub sign / FTUE stay readable)
-	placeLandmarkOrFallback(hub, "PlazaAnvil", "PlazaAnvil", CFrame.new(0, 0, 10), 1, true, true, function()
-		buildProceduralPlazaAnvil(hub, "PlazaAnvil", CFrame.new(0, 0, 10))
-	end)
+	-- Sprint 02A: Grand Forge landmark (replaces small PlazaAnvil). Pedestal-only collision.
+	-- Prefer ServerStorage "GrandForge" mesh kit when authored; else procedural.
+	local identity = if type(GameConfig.WorldIdentity) == "table" then GameConfig.WorldIdentity else nil
+	if identity == nil or identity.GrandForgeEnabled ~= false then
+		WorldIdentityBuilder.BuildGrandForge(hub, CFrame.new(0, 0, 10))
+		WorldIdentityBuilder.ApplyPlazaAccents(hub)
+		WorldIdentityBuilder.BuildShowcaseBeacon(hub)
+	else
+		placeLandmarkOrFallback(hub, "PlazaAnvil", "PlazaAnvil", CFrame.new(0, 0, 10), 1, true, true, function()
+			buildProceduralPlazaAnvil(hub, "PlazaAnvil", CFrame.new(0, 0, 10))
+		end)
+	end
 	for i, pillarCf in ipairs({
 		CFrame.new(-22, 0, -22),
 		CFrame.new(22, 0, -22),
@@ -966,7 +975,7 @@ local function buildWorldZones()
 		end)
 	end
 
-	makeSign(hub, "HubSign", Vector3.new(0, 5, -14), "FORGE & OBBY PLAZA", "Build • Mine • Compete", Color3.fromRGB(255, 196, 54))
+	makeSign(hub, "HubSign", Vector3.new(0, 5, -14), "FORGE YOUR OBBY", "Forge the course · Make them wipe", Color3.fromRGB(255, 196, 54))
 
 	local trollLedge = makePart(
 		hub,
@@ -1138,6 +1147,10 @@ local function buildWorldZones()
 		if GameConfig.IsLiveAssetId(iconId) then
 			applyStudTexture(targetPart, iconId, 5, 0.35, Color3.fromRGB(245, 240, 230))
 		end
+		local idCfg = if type(GameConfig.WorldIdentity) == "table" then GameConfig.WorldIdentity else nil
+		if idCfg == nil or idCfg.ResourceDressEnabled ~= false then
+			WorldIdentityBuilder.DressMineNode(targetPart, oreKey)
+		end
 	end
 
 	if type(veinCfg) == "table" then
@@ -1173,6 +1186,10 @@ local function buildWorldZones()
 		local iconId = if type(quarryIcons) == "table" then quarryIcons[oreType] else nil
 		if GameConfig.IsLiveAssetId(iconId) then
 			applyStudTexture(node, iconId, 5, 0.35, Color3.fromRGB(245, 240, 230))
+		end
+		local idCfg = if type(GameConfig.WorldIdentity) == "table" then GameConfig.WorldIdentity else nil
+		if idCfg == nil or idCfg.ResourceDressEnabled ~= false then
+			WorldIdentityBuilder.DressMineNode(node, oreType)
 		end
 	end
 

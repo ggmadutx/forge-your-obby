@@ -15,6 +15,7 @@ local ObstacleRuntime = require(script.Parent:WaitForChild("ObstacleRuntime"))
 local FeaturedLanes = require(script.Parent:WaitForChild("FeaturedLanes"))
 local AnalyticsTracker = require(script.Parent:WaitForChild("AnalyticsTracker"))
 local DressKitBuilder = require(script.Parent:WaitForChild("DressKitBuilder"))
+local WorldIdentityBuilder = require(script.Parent:WaitForChild("WorldIdentityBuilder"))
 local PieceSpecs = require(ReplicatedStorage.Shared.PieceSpecs)
 local LanePath = require(ReplicatedStorage.Shared.LanePath)
 local PIECE_SPECS = PieceSpecs
@@ -1747,6 +1748,7 @@ local function rebuildPlayerObby(ownerPlayer: Player, clearActiveRuns: boolean?)
 	end
 
 	-- Finish Trophy platform (skip for featured showcase fallbacks)
+	local finishCf: CFrame? = nil
 	if not isFeaturedFallback then
 		local finishPad = Instance.new("Part")
 		finishPad.Name = "FinishTrophyPad"
@@ -1763,8 +1765,27 @@ local function rebuildPlayerObby(ownerPlayer: Player, clearActiveRuns: boolean?)
 		finishPadsByUserId[ownerUserId] = finishPad
 		wireFinishPadTouch(finishPad, ownerUserId)
 		CollectionService:AddTag(finishPad, "ObbyCheckpoint")
+		finishCf = finishPad.CFrame
 	else
 		finishPadsByUserId[ownerUserId] = nil
+		-- Showcase preview still gets a visual finish frame at computed tip
+		finishCf = LanePath.FinishCFrame(tipAfter, facingAfter)
+	end
+
+	-- Sprint 02A: Architect arena kit (decorative only — no collision / no checkpoint tags)
+	local identity = if type(GameConfig.WorldIdentity) == "table" then GameConfig.WorldIdentity else nil
+	if identity == nil or identity.ArchitectArenaKitEnabled ~= false then
+		local verified = profile.CourseVerified == true
+		WorldIdentityBuilder.DressArchitectArena(
+			folder,
+			origin,
+			if isFeaturedFallback then laneTitle else ownerPlayer.DisplayName,
+			count,
+			finishCf,
+			facingAfter,
+			verified,
+			isFeaturedFallback
+		)
 	end
 
 	-- Tip/facing for client ghost preview (real lane segments only; empty = start pad)

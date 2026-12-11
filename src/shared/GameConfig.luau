@@ -1441,6 +1441,39 @@ GameConfig.CtrScale = {
 	},
 }
 
+--[[
+	Sprint 02A — Industrial Fantasy Playground visual identity.
+	Procedural kits in WorldIdentityBuilder; optional ServerStorage mesh overrides.
+]]
+GameConfig.WorldIdentity = {
+	ArtDirection = "IndustrialFantasyPlayground",
+	GrandForgeEnabled = true,
+	ArchitectArenaKitEnabled = true,
+	ResourceDressEnabled = true,
+	ClientFxEnabled = true,
+	-- Optional authored overrides (place in ServerStorage; not Roblox asset IDs)
+	OptionalStudioMeshes = {
+		{
+			Name = "GrandForge",
+			Kind = "Model",
+			Pivot = "bottom-center of pedestal",
+			ApproxSizeStuds = Vector3.new(16, 18, 16),
+			Collision = "Pedestal only; hammer/furnace CanCollide=false",
+			Material = "Forged steel + molten gold accents + electric blue neon",
+			Integration = "WorldIdentityBuilder.BuildGrandForge / HubPlaza @ (0,0,10)",
+		},
+		{
+			Name = "MineNode_Iron_Dress",
+			Kind = "Model",
+			Pivot = "node center",
+			ApproxSizeStuds = Vector3.new(7, 6, 7),
+			Collision = "None on dress; MineNode part remains hitbox",
+			Material = "Layered iron crystal / slag",
+			Integration = "Optional future: WorldIdentityBuilder.DressMineNode override",
+		},
+	},
+}
+
 -- Phase 12 Saturday Update Gift: once per UTC week (rotating small drip)
 GameConfig.WeeklyUpdateGift = {
 	-- Lua os.date("*t").wday: Sunday=1 … Saturday=7. Soft prefer Saturday; claimable all week.
