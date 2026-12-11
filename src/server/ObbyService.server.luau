@@ -350,6 +350,131 @@ local function grantPrestigeChargesToast(player: Player, amount: number, reason:
 	end
 end
 
+-- Guest clear → owner royalty/mastery: queue if owner profile is busy so credit is never dropped
+type PendingGuestCredit = { GuestClears: number, RunnerNames: { string } }
+local pendingGuestCreditsByOwner: { [number]: PendingGuestCredit } = {}
+
+local function enqueueGuestOwnerCredit(ownerUserId: number, runnerName: string)
+	if ownerUserId <= 0 then
+		return
+	end
+	local bag = pendingGuestCreditsByOwner[ownerUserId]
+	if not bag then
+		bag = { GuestClears = 0, RunnerNames = {} }
+		pendingGuestCreditsByOwner[ownerUserId] = bag
+	end
+	bag.GuestClears += 1
+	table.insert(bag.RunnerNames, runnerName)
+end
+
+local function tryFlushGuestOwnerCredit(ownerUserId: number): boolean
+	local bag = pendingGuestCreditsByOwner[ownerUserId]
+	if not bag or bag.GuestClears <= 0 then
+		pendingGuestCreditsByOwner[ownerUserId] = nil
+		return true
+	end
+	local currentOwner = Players:GetPlayerByUserId(ownerUserId)
+	if not currentOwner or not currentOwner.Parent then
+		-- Owner left — drop queue (session credit cannot apply offline here)
+		pendingGuestCreditsByOwner[ownerUserId] = nil
+		return true
+	end
+	if DataManager.IsProfileBusy(currentOwner) then
+		return false
+	end
+	local currentOwnerProfile = DataManager.GetProfile(currentOwner)
+	if not currentOwnerProfile then
+		return false
+	end
+
+	-- Take ownership of the bag BEFORE yielding in SaveProfileNow so concurrent
+	-- enqueueGuestOwnerCredit calls create a fresh bag instead of being wiped.
+	pendingGuestCreditsByOwner[ownerUserId] = nil
+	DataManager.SetProfileBusy(currentOwner, true)
+	local clearsToApply = bag.GuestClears
+	local runnerNames = table.clone(bag.RunnerNames)
+	local prevTrophies = currentOwnerProfile.Currency.Trophies or 0
+	local prevGuestCompletions = tonumber(currentOwnerProfile.GuestCompletions) or 0
+	local prevRoyaltyRemainder = currentOwnerProfile.VIPRoyaltyRemainder
+	local prevMastery = table.clone(
+		if type(currentOwnerProfile.UnlockedMasteryPieces) == "table" then currentOwnerProfile.UnlockedMasteryPieces else {}
+	)
+
+	local totalRoyalty = 0
+	local newlyUnlocked: { string } = {}
+	if type(currentOwnerProfile.UnlockedMasteryPieces) ~= "table" then
+		currentOwnerProfile.UnlockedMasteryPieces = {}
+	end
+	for _ = 1, clearsToApply do
+		local royalty = DataManager.CalculateCreatorRoyalty(currentOwner, currentOwnerProfile)
+		totalRoyalty += royalty
+		currentOwnerProfile.Currency.Trophies = (currentOwnerProfile.Currency.Trophies or 0) + royalty
+		currentOwnerProfile.GuestCompletions = (tonumber(currentOwnerProfile.GuestCompletions) or 0) + 1
+		for pieceId, needed in pairs(GameConfig.MasteryUnlocks.GuestCompletionPieces) do
+			if
+				currentOwnerProfile.GuestCompletions >= needed
+				and currentOwnerProfile.UnlockedMasteryPieces[pieceId] ~= true
+			then
+				currentOwnerProfile.UnlockedMasteryPieces[pieceId] = true
+				table.insert(newlyUnlocked, pieceId)
+			end
+		end
+	end
+
+	local ownerSaved = DataManager.SaveProfileNow(currentOwner)
+	if not ownerSaved then
+		currentOwnerProfile.Currency.Trophies = prevTrophies
+		currentOwnerProfile.GuestCompletions = prevGuestCompletions
+		currentOwnerProfile.VIPRoyaltyRemainder = prevRoyaltyRemainder
+		currentOwnerProfile.UnlockedMasteryPieces = prevMastery
+		DataManager.SetProfileBusy(currentOwner, false)
+		DataManager.SyncAttributes(currentOwner)
+		-- Re-queue failed batch in front of any credits that arrived during the save
+		local arrived = pendingGuestCreditsByOwner[ownerUserId]
+		if arrived then
+			bag.GuestClears += arrived.GuestClears
+			for _, name in ipairs(arrived.RunnerNames) do
+				table.insert(bag.RunnerNames, name)
+			end
+		end
+		pendingGuestCreditsByOwner[ownerUserId] = bag
+		return false
+	end
+
+	DataManager.SetProfileBusy(currentOwner, false)
+	DataManager.SyncAttributes(currentOwner)
+
+	local toastName = runnerNames[#runnerNames] or "A visitor"
+	if clearsToApply > 1 then
+		toastName = ("%s +%d"):format(toastName, clearsToApply - 1)
+	end
+	feedbackEvent:FireClient(currentOwner, "CreatorRoyalty", totalRoyalty, toastName)
+	for _, pieceId in ipairs(newlyUnlocked) do
+		local label = if GameConfig.ObbyPieces[pieceId] then GameConfig.ObbyPieces[pieceId].Label else pieceId
+		feedbackEvent:FireClient(currentOwner, "Info", 0, ("Mastery unlocked: %s"):format(tostring(label)))
+	end
+	local progress = if type(GameConfig.PrestigeProgress) == "table" then GameConfig.PrestigeProgress else nil
+	local milestones = if progress and type(progress.GuestClearChargeMilestones) == "table"
+		then progress.GuestClearChargeMilestones
+		else nil
+	if milestones then
+		local guestTotal = math.max(0, math.floor(tonumber(currentOwnerProfile.GuestCompletions) or 0))
+		-- Fire for each newly crossed milestone in this flush batch
+		local startGuests = prevGuestCompletions + 1
+		for g = startGuests, guestTotal do
+			local chargeAmt = milestones[g]
+			if chargeAmt == nil then
+				chargeAmt = milestones[tostring(g)]
+			end
+			local grant = math.max(0, math.floor(tonumber(chargeAmt) or 0))
+			if grant > 0 then
+				grantPrestigeChargesToast(currentOwner, grant, ("%d guest clears"):format(g))
+			end
+		end
+	end
+	return true
+end
+
 local function getSegmentMutation(segment: any): string
 	if type(segment) == "table" and type(segment.Mutation) == "string" then
 		return segment.Mutation
@@ -1017,74 +1142,17 @@ local function tryCompleteRun(runner: Player)
 
 	if isGuestRun then
 		runEngagedBindable:Fire(runner.UserId, ownerUserId)
+		enqueueGuestOwnerCredit(ownerUserId, runner.Name)
 		task.spawn(function()
-			local deadline = os.clock() + 30.0
+			-- Retry while owner stays busy; queue survives until flush or owner leave
+			local deadline = os.clock() + 120.0
 			while os.clock() < deadline do
-				local currentOwner = Players:GetPlayerByUserId(ownerUserId)
-				if not currentOwner or not currentOwner.Parent then
+				if tryFlushGuestOwnerCredit(ownerUserId) then
 					return
 				end
-				local currentOwnerProfile = DataManager.GetProfile(currentOwner)
-				if currentOwnerProfile and not DataManager.IsProfileBusy(currentOwner) then
-					DataManager.SetProfileBusy(currentOwner, true)
-					local prevTrophies = currentOwnerProfile.Currency.Trophies or 0
-					local prevGuestCompletions = tonumber(currentOwnerProfile.GuestCompletions) or 0
-					local royalty, prevRoyaltyRemainder = DataManager.CalculateCreatorRoyalty(currentOwner, currentOwnerProfile)
-					local prevMastery = table.clone(if type(currentOwnerProfile.UnlockedMasteryPieces) == "table" then currentOwnerProfile.UnlockedMasteryPieces else {})
-
-					currentOwnerProfile.Currency.Trophies = prevTrophies + royalty
-					currentOwnerProfile.GuestCompletions = prevGuestCompletions + 1
-					if type(currentOwnerProfile.UnlockedMasteryPieces) ~= "table" then
-						currentOwnerProfile.UnlockedMasteryPieces = {}
-					end
-					local newlyUnlocked: { string } = {}
-					for pieceId, needed in pairs(GameConfig.MasteryUnlocks.GuestCompletionPieces) do
-						if currentOwnerProfile.GuestCompletions >= needed and currentOwnerProfile.UnlockedMasteryPieces[pieceId] ~= true then
-							currentOwnerProfile.UnlockedMasteryPieces[pieceId] = true
-							table.insert(newlyUnlocked, pieceId)
-						end
-					end
-
-					local ownerSaved = DataManager.SaveProfileNow(currentOwner)
-					if ownerSaved then
-						DataManager.SetProfileBusy(currentOwner, false)
-						DataManager.SyncAttributes(currentOwner)
-						feedbackEvent:FireClient(currentOwner, "CreatorRoyalty", royalty, runner.Name)
-						for _, pieceId in ipairs(newlyUnlocked) do
-							local label = if GameConfig.ObbyPieces[pieceId] then GameConfig.ObbyPieces[pieceId].Label else pieceId
-							feedbackEvent:FireClient(currentOwner, "Info", 0, ("Mastery unlocked: %s"):format(tostring(label)))
-						end
-						local progress = if type(GameConfig.PrestigeProgress) == "table" then GameConfig.PrestigeProgress else nil
-						local milestones = if progress and type(progress.GuestClearChargeMilestones) == "table"
-							then progress.GuestClearChargeMilestones
-							else nil
-						if milestones then
-							local guestTotal = math.max(0, math.floor(tonumber(currentOwnerProfile.GuestCompletions) or 0))
-							local chargeAmt = milestones[guestTotal]
-							if chargeAmt == nil then
-								chargeAmt = milestones[tostring(guestTotal)]
-							end
-							local grant = math.max(0, math.floor(tonumber(chargeAmt) or 0))
-							if grant > 0 then
-								grantPrestigeChargesToast(
-									currentOwner,
-									grant,
-									("%d guest clears"):format(guestTotal)
-								)
-							end
-						end
-						return
-					end
-
-					currentOwnerProfile.Currency.Trophies = prevTrophies
-					currentOwnerProfile.GuestCompletions = prevGuestCompletions
-					currentOwnerProfile.VIPRoyaltyRemainder = prevRoyaltyRemainder
-					currentOwnerProfile.UnlockedMasteryPieces = prevMastery
-					DataManager.SetProfileBusy(currentOwner, false)
-					DataManager.SyncAttributes(currentOwner)
-				end
-				task.wait(0.25)
+				task.wait(0.35)
 			end
+			-- Keep queued for later Heartbeat flushes
 		end)
 
 		-- Phase 10C: beat builder VerifiedBestTime → trophy bounty (anti-farm gated)
@@ -1569,6 +1637,7 @@ CollectionService:GetInstanceRemovedSignal("ObbyObstacle"):Connect(function(inst
 	end
 end)
 
+local lastGuestCreditFlush = 0
 RunService.Heartbeat:Connect(function()
 	for runnerId, state in pairs(runStateByRunnerId) do
 		if state.Active then
@@ -1582,6 +1651,13 @@ RunService.Heartbeat:Connect(function()
 		end
 	end
 	refreshServerRivalryBoard()
+	local now = os.clock()
+	if (now - lastGuestCreditFlush) >= 2.0 then
+		lastGuestCreditFlush = now
+		for ownerId, _ in pairs(pendingGuestCreditsByOwner) do
+			tryFlushGuestOwnerCredit(ownerId)
+		end
+	end
 end)
 
 local function bindPlayer(player: Player)

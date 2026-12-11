@@ -1406,6 +1406,25 @@ GameConfig.SoftLaunch = {
 	RebuildLaneAfterOfflineMutations = true,
 }
 
+--[[
+	Phase 6 — CTR scale (Discover clicks) after retention boxes are green.
+	Code stays on CURRENT hub coords; Package B = dress-only; no Ring 2/3 rebuild.
+]]
+GameConfig.CtrScale = {
+	-- WorldBuilder Package B dress densifies fringe on live Plaza/Quarry/Gym/explore coords
+	MapDressPackage = "B",
+	AllowRingExpansion = false,
+	-- Creator Hub: keep ONE homepage thumbnail Active until this DAU threshold
+	MinDauForThumbnailAB = 1000,
+	ThumbnailPersonalizationEnabled = false,
+	-- Ops checklist (SoftLaunchGuard echoes these)
+	OpsNotes = {
+		"Keep experience icon = middle FORGE YOUR OBBY logo",
+		"One Active homepage thumbnail until ~1000 DAU",
+		"Dress kits only — never move StartPad / MineNode / GymStation / lane slots",
+	},
+}
+
 -- Phase 12 Saturday Update Gift: once per UTC week (rotating small drip)
 GameConfig.WeeklyUpdateGift = {
 	-- Lua os.date("*t").wday: Sunday=1 … Saturday=7. Soft prefer Saturday; claimable all week.

@@ -79,6 +79,8 @@ local function createDefaultProfile()
 		LaneClears = 0,
 		StarterLaneSeeded = false,
 		StarterPackClaimed = false,
+		-- Paid chaos windows awaiting TriggerChaosBindable (survives ProcessReceipt grant)
+		PendingPaidChaos = {},
 		DoubleOreUntil = 0,
 		LastFriendQuestDayUtc = 0,
 		LastWeeklyGiftWeekUtc = -1,
@@ -346,6 +348,23 @@ local function hydrateProfile(raw: any)
 	profile.LaneClears = math.max(0, math.floor(tonumber(profile.LaneClears) or 0))
 	profile.StarterLaneSeeded = profile.StarterLaneSeeded == true
 	profile.StarterPackClaimed = profile.StarterPackClaimed == true
+	if type(profile.PendingPaidChaos) ~= "table" then
+		profile.PendingPaidChaos = {}
+	else
+		local cleaned: { any } = {}
+		for _, entry in ipairs(profile.PendingPaidChaos) do
+			if type(entry) == "table" and type(entry.EventName) == "string" and entry.EventName ~= "" then
+				table.insert(cleaned, {
+					EventName = entry.EventName,
+					TriggeredBy = if type(entry.TriggeredBy) == "string" then entry.TriggeredBy else "",
+					DisplayName = if type(entry.DisplayName) == "string" then entry.DisplayName else "",
+					PurchaseId = if type(entry.PurchaseId) == "string" then entry.PurchaseId else "",
+					Attempts = math.max(0, math.floor(tonumber(entry.Attempts) or 0)),
+				})
+			end
+		end
+		profile.PendingPaidChaos = cleaned
+	end
 	profile.DoubleOreUntil = math.max(0, math.floor(tonumber(profile.DoubleOreUntil) or 0))
 	profile.LastFriendQuestDayUtc = math.max(0, math.floor(tonumber(profile.LastFriendQuestDayUtc) or 0))
 	profile.LastWeeklyGiftWeekUtc = math.floor(tonumber(profile.LastWeeklyGiftWeekUtc) or -1)
@@ -1127,6 +1146,12 @@ function DataManager.ApplyDevProductGrant(
 	local prevDoubleOreUntil = math.max(0, math.floor(tonumber(profile.DoubleOreUntil) or 0))
 	local prevReceipts = table.clone(profile.ProcessedReceipts)
 	local prevReceiptOrder = table.clone(if type(profile.ProcessedReceiptOrder) == "table" then profile.ProcessedReceiptOrder else {})
+	local prevPendingPaidChaos: { any } = {}
+	if type(profile.PendingPaidChaos) == "table" then
+		for i, entry in ipairs(profile.PendingPaidChaos) do
+			prevPendingPaidChaos[i] = if type(entry) == "table" then table.clone(entry) else entry
+		end
+	end
 
 	local okMutate, appliedOrErr = pcall(mutateFn, profile)
 	if not okMutate or appliedOrErr ~= true then
@@ -1143,6 +1168,7 @@ function DataManager.ApplyDevProductGrant(
 		profile.DoubleOreUntil = prevDoubleOreUntil
 		profile.ProcessedReceipts = prevReceipts
 		profile.ProcessedReceiptOrder = prevReceiptOrder
+		profile.PendingPaidChaos = prevPendingPaidChaos
 		DataManager.SetProfileBusy(player, false)
 		DataManager.SyncAttributes(player)
 		return false
@@ -1173,6 +1199,7 @@ function DataManager.ApplyDevProductGrant(
 		profile.MutatedOres = prevMutated
 		profile.StarterPackClaimed = prevStarterPackClaimed
 		profile.DoubleOreUntil = prevDoubleOreUntil
+		profile.PendingPaidChaos = prevPendingPaidChaos
 		DataManager.SetProfileBusy(player, false)
 		DataManager.SyncAttributes(player)
 		return false
@@ -1819,6 +1846,33 @@ end
 
 function DataManager.SaveProfileNow(player: Player): boolean
 	return savePlayer(player, false)
+end
+
+-- Coalesce high-frequency progress (mining/gym) into a short delayed save
+local pendingSoonSaveToken: { [number]: number } = {}
+function DataManager.RequestSaveSoon(player: Player, delaySeconds: number?)
+	if not player or not player.Parent then
+		return
+	end
+	local uid = player.UserId
+	local waitSec = math.clamp(tonumber(delaySeconds) or 2.5, 0.5, 15)
+	local token = (pendingSoonSaveToken[uid] or 0) + 1
+	pendingSoonSaveToken[uid] = token
+	task.delay(waitSec, function()
+		if pendingSoonSaveToken[uid] ~= token then
+			return
+		end
+		pendingSoonSaveToken[uid] = nil
+		if not player.Parent then
+			return
+		end
+		if DataManager.IsProfileBusy(player) then
+			-- Still busy — nudge again shortly
+			DataManager.RequestSaveSoon(player, 2)
+			return
+		end
+		DataManager.SaveProfileNow(player)
+	end)
 end
 
 -- Periodic autosave (60s for active players) + retry flush (15s for departed players with pending lock release)

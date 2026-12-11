@@ -320,6 +320,17 @@ trainEvent.OnServerEvent:Connect(function(player: Player, equipName: any)
 	if unlockedNow then
 		AnalyticsTracker.LogStep(player, 6, "Unlocked_First_Ability")
 		DataManager.AdvanceFtueStep(player, 5)
+		-- Persist ability + FTUE immediately so crash cannot drop Heavy Push / merchant gate
+		task.defer(function()
+			if player.Parent and not DataManager.IsProfileBusy(player) then
+				DataManager.SaveProfileNow(player)
+			else
+				DataManager.RequestSaveSoon(player, 1.5)
+			end
+		end)
+	else
+		-- Coalesce normal gym progress so abrupt death loses less XP/stat
+		DataManager.RequestSaveSoon(player, 4)
 	end
 
 	feedbackEvent:FireClient(player, "RepComplete", statName, profile.Stats[statName], unlockedNow)

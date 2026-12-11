@@ -47,6 +47,76 @@ local function shoutChaosMoment(buyerName: string, eventName: string)
 	serverAnnounce:FireAllClients("ChaosShout", line)
 end
 
+-- Session dedupe so a crash after fireChaos but before PendingPaidChaos prune cannot double-fire
+local deliveredPaidChaosKeys: { [string]: boolean } = {}
+
+local function paidChaosKey(userId: number, entry: any): string
+	local purchaseId = if type(entry) == "table" and type(entry.PurchaseId) == "string" then entry.PurchaseId else ""
+	local eventName = if type(entry) == "table" and type(entry.EventName) == "string" then entry.EventName else "?"
+	if purchaseId ~= "" then
+		return tostring(userId) .. ":" .. purchaseId
+	end
+	return tostring(userId) .. ":" .. eventName
+end
+
+-- Paid chaos persisted on profile.PendingPaidChaos so crash after receipt still delivers
+local function flushPendingPaidChaosForPlayer(player: Player)
+	local profile = DataManager.GetProfile(player)
+	if not profile or type(profile.PendingPaidChaos) ~= "table" or #profile.PendingPaidChaos == 0 then
+		return
+	end
+	if DataManager.IsProfileBusy(player) then
+		return
+	end
+	local remaining: { any } = {}
+	local changed = false
+	for _, entry in ipairs(profile.PendingPaidChaos) do
+		if type(entry) == "table" and type(entry.EventName) == "string" then
+			local by = if type(entry.TriggeredBy) == "string" and entry.TriggeredBy ~= "" then entry.TriggeredBy else player.Name
+			local display = if type(entry.DisplayName) == "string" and entry.DisplayName ~= "" then entry.DisplayName else player.DisplayName
+			local key = paidChaosKey(player.UserId, entry)
+			if deliveredPaidChaosKeys[key] == true then
+				-- Already delivered this session — drop without re-firing
+				changed = true
+			elseif fireChaos(entry.EventName, by) then
+				deliveredPaidChaosKeys[key] = true
+				shoutChaosMoment(display, entry.EventName)
+				changed = true
+			else
+				entry.Attempts = math.max(0, math.floor(tonumber(entry.Attempts) or 0)) + 1
+				if entry.Attempts < 40 then
+					table.insert(remaining, entry)
+				else
+					warn(("[Monetization] Paid chaos %s for %s never started after retries"):format(entry.EventName, by))
+					changed = true
+				end
+			end
+		end
+	end
+	if changed or #remaining ~= #profile.PendingPaidChaos then
+		profile.PendingPaidChaos = remaining
+		-- Persist immediately so a crash cannot re-fire a window already delivered
+		if not DataManager.IsProfileBusy(player) then
+			DataManager.SaveProfileNow(player)
+		else
+			DataManager.RequestSaveSoon(player, 0.75)
+		end
+	end
+end
+
+local function flushAllPendingPaidChaos()
+	for _, plr in ipairs(Players:GetPlayers()) do
+		flushPendingPaidChaosForPlayer(plr)
+	end
+end
+
+task.spawn(function()
+	while true do
+		task.wait(1.5)
+		flushAllPendingPaidChaos()
+	end
+end)
+
 local GAMEPASSES = GameConfig.Monetization.Gamepasses
 local DEV_PRODUCTS = GameConfig.Monetization.DevProducts
 
@@ -143,6 +213,8 @@ local function bindPlayer(player: Player)
 		end
 		if player.Parent then
 			refreshGamepassAttributes(player)
+			-- Deliver any paid chaos that survived a prior server hop / bindable race
+			flushPendingPaidChaosForPlayer(player)
 		end
 	end)
 end
@@ -265,38 +337,75 @@ MarketplaceService.ProcessReceipt = function(receiptInfo)
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 
 	elseif matchesProduct("TrophyFrenzyWindow") then
-		if DataManager.HasProcessedReceipt(player, purchaseId) then
-			return Enum.ProductPurchaseDecision.PurchaseGranted
-		end
-		if not fireChaos("TrophyFrenzy", player.Name) then
-			return Enum.ProductPurchaseDecision.NotProcessedYet
-		end
-		local ok = DataManager.ApplyDevProductGrant(player, purchaseId, function(_profile)
+		-- Receipt + durable pending chaos in one grant (retries cannot re-buy; crash still delivers)
+		local ok = DataManager.ApplyDevProductGrant(player, purchaseId, function(profile)
+			if type(profile.PendingPaidChaos) ~= "table" then
+				profile.PendingPaidChaos = {}
+			end
+			table.insert(profile.PendingPaidChaos, {
+				EventName = "TrophyFrenzy",
+				TriggeredBy = player.Name,
+				DisplayName = player.DisplayName,
+				PurchaseId = purchaseId,
+				Attempts = 0,
+			})
 			return true
 		end)
-		if ok then
-			shoutChaosMoment(player.DisplayName, "TrophyFrenzy")
-			feedbackEvent:FireClient(player, "Info", 0, "You ignited Trophy Frenzy — the whole server races!")
-			return Enum.ProductPurchaseDecision.PurchaseGranted
+		if not ok then
+			return Enum.ProductPurchaseDecision.NotProcessedYet
 		end
-		return Enum.ProductPurchaseDecision.NotProcessedYet
+		flushPendingPaidChaosForPlayer(player)
+		local stillPending = false
+		local profile = DataManager.GetProfile(player)
+		if profile and type(profile.PendingPaidChaos) == "table" then
+			for _, entry in ipairs(profile.PendingPaidChaos) do
+				if type(entry) == "table" and entry.EventName == "TrophyFrenzy" then
+					stillPending = true
+					break
+				end
+			end
+		end
+		if stillPending then
+			feedbackEvent:FireClient(player, "Info", 0, "Trophy Frenzy purchased — starting momentarily…")
+		else
+			feedbackEvent:FireClient(player, "Info", 0, "You ignited Trophy Frenzy — the whole server races!")
+		end
+		return Enum.ProductPurchaseDecision.PurchaseGranted
 
 	elseif matchesProduct("LowGravityMeteorWindow") then
-		if DataManager.HasProcessedReceipt(player, purchaseId) then
-			return Enum.ProductPurchaseDecision.PurchaseGranted
-		end
-		if not fireChaos("LowGravityMeteor", player.Name) then
-			return Enum.ProductPurchaseDecision.NotProcessedYet
-		end
-		local ok = DataManager.ApplyDevProductGrant(player, purchaseId, function(_profile)
+		local ok = DataManager.ApplyDevProductGrant(player, purchaseId, function(profile)
+			if type(profile.PendingPaidChaos) ~= "table" then
+				profile.PendingPaidChaos = {}
+			end
+			table.insert(profile.PendingPaidChaos, {
+				EventName = "LowGravityMeteor",
+				TriggeredBy = player.Name,
+				DisplayName = player.DisplayName,
+				PurchaseId = purchaseId,
+				Attempts = 0,
+			})
 			return true
 		end)
-		if ok then
-			shoutChaosMoment(player.DisplayName, "LowGravityMeteor")
-			feedbackEvent:FireClient(player, "Info", 0, "You dropped Low-G Meteors — everyone feels it!")
-			return Enum.ProductPurchaseDecision.PurchaseGranted
+		if not ok then
+			return Enum.ProductPurchaseDecision.NotProcessedYet
 		end
-		return Enum.ProductPurchaseDecision.NotProcessedYet
+		flushPendingPaidChaosForPlayer(player)
+		local stillPending = false
+		local profile = DataManager.GetProfile(player)
+		if profile and type(profile.PendingPaidChaos) == "table" then
+			for _, entry in ipairs(profile.PendingPaidChaos) do
+				if type(entry) == "table" and entry.EventName == "LowGravityMeteor" then
+					stillPending = true
+					break
+				end
+			end
+		end
+		if stillPending then
+			feedbackEvent:FireClient(player, "Info", 0, "Low-G Meteors purchased — starting momentarily…")
+		else
+			feedbackEvent:FireClient(player, "Info", 0, "You dropped Low-G Meteors — everyone feels it!")
+		end
+		return Enum.ProductPurchaseDecision.PurchaseGranted
 	end
 
 	return Enum.ProductPurchaseDecision.NotProcessedYet

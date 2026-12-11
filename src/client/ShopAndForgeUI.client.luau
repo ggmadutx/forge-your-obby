@@ -338,12 +338,34 @@ local function addStoreRow(
 	buyCorner.Parent = buyBtn
 
 	buyBtn.MouseButton1Click:Connect(onClick)
+	return { Row = row, BuyBtn = buyBtn, SubLbl = subLbl, Accent = accent }
 end
 
 -- Phase 5: catalog grouped by loop role (passes → chaos social → boosts)
 local catalog = GameConfig.StoreCatalog
 local soft = if type(GameConfig.SoftLaunch) == "table" then GameConfig.SoftLaunch else nil
 local hideUnpublished = soft ~= nil and soft.HideUnpublishedProducts ~= false
+local starterOrePackWidgets: { BuyBtn: TextButton, SubLbl: TextLabel, Accent: Color3, BaseSubtitle: string, BasePrice: string }? =
+	nil
+
+local function refreshStarterOrePackRow()
+	local widgets = starterOrePackWidgets
+	if not widgets then
+		return
+	end
+	local claimed = LocalPlayer:GetAttribute("StarterPackClaimed") == true
+	if claimed then
+		widgets.SubLbl.Text = "Already claimed — one per account"
+		widgets.BuyBtn.Text = "OWNED"
+		widgets.BuyBtn.BackgroundColor3 = Color3.fromRGB(70, 78, 92)
+		widgets.BuyBtn.TextColor3 = Color3.fromRGB(210, 216, 230)
+	else
+		widgets.SubLbl.Text = widgets.BaseSubtitle
+		widgets.BuyBtn.Text = widgets.BasePrice
+		widgets.BuyBtn.BackgroundColor3 = widgets.Accent
+		widgets.BuyBtn.TextColor3 = Color3.fromRGB(18, 22, 32)
+	end
+end
 
 local function addCatalogRows(entries: { any }, sectionTitle: string)
 	if type(entries) ~= "table" or #entries == 0 then
@@ -355,16 +377,24 @@ local function addCatalogRows(entries: { any }, sectionTitle: string)
 			local id = tonumber(entry.Id) or 0
 			local live = GameConfig.IsLiveCatalogId(id)
 			local isPass = sectionTitle:find("PASSES", 1, true) ~= nil
+			local key = tostring(entry.Key or "")
 			if live or not hideUnpublished or isPass then
-				addStoreRow(
+				local baseSubtitle = if live or isPass
+					then tostring(entry.Subtitle or "")
+					else "Coming soon — paste Creator Hub Id"
+				local basePrice = if live or isPass then tostring(entry.PriceLabel or "BUY") else "SOON"
+				local accent = if typeof(entry.Accent) == "Color3" then entry.Accent else Color3.fromRGB(255, 188, 52)
+				local widgets = addStoreRow(
 					tostring(entry.Title or if isPass then "Gamepass" else "Product"),
-					if live or isPass
-						then tostring(entry.Subtitle or "")
-						else "Coming soon — paste Creator Hub Id",
-					if live or isPass then tostring(entry.PriceLabel or "BUY") else "SOON",
+					baseSubtitle,
+					basePrice,
 					tostring(entry.Icon or "rbxassetid://0"),
-					if typeof(entry.Accent) == "Color3" then entry.Accent else Color3.fromRGB(255, 188, 52),
+					accent,
 					function()
+						if key == "StarterOrePack" and LocalPlayer:GetAttribute("StarterPackClaimed") == true then
+							setStatus("Starter Ore Pack already claimed.", false)
+							return
+						end
 						if id > 1000 then
 							if isPass then
 								MarketplaceService:PromptGamePassPurchase(LocalPlayer, id)
@@ -379,8 +409,19 @@ local function addCatalogRows(entries: { any }, sectionTitle: string)
 								false
 							)
 						end
-					end
+					end,
+					{ CatalogKey = key }
 				)
+				if key == "StarterOrePack" and widgets then
+					starterOrePackWidgets = {
+						BuyBtn = widgets.BuyBtn,
+						SubLbl = widgets.SubLbl,
+						Accent = accent,
+						BaseSubtitle = baseSubtitle,
+						BasePrice = basePrice,
+					}
+					refreshStarterOrePackRow()
+				end
 			end
 		end
 	end
@@ -407,6 +448,8 @@ if type(catalog) == "table" then
 	addCatalogRows(chaosProducts, "CHAOS MOMENTS")
 	addCatalogRows(boostProducts, "LOOP BOOSTS")
 end
+LocalPlayer:GetAttributeChangedSignal("StarterPackClaimed"):Connect(refreshStarterOrePackRow)
+refreshStarterOrePackRow()
 
 addSectionHeader("ANCIENT FORGE")
 

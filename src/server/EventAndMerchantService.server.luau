@@ -937,6 +937,7 @@ local function startMeteorRainForWave(eventUntil: number)
 						local grant = math.max(1, math.floor(amount * passMult + 0.5))
 						DataManager.AddMaterial(profile, matId, grant)
 						DataManager.SyncAttributes(plr)
+						DataManager.RequestSaveSoon(plr, 3)
 						feedbackEvent:FireClient(plr, "Info", 0, ("Meteor shard! +%d %s"):format(grant, matId))
 					end
 				end

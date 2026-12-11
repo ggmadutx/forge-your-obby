@@ -297,6 +297,8 @@ mineEvent.OnServerEvent:Connect(function(player: Player, nodeId: any)
 		AnalyticsTracker.LogStep(player, 4, "Mined_First_Ore")
 		-- Phase 11 FTUE: after first lane (step 2), mining advances toward craft
 		DataManager.AdvanceFtueStep(player, 3)
+		-- Coalesce ore awards so abrupt server death loses less quarry progress
+		DataManager.RequestSaveSoon(player, 2.5)
 		weakSpotByUserId[player.UserId] = nil
 
 		feedbackEvent:FireClient(player, "Broke", node.Id, node.OreType, finalYield, node.Mutation, combo)

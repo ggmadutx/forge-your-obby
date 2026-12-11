@@ -514,7 +514,7 @@ local function placeRockOrCliff(
 end
 
 local function scatterMeadowLife(parent: Instance)
-	-- Denser fringe using the kits already in ServerStorage. Paths/plaza/pads stay clear.
+	-- Phase 6 Package B: denser fringe on CURRENT coords only (no Ring 2/3 / pad moves).
 	local treeSpots: { { any } } = {
 		-- South meadow
 		{ CFrame.new(-48, 0, 52), 1.0 },
@@ -542,6 +542,15 @@ local function scatterMeadowLife(parent: Instance)
 		{ CFrame.new(-70, 0, -32), 0.9 },
 		{ CFrame.new(55, 0, -8), 0.88 },
 		{ CFrame.new(72, 0, -30), 0.95 },
+		-- Package B: explore-zone silhouette densify (Grove / Scrap / Vent / Glacier shoulders)
+		{ CFrame.new(-100, 0, 18), 0.95 },
+		{ CFrame.new(-78, 0, 32), 1.05 },
+		{ CFrame.new(42, 0, 28), 0.9 },
+		{ CFrame.new(62, 0, 8), 1.0 },
+		{ CFrame.new(-138, 0, -58), 1.08 },
+		{ CFrame.new(-112, 0, -88), 0.92 },
+		{ CFrame.new(-148, 0, 22), 0.98 },
+		{ CFrame.new(-122, 0, -12), 0.88 },
 	}
 	for i, spot in ipairs(treeSpots) do
 		local cf = spot[1] :: CFrame
@@ -576,6 +585,15 @@ local function scatterMeadowLife(parent: Instance)
 		CFrame.new(92, 0, -26),
 		CFrame.new(30, 0, 24),
 		CFrame.new(70, 0, 20),
+		-- Package B bush densify (still clear of pads / nodes)
+		CFrame.new(-96, 0, 12),
+		CFrame.new(-74, 0, 16),
+		CFrame.new(48, 0, 12),
+		CFrame.new(68, 0, 6),
+		CFrame.new(-130, 0, -64),
+		CFrame.new(-118, 0, -48),
+		CFrame.new(-142, 0, 14),
+		CFrame.new(-128, 0, 0),
 	}
 	for i, cf in ipairs(bushSpots) do
 		local yaw = CFrame.Angles(0, math.rad((i * 63) % 360), 0)
@@ -595,6 +613,10 @@ local function scatterMeadowLife(parent: Instance)
 		{ CFrame.new(28, 0, 52), 0.55, 5 },
 		{ CFrame.new(-120, 0, 5), 0.65, 6 },
 		{ CFrame.new(118, 0, 8), 0.6, 5.5 },
+		-- Package B rocks near explore ridges (collision ok — away from MineNodes)
+		{ CFrame.new(-108, 0, -78), 0.58, 5.2 },
+		{ CFrame.new(-142, 0, -4), 0.62, 5.8 },
+		{ CFrame.new(56, 0, 32), 0.5, 4.2 },
 	}
 	for i, spot in ipairs(rockSpots) do
 		local cf = spot[1] :: CFrame

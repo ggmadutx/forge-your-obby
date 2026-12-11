@@ -437,6 +437,26 @@ task.spawn(function()
 	-- AbilityAnims Ids may be 0; AbilityPoseAnimator procedural poses are the soft-launch default.
 	print("[SoftLaunch] Ability poses: procedural AbilityPoseAnimator (uploaded Anims optional).")
 
+	local ctr = if type(GameConfig.CtrScale) == "table" then GameConfig.CtrScale else nil
+	if ctr then
+		local pack = tostring(ctr.MapDressPackage or "B")
+		local minDau = math.max(0, math.floor(tonumber(ctr.MinDauForThumbnailAB) or 1000))
+		local ring = if ctr.AllowRingExpansion == true then "ALLOWED" else "LOCKED (current hub coords only)"
+		print(("[SoftLaunch] Phase 6 CTR: MapDressPackage=%s · RingExpansion=%s · ThumbnailAB after ~%d DAU"):format(
+			pack,
+			ring,
+			minDau
+		))
+		local notes = ctr.OpsNotes
+		if type(notes) == "table" then
+			for _, note in ipairs(notes) do
+				if type(note) == "string" and note ~= "" then
+					print("[SoftLaunch] CTR ops: " .. note)
+				end
+			end
+		end
+	end
+
 	print("[SoftLaunch] Manual Studio smoke:")
 	print("  1) FIRST CLEAR: place stone → Start Pad → Finish → FIRST CLEAR card + GO MINE")
 	print("  2) TURNS: [R] / Turn btn → Left/Right/Up ghost, place bends off last piece")
