@@ -189,6 +189,9 @@ local function checkFirstMoments(): string?
 	if (tonumber(moments.StarterClearTrophies) or 0) < 1 then
 		return "FirstMoments.StarterClearTrophies invalid"
 	end
+	if (tonumber(moments.StarterLaneStoneCount) or 0) < 1 then
+		return "FirstMoments.StarterLaneStoneCount invalid"
+	end
 	local offline = GameConfig.Offline
 	if type(offline) ~= "table" then
 		return "Offline missing"

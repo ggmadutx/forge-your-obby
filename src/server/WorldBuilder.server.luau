@@ -652,7 +652,7 @@ local function makeZoneCurbRing(
 	return { north, south, east, west }
 end
 
-local function makeSign(parent: Instance, name: string, position: Vector3, title: string, subtitle: string, accent: Color3, maxDist: number?)
+local function makeSign(parent: Instance, name: string, position: Vector3, title: string, subtitle: string, accent: Color3, maxDist: number?): BasePart
 	local anchor = makePart(parent, name .. "_SignAnchor", Vector3.new(1, 1, 1), CFrame.new(position), accent, Enum.Material.Neon, true, false, 1)
 
 	local billboard = Instance.new("BillboardGui")
@@ -698,6 +698,7 @@ local function makeSign(parent: Instance, name: string, position: Vector3, title
 	subLabel.TextColor3 = accent
 	subLabel.Text = subtitle
 	subLabel.Parent = frame
+	return anchor
 end
 
 local function attachEasterEggPrompt(part: BasePart, eggId: string)
@@ -1221,8 +1222,48 @@ local function buildWorldZones()
 	)
 	tagMineNode(frostNode, "FrostCrystal", "FROST CRYSTAL", "Mine for frost  |  Tier 3", Color3.fromRGB(160, 235, 255))
 
-	-- Hub explore hint (Aether still event-only)
-	makeSign(hub, "ExploreHintSign", Vector3.new(0, 5, 18), "EXPLORE THE MAP", "Grove • Scrap Yard • Magma Vent • Glacier  |  Aether = Meteor events", Color3.fromRGB(120, 210, 255))
+	-- Hub explore tour pad (was a dead sign — now ProximityPrompt cycles explore zones)
+	local exploreHint = makeSign(
+		hub,
+		"ExploreHintSign",
+		Vector3.new(0, 5, 18),
+		"EXPLORE THE MAP",
+		"[E] Tour Grove → Scrap → Vent → Glacier",
+		Color3.fromRGB(120, 210, 255)
+	)
+	local exploreStops = {
+		{ Name = "Hardwood Grove", Cf = CFrame.new(-88, 6, 22) },
+		{ Name = "Scrap Yard", Cf = CFrame.new(52, 6, 18) },
+		{ Name = "Magma Vent Ridge", Cf = CFrame.new(-125, 6, -72) },
+		{ Name = "Glacier Outcrop", Cf = CFrame.new(-135, 6, 8) },
+	}
+	local exploreTourIndexByUserId: { [number]: number } = {}
+	local explorePrompt = Instance.new("ProximityPrompt")
+	explorePrompt.Name = "ExploreTourPrompt"
+	explorePrompt.ActionText = "Tour explore zones"
+	explorePrompt.ObjectText = "Explore the Map"
+	explorePrompt.HoldDuration = 0
+	explorePrompt.MaxActivationDistance = 14
+	explorePrompt.RequiresLineOfSight = false
+	explorePrompt.Parent = exploreHint
+	explorePrompt.Triggered:Connect(function(player: Player)
+		local character = player.Character
+		local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if not root then
+			return
+		end
+		local uid = player.UserId
+		local idx = (exploreTourIndexByUserId[uid] or 0) % #exploreStops + 1
+		exploreTourIndexByUserId[uid] = idx
+		local stop = exploreStops[idx]
+		root.CFrame = stop.Cf
+		feedbackEvent:FireClient(
+			player,
+			"Info",
+			0,
+			("Explore: %s (%d/%d) — mine the glowing node!"):format(stop.Name, idx, #exploreStops)
+		)
+	end)
 
 	-- 5. IRON GYM PAVILION + SKY-ISLAND EASTER EGG
 	local gym = Instance.new("Folder")

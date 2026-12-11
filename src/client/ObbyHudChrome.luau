@@ -28,9 +28,10 @@ local function createObbyHud(ctx: any): any
 	screenGui.Parent = playerGui
 	
 	-- Stacked top chrome (IgnoreGuiInset): sit below Roblox core buttons
-	local HUD_TOP = 54
-	local TOP_STACK_H = 78
-	local HUD_BELOW_TOP = HUD_TOP + TOP_STACK_H + 8 -- ~140
+	local HUD_TOP = 52
+	-- Slimmer top chrome so the world stays visible (tester: HUD blocked view)
+	local TOP_STACK_H = 64
+	local HUD_BELOW_TOP = HUD_TOP + TOP_STACK_H + 6 -- ~122
 	-- Mid-screen stack (shared with FtueGuide / Spectate / ServerShout): one band per job
 	local STACK_GUIDE_Y = HUD_BELOW_TOP + 4 -- FTUE / clutch spectate (~144)
 	local STACK_STATUS_Y = HUD_BELOW_TOP + 62 -- run timer / chaos / shout (~202)
@@ -109,14 +110,14 @@ local function createObbyHud(ctx: any): any
 	local function makeTopRow(name: string): Frame
 		local row = Instance.new("Frame")
 		row.Name = name
-		row.Size = UDim2.new(1, 0, 0, 30)
+		row.Size = UDim2.new(1, 0, 0, 24)
 		row.BackgroundTransparency = 1
 		row.Parent = topBar
 		local lay = Instance.new("UIListLayout")
 		lay.FillDirection = Enum.FillDirection.Horizontal
 		lay.HorizontalAlignment = Enum.HorizontalAlignment.Center
 		lay.VerticalAlignment = Enum.VerticalAlignment.Center
-		lay.Padding = UDim.new(0, 12)
+		lay.Padding = UDim.new(0, 10)
 		lay.Parent = row
 		return row
 	end
@@ -127,7 +128,7 @@ local function createObbyHud(ctx: any): any
 	local function makeTopStat(parent: Instance, name: string, width: number, color: Color3, initialText: string?): TextLabel
 		local lbl = Instance.new("TextLabel")
 		lbl.Name = name
-		lbl.Size = UDim2.fromOffset(width, 26)
+		lbl.Size = UDim2.fromOffset(width, 22)
 		lbl.BackgroundTransparency = 1
 		lbl.Font = Enum.Font.GothamBold
 		lbl.TextSize = if IS_TOUCH then 12 else 13
@@ -163,7 +164,7 @@ local function createObbyHud(ctx: any): any
 	mutatedPill.TextColor3 = Color3.fromRGB(210, 170, 255)
 	mutatedPill.TextXAlignment = Enum.TextXAlignment.Center
 	mutatedPill.Text = "MUT BAG: Mo 0 · Pr 0 · Vd 0"
-	mutatedPill.Visible = true
+	mutatedPill.Visible = false -- only show when bag has drops (ObbyClient refresh)
 	local mutatedCorner = Instance.new("UICorner")
 	mutatedCorner.CornerRadius = UDim.new(0, 6)
 	mutatedCorner.Parent = mutatedPill
@@ -488,7 +489,7 @@ local function createObbyHud(ctx: any): any
 			local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
 			if root and typeof(quarry) == "Vector3" then
 				root.CFrame = CFrame.new(quarry + Vector3.new(0, 8, 0))
-				showToast("Ember Quarry — mine a glowing vein!", Color3.fromRGB(255, 170, 90))
+				showToast("Mine Iron here, then head east to forge Anvil Dumbbells!", Color3.fromRGB(255, 170, 90))
 			end
 			return
 		end
@@ -656,7 +657,7 @@ local function createObbyHud(ctx: any): any
 		if runCardFirstClear then
 			runCardTitle.Text = "FIRST CLEAR!"
 			runCardTitle.TextColor3 = Color3.fromRGB(255, 235, 120)
-			runCardBody.Text = ("Time: %.2fs\nClear reward: +%d Trophies\nSTARTER BONUS: +%d Trophies\nBag: %d Trophies\nNext: mine ore at Ember Quarry!"):format(
+			runCardBody.Text = ("Time: %.2fs\nClear: +%d · Starter: +%d · Bag: %d\nWant a nastier lane?\nMine west → forge & train east!"):format(
 				runTime,
 				reward,
 				starter,

@@ -25,19 +25,20 @@ gui.Name = "FtueGuideGui"
 gui.ResetOnSpawn = false
 gui.IgnoreGuiInset = true
 gui.DisplayOrder = 25
+-- Sibling: parent Frame ZIndex must not bury the label (Global paints empty cyan box)
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui.Parent = PlayerGui
 
 -- Align with ForgeUnifiedHud STACK_GUIDE_Y (~144): below top pills, above status/toasts
 local banner = Instance.new("Frame")
 banner.Name = "FtueBanner"
 banner.Size = UDim2.fromOffset(if TOUCH_ONLY then 520 else 560, if TOUCH_ONLY then 58 else 52)
-banner.Position = UDim2.new(0.5, 0, 0, 138)
-	banner.AnchorPoint = Vector2.new(0.5, 0)
-	banner.BackgroundColor3 = Color3.fromRGB(20, 26, 40)
-	banner.BackgroundTransparency = 0.08
-	banner.ZIndex = 20
-	banner.Visible = false
-	banner.Parent = gui
+banner.Position = UDim2.new(0.5, 0, 0, 126)
+banner.AnchorPoint = Vector2.new(0.5, 0)
+banner.BackgroundColor3 = Color3.fromRGB(20, 26, 40)
+banner.BackgroundTransparency = 0.08
+banner.Visible = false
+banner.Parent = gui
 
 local corner = Instance.new("UICorner")
 corner.CornerRadius = UDim.new(0, 12)
@@ -49,6 +50,7 @@ stroke.Thickness = 2
 stroke.Parent = banner
 
 local label = Instance.new("TextLabel")
+label.Name = "FtueLabel"
 label.Size = UDim2.new(1, -20, 1, 0)
 label.Position = UDim2.fromOffset(10, 0)
 label.BackgroundTransparency = 1
@@ -57,11 +59,11 @@ label.TextSize = if TOUCH_ONLY then 14 else 15
 label.TextWrapped = true
 label.TextXAlignment = Enum.TextXAlignment.Left
 label.TextColor3 = Color3.fromRGB(255, 255, 255)
+label.TextTransparency = 0
 label.Text = ""
 label.Parent = banner
 
--- FtueStep mirrors progress after each CoreOnboardingLoop milestone:
--- 0 Place stone → 1 Complete lane → 2 Mine ore → 3 Craft gear → 4 Unlock ability → 5+ done
+-- FtueStep: 0 rare (pre-seed usually lands on 1) → 1 run starter → 2 mine → 3 Anvil → 4 Heavy Push → 5+ done
 local function refreshFtue()
 	local step = math.max(0, math.floor(tonumber(LocalPlayer:GetAttribute("FtueStep")) or 0))
 	-- Client-side catch-up while server reconcile/sync catches soft-launch out-of-order craft
@@ -74,14 +76,16 @@ local function refreshFtue()
 	if step == 0 then
 		banner.Visible = true
 		label.Text = if TOUCH_ONLY
-			then "1/5: Green Start Pad (north) → Build → Stone. Tap Turn to bend Left/Right/Up!"
-			else "1/5: Green Start Pad (north) → [Z] Stone. [R] cycles turn (Fwd/Left/Right/Up/Down)!"
+			then "1/5: Touch the green Start Pad and run your starter path to the gold Finish!"
+			else "1/5: Touch the green Start Pad — run your starter path to the gold Finish!"
 	elseif step == 1 then
 		banner.Visible = true
-		label.Text = "2/5: Green Start Pad → run your lane → touch gold Finish for +10 starter trophies!"
+		label.Text = if TOUCH_ONLY
+			then "2/5: Run your lane to the gold Finish for +10 starter trophies!"
+			else "2/5: Touch green Start Pad → run to gold Finish for +10 starter trophies!"
 	elseif step == 2 then
 		banner.Visible = true
-		label.Text = "3/5: First clear done! Head west to Ember Quarry and mine a glowing ore vein!"
+		label.Text = "3/5: Want a nastier lane? Mine Iron west at Ember Quarry, then forge/train east!"
 	elseif step == 3 then
 		banner.Visible = true
 		label.Text = if TOUCH_ONLY

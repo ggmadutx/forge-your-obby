@@ -247,6 +247,14 @@ local function createObbySmartDockUi(ctx: any): any
 		setDockCollapsed(false)
 	end)
 
+	-- Start collapsed so the world is the hero; Show Controls pill restores the dock
+	task.defer(function()
+		setDockCollapsed(true)
+		if typeof(W.showToast) == "function" then
+			W.showToast("Controls hidden — tap Show Controls when you need the dock", Color3.fromRGB(170, 210, 255))
+		end
+	end)
+
 	local function paintTab(active: string)
 		S.plazaTab = active
 		W.btnTabBuild.BackgroundColor3 = if active == "Build" then Color3.fromRGB(55, 72, 98) else Color3.fromRGB(42, 52, 70)

@@ -959,7 +959,10 @@ feedbackEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any,
 		showEndOfRunCard(runTime, reward, totalTrophies, isRecord, ownerLabel, firstClearBonus)
 		if firstClearBonus > 0 then
 			showToast(
-				("FIRST CLEAR! +%d clear · +%d starter — next: Ember Quarry"):format(reward, firstClearBonus),
+				("FIRST CLEAR! +%d · +%d starter — mine west, then forge/train east to build bigger"):format(
+					reward,
+					firstClearBonus
+				),
 				Color3.fromRGB(255, 230, 110)
 			)
 		else

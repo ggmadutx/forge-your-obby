@@ -77,6 +77,7 @@ local function createDefaultProfile()
 		FirstJoinAt = 0,
 		LaneFails = 0,
 		LaneClears = 0,
+		StarterLaneSeeded = false,
 		StarterPackClaimed = false,
 		DoubleOreUntil = 0,
 		LastFriendQuestDayUtc = 0,
@@ -343,6 +344,7 @@ local function hydrateProfile(raw: any)
 	end
 	profile.LaneFails = math.max(0, math.floor(tonumber(profile.LaneFails) or 0))
 	profile.LaneClears = math.max(0, math.floor(tonumber(profile.LaneClears) or 0))
+	profile.StarterLaneSeeded = profile.StarterLaneSeeded == true
 	profile.StarterPackClaimed = profile.StarterPackClaimed == true
 	profile.DoubleOreUntil = math.max(0, math.floor(tonumber(profile.DoubleOreUntil) or 0))
 	profile.LastFriendQuestDayUtc = math.max(0, math.floor(tonumber(profile.LastFriendQuestDayUtc) or 0))

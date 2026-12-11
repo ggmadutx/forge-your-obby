@@ -60,10 +60,10 @@ local function createObbySmartDockWidgets(ctx: any): any
 	
 	local dock = Instance.new("Frame")
 	dock.Name = "BottomActionDock"
-	local dockRowH = if IS_TOUCH then 56 else 48
-	local dockChromeH = if IS_TOUCH then 40 else 32
-	local dockActiveH = dockChromeH + dockRowH + 8
-	local dockBottomPad = if IS_TOUCH then MOBILE_CONTROL_CLEARANCE else 18
+	local dockRowH = if IS_TOUCH then 50 else 42
+	local dockChromeH = if IS_TOUCH then 36 else 28
+	local dockActiveH = dockChromeH + dockRowH + 6
+	local dockBottomPad = if IS_TOUCH then MOBILE_CONTROL_CLEARANCE else 14
 	local function dockBottomOffset(height: number): number
 		return height + dockBottomPad
 	end

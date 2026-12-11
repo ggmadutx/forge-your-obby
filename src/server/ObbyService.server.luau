@@ -109,6 +109,63 @@ local function getFtueStarterTrophies(): number
 	local n = if moments then tonumber(moments.StarterClearTrophies) else nil
 	return math.max(1, math.floor(n or 10))
 end
+
+local function getStarterLaneStoneCount(): number
+	local moments = if type(GameConfig.FirstMoments) == "table" then GameConfig.FirstMoments else nil
+	local n = if moments then tonumber(moments.StarterLaneStoneCount) else nil
+	return math.clamp(math.floor(n or 3), 1, 8)
+end
+
+local function shouldSpawnAtStartPad(profile: any): boolean
+	local moments = if type(GameConfig.FirstMoments) == "table" then GameConfig.FirstMoments else nil
+	if moments and moments.SpawnAtStartPadWhileFtue == false then
+		return false
+	end
+	local step = math.max(0, math.floor(tonumber(profile.FtueStep) or 0))
+	return step < 2
+end
+
+-- Phase 1: seed a short StoneBlock path so brand-new players can run before mining/gym.
+-- Must NOT run before FtueStep is set — empty seeded segments + FtueStep 0 would look like "legacy" skip.
+local function ensureStarterLaneSeed(player: Player, profile: any): boolean
+	if type(profile.ObbySegments) ~= "table" then
+		profile.ObbySegments = {}
+	end
+	local ftue = math.max(0, math.floor(tonumber(profile.FtueStep) or 0))
+	if #profile.ObbySegments > 0 or ftue > 1 or profile.StarterLaneSeeded == true then
+		return false
+	end
+	local count = getStarterLaneStoneCount()
+	local seeded = {}
+	for _ = 1, count do
+		table.insert(seeded, { Type = "StoneBlock", Turn = "Forward", Mutation = "Standard" })
+	end
+	profile.ObbySegments = seeded
+	profile.StarterLaneSeeded = true
+	-- Guide beat becomes "run your starter path" (step 1); placing more stone still works later.
+	if ftue < 1 then
+		profile.FtueStep = 1
+	end
+	AnalyticsTracker.LogCustom(player, "StarterLaneSeeded", count, "starter_lane_seed")
+	return true
+end
+
+local function teleportPlayerToOwnStartPad(player: Player)
+	local character = player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not root then
+		return
+	end
+	local folder = obbyFoldersByUserId[player.UserId]
+	local startPad = folder and folder:FindFirstChild("StartPad")
+	if not (startPad and startPad:IsA("BasePart")) then
+		return
+	end
+	local runSign = tonumber(GameConfig.ObbyLayout and GameConfig.ObbyLayout.LaneRunSign) or 1
+	local lookTarget = startPad.Position + Vector3.new(0, 3, runSign * 24)
+	root.CFrame = CFrame.lookAt(startPad.Position + Vector3.new(0, 4.5, 0), lookTarget)
+end
+
 local CLUTCH_PROGRESS_RATIO = 0.7
 -- Phase 9 anti-exploit: speed sanity + segment coverage
 local MIN_SECONDS_PER_SEGMENT = 0.42
@@ -1263,6 +1320,17 @@ local function rebuildPlayerObby(ownerPlayer: Player, clearActiveRuns: boolean?)
 		return
 	end
 
+	local seeded = ensureStarterLaneSeed(ownerPlayer, profile)
+	if seeded then
+		DataManager.SyncAttributes(ownerPlayer)
+		-- Persist seed so rejoin doesn't treat empty→seed as a fresh blank forever
+		task.defer(function()
+			if DataManager.GetProfile(ownerPlayer) then
+				DataManager.SaveProfileNow(ownerPlayer)
+			end
+		end)
+	end
+
 	ownerPlayer:SetAttribute("ObbyCount", #profile.ObbySegments)
 	if clearActiveRuns == true then
 		clearRunsTargetingOwner(ownerUserId)
@@ -1457,6 +1525,17 @@ local function bindPlayer(player: Player)
 				refreshLaneHologram(ownerPlr)
 			end
 		end
+		-- Phase 1: early FTUE spawns on their Start Pad facing the lane
+		task.defer(function()
+			local profile = DataManager.GetProfile(player)
+			if not profile or not shouldSpawnAtStartPad(profile) then
+				return
+			end
+			if not obbyFoldersByUserId[player.UserId] then
+				rebuildPlayerObby(player)
+			end
+			teleportPlayerToOwnStartPad(player)
+		end)
 	end)
 
 	player:GetAttributeChangedSignal("Trophies"):Connect(function()
@@ -1479,6 +1558,10 @@ local function bindPlayer(player: Player)
 	task.defer(function()
 		if DataManager.GetProfile(player) then
 			rebuildPlayerObby(player)
+			local profile = DataManager.GetProfile(player)
+			if profile and shouldSpawnAtStartPad(profile) and player.Character then
+				teleportPlayerToOwnStartPad(player)
+			end
 		end
 	end)
 end

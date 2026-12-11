@@ -1297,6 +1297,10 @@ GameConfig.Offline = {
 -- Retention beats: first own-lane clear + first "lane grew while away"
 GameConfig.FirstMoments = {
 	StarterClearTrophies = 10,
+	-- Phase 1: brand-new players get a runnable StoneBlock path (never elemental pieces)
+	StarterLaneStoneCount = 3,
+	-- Teleport/face Start Pad while FtueStep < 2 so the first 60s is "run → want more"
+	SpawnAtStartPadWhileFtue = true,
 }
 
 -- Temporary warm-up after long absence (never deletes Stats — session rust only until cleared)
