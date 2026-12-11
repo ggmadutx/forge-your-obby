@@ -474,12 +474,29 @@ local function resolveObjective(): Objective?
 	end
 
 	-- Continuation: place first HeavyPushGate (FtueStep already 5)
+	-- Sprint 02C Task 11: do NOT advance on CourseVerified or piece count alone —
+	-- require live HeavyPushGate on the architect's lane, then an authoritative verify clear.
 	local hasPush = LocalPlayer:GetAttribute("Ability_HeavyPush") == true
 	local verified = LocalPlayer:GetAttribute("CourseVerified") == true
 	local count = obbyCount()
-	local starterN = starterStoneCount()
 
-	if hasPush and not verified and count <= starterN then
+	local function laneHasHeavyPushGate(): boolean
+		local root = Workspace:FindFirstChild("PlayerObbies")
+		local folder = root and root:FindFirstChild("Obby_" .. tostring(LocalPlayer.UserId))
+		if not folder then
+			return false
+		end
+		for _, d in ipairs(folder:GetDescendants()) do
+			if d:IsA("BasePart") and string.find(d.Name, "HeavyPushGate", 1, true) then
+				return true
+			end
+		end
+		return false
+	end
+
+	local hasGate = laneHasHeavyPushGate()
+
+	if hasPush and not hasGate then
 		local prog, ready = costProgress(gateCost)
 		if not ready then
 			return {
@@ -501,12 +518,14 @@ local function resolveObjective(): Objective?
 		}
 	end
 
-	if hasPush and not verified and count > starterN then
+	-- Gate present: guide verify until CourseVerified after the upgraded clear
+	-- (placing a piece clears CourseVerified server-side; clear with gate re-sets it)
+	if hasPush and hasGate and not verified then
 		return {
 			Id = "verify_upgraded",
-			Action = "Race your upgraded lane to the Finish",
-			Purpose = "Verify the course guests will trust and challenge",
-			Progress = ("Pieces: %d · Verified: no"):format(count),
+			Action = "Race your upgraded lane (with Iron Gate) to the Finish",
+			Purpose = "Authoritative clear verifies the course guests will challenge",
+			Progress = ("Pieces: %d · HeavyPushGate: yes · Verified: no"):format(count),
 			Dest = getOwnStartPad(),
 			WaypointLabel = "RACE IT",
 		}
@@ -518,13 +537,13 @@ local function resolveObjective(): Objective?
 		continueCoach = false
 	end
 
-	if continueCoach and hasPush and verified then
+	-- Compete tip only after verified clear of a lane that still has HeavyPushGate
+	if continueCoach and hasPush and hasGate and verified then
 		toastOnce(
 			"compete",
-			"Arena verified — Browse Lanes or Invite a friend to make them wipe!",
+			"Upgraded arena verified — Browse Lanes or Invite a friend to make them wipe!",
 			Color3.fromRGB(120, 230, 160)
 		)
-		-- Brief competition tip, then clear coach
 		return {
 			Id = "compete",
 			Action = "Browse another architect's lane — or Invite a friend",

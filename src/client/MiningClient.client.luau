@@ -24,6 +24,21 @@ local activeWeakSpot: {
 	Token: number,
 }? = nil
 local weakSpotToken = 0
+local activeDebris = 0
+local feel = if type(GameConfig.FeedbackFeel) == "table" then GameConfig.FeedbackFeel else {}
+local MAX_DEBRIS = math.max(4, math.floor(tonumber(feel.MaxClientFxParts) or 10))
+local DEBRIS_LIFE = math.clamp(tonumber(feel.FxLifetimeSec) or 0.85, 0.35, 1.4)
+
+local ORE_FX: { [string]: { Color: Color3, Kind: string } } = {
+	Iron = { Color = Color3.fromRGB(180, 190, 200), Kind = "metal" },
+	Titanium = { Color = Color3.fromRGB(200, 210, 230), Kind = "metal" },
+	ScrapGears = { Color = Color3.fromRGB(160, 140, 90), Kind = "metal" },
+	Obsidian = { Color = Color3.fromRGB(40, 30, 50), Kind = "stone" },
+	MagmaCore = { Color = Color3.fromRGB(255, 110, 40), Kind = "stone" },
+	Hardwood = { Color = Color3.fromRGB(120, 80, 40), Kind = "wood" },
+	FrostCrystal = { Color = Color3.fromRGB(160, 220, 255), Kind = "crystal" },
+	AetherShard = { Color = Color3.fromRGB(180, 140, 255), Kind = "crystal" },
+}
 
 local toastBus = playerGui:FindFirstChild("ForgeToastBus") :: BindableEvent?
 if not toastBus then
@@ -64,6 +79,83 @@ local function pulsePart(part: BasePart)
 			Size = origSize,
 		}):Play()
 	end)
+end
+
+local function spawnOreDebris(at: Vector3, oreType: string, broke: boolean)
+	if player:GetAttribute("ReducedEffects") == true then
+		return
+	end
+	local budget = if broke then 4 else 2
+	local fx = ORE_FX[oreType] or { Color = Color3.fromRGB(150, 150, 150), Kind = "stone" }
+	for _ = 1, budget do
+		if activeDebris >= MAX_DEBRIS then
+			break
+		end
+		activeDebris += 1
+		local chip = Instance.new("Part")
+		chip.Name = "OreDebris"
+		chip.Anchored = true
+		chip.CanCollide = false
+		chip.CanQuery = false
+		chip.CanTouch = false
+		chip.CastShadow = false
+		chip.Material = if fx.Kind == "metal"
+			then Enum.Material.Metal
+			elseif fx.Kind == "crystal"
+			then Enum.Material.Glass
+			elseif fx.Kind == "wood"
+			then Enum.Material.Wood
+			else Enum.Material.Slate
+		chip.Color = fx.Color
+		chip.Size = Vector3.new(
+			0.25 + math.random() * 0.25,
+			0.2 + math.random() * 0.2,
+			0.25 + math.random() * 0.25
+		)
+		local offset = Vector3.new((math.random() - 0.5) * 2.2, 0.4 + math.random() * 1.2, (math.random() - 0.5) * 2.2)
+		chip.CFrame = CFrame.new(at + offset) * CFrame.Angles(math.random() * 2, math.random() * 2, math.random() * 2)
+		chip.Transparency = 0.15
+		chip.Parent = workspace
+		-- Soft pulse ResourceDress if present on the node (Sprint 02A)
+		local tween = TweenService:Create(chip, TweenInfo.new(DEBRIS_LIFE, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Position = chip.Position + Vector3.new((math.random() - 0.5) * 1.5, 1.2 + math.random(), (math.random() - 0.5) * 1.5),
+			Transparency = 1,
+			Size = chip.Size * 0.35,
+		})
+		tween:Play()
+		tween.Completed:Once(function()
+			activeDebris = math.max(0, activeDebris - 1)
+			if chip.Parent then
+				chip:Destroy()
+			end
+		end)
+	end
+end
+
+local function pulseResourceDress(nodePart: BasePart)
+	local parent = nodePart.Parent
+	if not parent then
+		return
+	end
+	local dress = parent:FindFirstChild("ResourceDress")
+	if not dress then
+		dress = nodePart:FindFirstChild("ResourceDress")
+	end
+	if not dress then
+		return
+	end
+	for _, d in ipairs(dress:GetDescendants()) do
+		if d:IsA("BasePart") then
+			local orig = d.Transparency
+			d.Transparency = math.max(0, orig - 0.15)
+			task.delay(0.12, function()
+				if d.Parent then
+					d.Transparency = orig
+				end
+			end)
+			break
+		end
+	end
 end
 
 local function findNodeById(nodeId: string): BasePart?
@@ -271,30 +363,48 @@ feedbackEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any,
 		local nodeId = tostring(arg1)
 		local combo = math.max(1, math.floor(tonumber(arg4) or 1))
 		local part = findNodeById(nodeId)
+		local oreType = if part then tostring(part:GetAttribute("OreType") or "") else ""
 		if part then
 			pulsePart(part)
+			pulseResourceDress(part)
 			spawnWeakSpotRing(part, nodeId)
+			spawnOreDebris(part.Position, oreType, false)
+			-- HP progress readout (arg2/arg3 when present)
+			local hp = tonumber(arg2)
+			local maxHp = tonumber(arg3)
+			if hp and maxHp and maxHp > 0 and combo < 2 then
+				local pct = math.clamp(1 - (hp / maxHp), 0, 1)
+				if pct >= 0.65 then
+					spawnWorldPrompt(part.Position, "Almost!", Color3.fromRGB(200, 220, 255))
+				end
+			end
 			if combo >= 2 then
 				spawnWorldPrompt(part.Position, ("+CRIT x%d!"):format(combo), Color3.fromRGB(255, 230, 90))
 			end
 		end
 		if juiceBus then
-			juiceBus:Fire("Mine", combo)
+			juiceBus:Fire("Mine", combo, oreType)
 		end
 	elseif kind == "Broke" then
 		-- Broke, nodeId, oreType, finalYield, mutation, combo
 		local combo = math.max(1, math.floor(tonumber(arg5) or 1))
 		clearWeakSpot()
 		local part = findNodeById(tostring(arg1))
-		if part and combo >= 2 then
-			spawnWorldPrompt(part.Position, ("+CRIT x%d!"):format(combo), Color3.fromRGB(255, 210, 70))
-		end
 		local oreType = tostring(arg2)
+		if part then
+			spawnOreDebris(part.Position, oreType, true)
+			pulseResourceDress(part)
+			if combo >= 2 then
+				spawnWorldPrompt(part.Position, ("+CRIT x%d!"):format(combo), Color3.fromRGB(255, 210, 70))
+			else
+				spawnWorldPrompt(part.Position, "BROKE!", Color3.fromRGB(140, 255, 180))
+			end
+		end
 		local yield = math.max(1, math.floor(tonumber(arg3) or 1))
 		local step = math.max(0, math.floor(tonumber(player:GetAttribute("FtueStep")) or 0))
 		notify(("Mined +%d %s"):format(yield, oreType), Color3.fromRGB(125, 240, 165))
 		if juiceBus then
-			juiceBus:Fire("Mine", combo)
+			juiceBus:Fire("MineBreak", combo, oreType)
 		end
 		-- After SyncAttributes, surface craft/place readiness without inventing new thresholds
 		if oreType == "Iron" and ((step >= 2 and step <= 3) or (step >= 5 and player:GetAttribute("Ability_HeavyPush") == true and player:GetAttribute("CourseVerified") ~= true)) then

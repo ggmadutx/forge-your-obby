@@ -1317,6 +1317,37 @@ GameConfig.FirstMoments = {
 	ActivationCoachContinueAfterFtue = true,
 }
 
+--[[
+	Sprint 02C — client feedback feel (cosmetic only; no economy / balance).
+	Player attribute ReducedEffects=true forces soft mode; mobile softens FOV kicks.
+]]
+GameConfig.FeedbackFeel = {
+	ReducedEffectsDefault = false,
+	MobileSoftCamera = true,
+	LevelThrottleSec = {
+		[1] = 0.05,
+		[2] = 0.1,
+		[3] = 0.22,
+		[4] = 0.45,
+	},
+	MaxClientFxParts = 10,
+	FxLifetimeSec = 0.85,
+	--[[
+		Authorized SFX vocabulary (GameConfig.Assets.SFX) — industrial fantasy mapping:
+		MineHit = material strike / crystal chip · AnvilHammer = forge / Heavy Push / brace
+		ObbyPlacement = construct / dash latch · BounceSpring = jump / second wind
+		CourseClear = achievement · MutationChime = rare / bounty · Fail = wipe / pound / reject
+		Documented gaps (do NOT invent rbxassetid): dedicated wood-chip, electric arc, ice crack,
+		crowd-wipe cheer — currently remapped via pitch layers on the assets above.
+	]]
+	DocumentedMissingSfx = {
+		"WoodChipDedicated",
+		"ElectricArcDedicated",
+		"IceCrackDedicated",
+		"CrowdWipeCheer",
+	},
+}
+
 -- Phase 3: first ability unlock also teaches the one earned placeable (not the full catalog)
 GameConfig.AbilityUnlockPlaceables = {
 	HeavyPush = "HeavyPushGate",

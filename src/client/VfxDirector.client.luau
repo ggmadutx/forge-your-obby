@@ -69,6 +69,13 @@ local moduleCache: { [string]: PlayVfxModule? } = {}
 local missingLogged: { [string]: boolean } = {}
 local activeLoops: { [string]: VfxHandle } = {}
 local hydratedPacks: { [string]: boolean } = {}
+local activeOneShots = 0
+local feel = if type(GameConfig.FeedbackFeel) == "table" then GameConfig.FeedbackFeel else {}
+local MAX_ONE_SHOTS = math.max(3, math.floor(tonumber(feel.MaxClientFxParts) or 10))
+
+local function reducedVfx(): boolean
+	return LocalPlayer:GetAttribute("ReducedEffects") == true or feel.ReducedEffectsDefault == true
+end
 
 local function toRbxAssetUrl(raw: string): string?
 	if type(raw) ~= "string" or raw == "" then
@@ -244,6 +251,15 @@ local function playPack(packKey: string, anchor: Instance?, opts: { [string]: an
 	if not isAnchorInRange(anchor) then
 		return false
 	end
+	if reducedVfx() and loopKey == nil then
+		-- Soft mode: skip non-loop one-shots that are purely cosmetic
+		if packKey ~= "CourseClearFountain" and packKey ~= "AbilityHeavyPush" then
+			return false
+		end
+	end
+	if loopKey == nil and activeOneShots >= MAX_ONE_SHOTS then
+		return false
+	end
 	local mod = resolvePlayModule(packKey)
 	if not mod then
 		return false
@@ -255,14 +271,24 @@ local function playPack(packKey: string, anchor: Instance?, opts: { [string]: an
 	if loopKey then
 		stopLoop(loopKey)
 	end
+	local playOpts = opts
+	if reducedVfx() and type(opts) == "table" then
+		playOpts = table.clone(opts)
+		playOpts.scale = (tonumber(playOpts.scale) or 1) * 0.65
+	end
 	local ok, handle = pcall(function()
-		return mod.Play(target, opts)
+		return mod.Play(target, playOpts)
 	end)
 	if not ok then
 		return false
 	end
 	if loopKey and handle then
 		activeLoops[loopKey] = handle
+	elseif loopKey == nil then
+		activeOneShots += 1
+		task.delay(tonumber(feel.FxLifetimeSec) or 0.85, function()
+			activeOneShots = math.max(0, activeOneShots - 1)
+		end)
 	end
 	return true
 end

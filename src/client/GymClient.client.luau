@@ -35,19 +35,47 @@ local function notify(message: string, color: Color3?)
 	end
 end
 
+local function fireJuice(category: string)
+	local bus = playerGui:FindFirstChild("ForgeJuiceBus") :: BindableEvent?
+	if bus then
+		bus:Fire(category)
+	end
+end
+
+local craftPending = false
+local lastTrainToastAt = 0.0
+
 local function tryCraft(equipName: string)
 	local def = GameConfig.GymEquipment[equipName]
 	if not def then
 		return
 	end
+	if craftPending then
+		notify("Still forging…", Color3.fromRGB(255, 200, 120))
+		return
+	end
+	fireJuice("CraftTap")
+	craftPending = true
+	fireJuice("CraftPending")
 	local ok, msg = craftFunc:InvokeServer(equipName)
-	if ok and equipName == "AnvilDumbbells" then
-		local abilities = GameConfig.Abilities
-		local heavy = if type(abilities) == "table" then abilities.HeavyPush else nil
-		local req = if type(heavy) == "table" then math.floor(tonumber(heavy.Required) or 26) else 26
-		notify(("Forged! Hold Upper to unlock Heavy Push (need Upper %d)"):format(req), Color3.fromRGB(125, 240, 165))
+	craftPending = false
+	if ok then
+		fireJuice("CraftSuccess")
+		local display = if type(def.DisplayName) == "string" then def.DisplayName else equipName
+		if equipName == "AnvilDumbbells" then
+			local abilities = GameConfig.Abilities
+			local heavy = if type(abilities) == "table" then abilities.HeavyPush else nil
+			local req = if type(heavy) == "table" then math.floor(tonumber(heavy.Required) or 26) else 26
+			notify(
+				("Forged %s! Hold Upper → Heavy Push (need Upper %d) → place Iron Gate"):format(display, req),
+				Color3.fromRGB(125, 240, 165)
+			)
+		else
+			notify(("Forged %s — train to unlock new obstacles"):format(display), Color3.fromRGB(125, 240, 165))
+		end
 	else
-		notify(tostring(msg), if ok then Color3.fromRGB(125, 240, 165) else Color3.fromRGB(255, 120, 120))
+		fireJuice("CraftFail")
+		notify(tostring(msg), Color3.fromRGB(255, 120, 120))
 	end
 end
 
@@ -94,15 +122,15 @@ trainingFeedbackEvent.OnClientEvent:Connect(function(kindOrMessage: any, extra1:
 	if kindOrMessage == "RepComplete" then
 		local statName = tostring(extra1 or "Muscle")
 		local newValue = tonumber(extra2) or 0
-		notify(("+%s training! %s is now %d"):format(statName, statName, newValue), Color3.fromRGB(255, 195, 95))
+		fireJuice("TrainRep")
 
 		local abilityName = if type(unlockedNow) == "string" then unlockedNow else nil
 		if abilityName and abilityName ~= "" then
+			fireJuice("AbilityUnlock")
 			local abilities = GameConfig.Abilities
 			local def = if type(abilities) == "table" then abilities[abilityName] else nil
 			local label = if type(def) == "table" and type(def.Label) == "string" then def.Label else abilityName
 			notify(("UNLOCKED: %s!"):format(label), Color3.fromRGB(115, 225, 255))
-			-- Phase 3: one earned placeable — fantasy matches progression
 			local pieceId = GameConfig.GetAbilityUnlockPlaceable(abilityName)
 			if pieceId then
 				local pieceDef = GameConfig.ObbyPieces[pieceId]
@@ -116,6 +144,32 @@ trainingFeedbackEvent.OnClientEvent:Connect(function(kindOrMessage: any, extra1:
 					Color3.fromRGB(255, 210, 120)
 				)
 			end
+			return
+		end
+
+		-- Throttle routine rep toasts; surface milestone when nearing next ability
+		local now = os.clock()
+		local nearUnlock = false
+		local abilities = GameConfig.Abilities
+		if type(abilities) == "table" then
+			for _, def in pairs(abilities) do
+				if type(def) == "table" and tostring(def.Stat or "") == statName then
+					local req = math.floor(tonumber(def.Required) or 0)
+					if req > 0 and newValue >= req - 3 and newValue < req then
+						nearUnlock = true
+						fireJuice("TrainMilestone")
+						notify(
+							("%s %d → unlock soon (need %d)"):format(statName, newValue, req),
+							Color3.fromRGB(255, 210, 120)
+						)
+						break
+					end
+				end
+			end
+		end
+		if not nearUnlock and (now - lastTrainToastAt) >= 1.1 then
+			lastTrainToastAt = now
+			notify(("%s → %d"):format(statName, newValue), Color3.fromRGB(220, 200, 150))
 		end
 		return
 	end
@@ -135,6 +189,7 @@ trainingFeedbackEvent.OnClientEvent:Connect(function(kindOrMessage: any, extra1:
 	end
 
 	if kindOrMessage == "AbilityUnlocked" then
+		fireJuice("AbilityUnlock")
 		local abilityName = tostring(extra1 or "Ability")
 		local abilities = GameConfig.Abilities
 		local def = if type(abilities) == "table" then abilities[abilityName] else nil
@@ -147,7 +202,7 @@ trainingFeedbackEvent.OnClientEvent:Connect(function(kindOrMessage: any, extra1:
 			local pieceLabel = if type(pieceDef) == "table" and type(pieceDef.Label) == "string"
 				then pieceDef.Label
 				else pieceId
-			notify(("Earned placeable: %s — place it on your lane!"):format(pieceLabel), Color3.fromRGB(255, 210, 120))
+			notify(("NEW OBSTACLE: %s — place it to make racers wipe!"):format(pieceLabel), Color3.fromRGB(255, 210, 120))
 		end
 		return
 	end

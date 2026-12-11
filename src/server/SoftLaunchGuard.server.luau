@@ -471,6 +471,9 @@ task.spawn(function()
 	print("  Sprint02A: GrandForge + ArchitectArena kit + resource dress + client WorldIdentityFx")
 	print("  Sprint02B: FTUE coach — purpose copy, waypoints, place-gate → verify → compete tip")
 	print("  Sprint02C: placement juice — ghost outline/facing, PlaceTap/Pending/Fail, construct burst")
+	print("  Sprint02C: feedback hierarchy L1–L4 · ability SFX identity · clear tiers · architect wipe")
+	print("  Sprint02C: mine debris/dress pulse · craft/train juice · FtueGuide requires HeavyPushGate")
+	print("  Sprint02C: ReducedEffects attr + mobile soft FOV · no invented SFX ids")
 	local identity = if type(GameConfig.WorldIdentity) == "table" then GameConfig.WorldIdentity else nil
 	if identity then
 		print(("[SoftLaunch] WorldIdentity art=%s · forge=%s · arenas=%s · resources=%s"):format(

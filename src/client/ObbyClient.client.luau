@@ -59,6 +59,7 @@ local wallClingUntil = 0
 local iceGripPropsApplied = false
 local activeRunStart: number? = nil
 local lastVisitedOwnerId: number? = nil
+local celebratedUpgradedVerify = false
 local lastVisitedOwnerName: string? = nil
 local selectedTurn: string = "Forward"
 
@@ -969,6 +970,43 @@ feedbackEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any,
 		local isRecord = arg5 == true
 		local firstClearBonus = math.max(0, math.floor(tonumber(arg6) or 0))
 		local ownerLabel = if type(visitedOwner) == "string" then visitedOwner else lastRunOwnerName
+		local isGuestClear = type(visitedOwner) == "string" and visitedOwner ~= ""
+		local hasGate = false
+		do
+			local root = workspace:FindFirstChild("PlayerObbies")
+			local folder = root and root:FindFirstChild("Obby_" .. tostring(player.UserId))
+			if folder then
+				for _, d in ipairs(folder:GetDescendants()) do
+					if d:IsA("BasePart") and string.find(d.Name, "HeavyPushGate", 1, true) then
+						hasGate = true
+						break
+					end
+				end
+			end
+		end
+		-- Sprint 02C hierarchy: fire one clear-tier juice (FeedbackJuice no longer auto-FirstClear)
+		local upgradedVerifyBeat = not isGuestClear
+			and hasGate
+			and player:GetAttribute("CourseVerified") == true
+			and not celebratedUpgradedVerify
+		if upgradedVerifyBeat then
+			celebratedUpgradedVerify = true
+		end
+		if juiceBus then
+			if firstClearBonus > 0 then
+				juiceBus:Fire("ClearFirstStarter")
+			elseif isGuestClear and isRecord then
+				juiceBus:Fire("ClearPersonalBest")
+			elseif isGuestClear then
+				juiceBus:Fire("ClearGuestCourse")
+			elseif isRecord then
+				juiceBus:Fire("ClearPersonalBest")
+			elseif upgradedVerifyBeat then
+				juiceBus:Fire("ClearUpgradedVerify")
+			else
+				juiceBus:Fire("ClearOwnRoutine")
+			end
+		end
 		showEndOfRunCard(runTime, reward, totalTrophies, isRecord, ownerLabel, firstClearBonus)
 		if firstClearBonus > 0 then
 			showToast(
@@ -978,8 +1016,17 @@ feedbackEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any,
 				),
 				Color3.fromRGB(255, 230, 110)
 			)
+		elseif upgradedVerifyBeat then
+			showToast(
+				("Upgraded course verified in %.2fs! +%d — invite a friend to wipe"):format(runTime, reward),
+				Color3.fromRGB(120, 230, 180)
+			)
+		elseif isRecord then
+			showToast(("PERSONAL BEST %.2fs! +%d Trophies"):format(runTime, reward), Color3.fromRGB(255, 230, 100))
+		elseif isGuestClear then
+			showToast(("Guest clear in %.2fs! +%d Trophies"):format(runTime, reward), Color3.fromRGB(255, 210, 90))
 		else
-			showToast(("COMPLETE in %.2fs! +%d Trophies"):format(runTime, reward), Color3.fromRGB(255, 220, 75))
+			showToast(("Cleared in %.2fs · +%d"):format(runTime, reward), Color3.fromRGB(200, 215, 140))
 		end
 	elseif kind == "FirstLaneGrew" or kind == "LaneGrewClaimed" then
 		local muts = math.max(0, math.floor(tonumber(arg1) or 0))
@@ -1004,26 +1051,27 @@ feedbackEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any,
 		)
 	elseif kind == "VisitorStarted" then
 		showToast(
-			("%s just started YOUR lane (%d pcs) — watch the wipe!"):format(tostring(arg1 or "Someone"), tonumber(arg2) or 0),
+			("%s challenged YOUR arena (%d pcs) — make them wipe!"):format(tostring(arg1 or "Someone"), tonumber(arg2) or 0),
 			Color3.fromRGB(120, 210, 255)
 		)
 	elseif kind == "VisitorWiped" then
 		showToast(
-			("%s wiped on your course (checkpoint %d) — your traps work"):format(
+			("%s WIPED on your obstacles (checkpoint %d) — the forge holds"):format(
 				tostring(arg1 or "A runner"),
 				tonumber(arg2) or 0
 			),
-			Color3.fromRGB(255, 170, 110)
+			Color3.fromRGB(255, 155, 90)
 		)
 	elseif kind == "CreatorRoyalty" then
 		showToast(
-			("%s CLEARED your obby — +%d Creator Trophy!"):format(tostring(arg2 or "A player"), tonumber(arg1) or 1),
+			("%s cleared your course — +%d Creator Trophy"):format(tostring(arg2 or "A player"), tonumber(arg1) or 1),
 			Color3.fromRGB(255, 200, 95)
 		)
 	elseif kind == "NpcRoyalty" then
+		-- Softer than real guest activity (Sprint 02C Task 7)
 		showToast(
-			("NPC visitor cleared your lane — +%d Trophy!"):format(tonumber(arg1) or 1),
-			Color3.fromRGB(255, 200, 95)
+			("Sim visitor cleared · +%d"):format(tonumber(arg1) or 1),
+			Color3.fromRGB(170, 185, 160)
 		)
 	elseif kind == "BountyBeat" then
 		showToast(
