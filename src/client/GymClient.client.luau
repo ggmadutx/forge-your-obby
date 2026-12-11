@@ -95,6 +95,20 @@ trainingFeedbackEvent.OnClientEvent:Connect(function(kindOrMessage: any, extra1:
 			local def = if type(abilities) == "table" then abilities[abilityName] else nil
 			local label = if type(def) == "table" and type(def.Label) == "string" then def.Label else abilityName
 			notify(("UNLOCKED: %s!"):format(label), Color3.fromRGB(115, 225, 255))
+			-- Phase 3: one earned placeable — fantasy matches progression
+			local pieceId = GameConfig.GetAbilityUnlockPlaceable(abilityName)
+			if pieceId then
+				local pieceDef = GameConfig.ObbyPieces[pieceId]
+				local pieceLabel = if type(pieceDef) == "table" and type(pieceDef.Label) == "string"
+					then pieceDef.Label
+					else pieceId
+				local cost = GameConfig.FormatCostShort(if type(pieceDef) == "table" then pieceDef.Cost else nil)
+				local costBit = if cost ~= "" then (" · %s"):format(cost) else ""
+				notify(
+					("Earned placeable: %s%s — mine & place it on your lane!"):format(pieceLabel, costBit),
+					Color3.fromRGB(255, 210, 120)
+				)
+			end
 		end
 		return
 	end
@@ -120,6 +134,14 @@ trainingFeedbackEvent.OnClientEvent:Connect(function(kindOrMessage: any, extra1:
 		local label = if type(def) == "table" and type(def.Label) == "string" then def.Label else abilityName
 		local statInfo = if extra2 ~= nil then (" (" .. tostring(extra2) .. ")") else ""
 		notify(("UNLOCKED: %s%s!"):format(label, statInfo), Color3.fromRGB(115, 225, 255))
+		local pieceId = GameConfig.GetAbilityUnlockPlaceable(abilityName)
+		if pieceId then
+			local pieceDef = GameConfig.ObbyPieces[pieceId]
+			local pieceLabel = if type(pieceDef) == "table" and type(pieceDef.Label) == "string"
+				then pieceDef.Label
+				else pieceId
+			notify(("Earned placeable: %s — place it on your lane!"):format(pieceLabel), Color3.fromRGB(255, 210, 120))
+		end
 		return
 	end
 

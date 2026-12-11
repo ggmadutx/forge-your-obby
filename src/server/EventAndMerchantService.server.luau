@@ -185,6 +185,14 @@ buyMerchantFunc.OnServerInvoke = function(player: Player, itemId: any): (boolean
 		return false, "Profile still loading."
 	end
 
+	-- Phase 3: merchant / blueprints are mid-game flex — finish Heavy Push FTUE first
+	local moments = if type(GameConfig.FirstMoments) == "table" then GameConfig.FirstMoments else nil
+	local minFtue = if moments then math.max(0, math.floor(tonumber(moments.MerchantMinFtueStep) or 5)) else 5
+	local ftueStep = math.max(0, math.floor(tonumber(profile.FtueStep) or 0))
+	if ftueStep < minFtue then
+		return false, "Finish Heavy Push training first — merchant unlocks after your first ability."
+	end
+
 	local rotIdx = getCurrentRotationIndex()
 	local activeItems = getActiveMerchantCatalog(rotIdx)
 	local selectedItem = nil

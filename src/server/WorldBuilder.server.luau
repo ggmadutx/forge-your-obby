@@ -1033,7 +1033,14 @@ local function buildWorldZones()
 		placeRockOrCliff(quarry, "QuarryCliff_" .. i, cf, scale, height)
 	end
 
-	makeSign(quarry, "QuarrySign", quarryCenter.Position + Vector3.new(0, 6, 16), "EMBER QUARRY", "Iron • Titanium • Obsidian • Waterfall Cave", Color3.fromRGB(210, 128, 64))
+	makeSign(
+		quarry,
+		"QuarrySign",
+		quarryCenter.Position + Vector3.new(0, 6, 16),
+		"EMBER QUARRY",
+		"Fe / Ti / Obs → gym gear + early lane pieces",
+		Color3.fromRGB(210, 128, 64)
+	)
 
 	makePart(
 		quarry,
@@ -1142,7 +1149,14 @@ local function buildWorldZones()
 	-- HARDWOOD GROVE (west meadow) — Tier 1 explore mat
 	local groveOrigin = CFrame.new(-88, 0, 22)
 	makePart(explore, "GroveFloor", Vector3.new(28, 1, 22), groveOrigin * CFrame.new(0, -0.4, 0), Color3.fromRGB(78, 118, 72), Enum.Material.Grass)
-	makeSign(explore, "GroveSign", groveOrigin.Position + Vector3.new(0, 7, 8), "HARDWOOD GROVE", "Explore west • Chop stumps for lumber", Color3.fromRGB(150, 210, 120))
+	makeSign(
+		explore,
+		"GroveSign",
+		groveOrigin.Position + Vector3.new(0, 7, 8),
+		"HARDWOOD GROVE",
+		"Advanced mat — unlock mid pieces with strength",
+		Color3.fromRGB(150, 210, 120)
+	)
 	for i, offset in ipairs({
 		Vector3.new(-6, 0, -2),
 		Vector3.new(2, 0, 3),
@@ -1160,12 +1174,25 @@ local function buildWorldZones()
 		Color3.fromRGB(120, 78, 42),
 		Enum.Material.Wood
 	)
-	tagMineNode(hardwoodNode, "Hardwood", "HARDWOOD STUMP", "Mine for lumber  |  Tier 1", Color3.fromRGB(160, 110, 70))
+	tagMineNode(
+		hardwoodNode,
+		"Hardwood",
+		"HARDWOOD STUMP",
+		"→ Conveyor Bridge  |  get stronger first",
+		Color3.fromRGB(160, 110, 70)
+	)
 
 	-- SCRAP YARD (between plaza & gym path) — Tier 2 explore mat
 	local scrapOrigin = CFrame.new(52, 0, 18)
 	makePart(explore, "ScrapPad", Vector3.new(24, 1, 18), scrapOrigin * CFrame.new(0, -0.4, 0), Color3.fromRGB(92, 96, 102), Enum.Material.Asphalt)
-	makeSign(explore, "ScrapSign", scrapOrigin.Position + Vector3.new(0, 7, 7), "SCRAP YARD", "Explore east • Salvage gears from crates", Color3.fromRGB(180, 190, 205))
+	makeSign(
+		explore,
+		"ScrapSign",
+		scrapOrigin.Position + Vector3.new(0, 7, 7),
+		"SCRAP YARD",
+		"Advanced mat — mid pieces after gym strength",
+		Color3.fromRGB(180, 190, 205)
+	)
 	makePart(explore, "ScrapPileA", Vector3.new(4, 2.2, 3), scrapOrigin * CFrame.new(-6, 1.1, -3), Color3.fromRGB(130, 136, 145), Enum.Material.CorrodedMetal)
 	makePart(explore, "ScrapPileB", Vector3.new(3.2, 1.6, 4.5), scrapOrigin * CFrame.new(5, 0.9, 2), Color3.fromRGB(150, 120, 90), Enum.Material.Metal)
 	local scrapNode = makePart(
@@ -1176,7 +1203,13 @@ local function buildWorldZones()
 		Color3.fromRGB(160, 168, 178),
 		Enum.Material.Metal
 	)
-	tagMineNode(scrapNode, "ScrapGears", "SCRAP CRATE", "Mine for gears  |  Tier 2", Color3.fromRGB(190, 200, 210))
+	tagMineNode(
+		scrapNode,
+		"ScrapGears",
+		"SCRAP CRATE",
+		"→ Spinning Sweeper  |  Brace-tier mat",
+		Color3.fromRGB(190, 200, 210)
+	)
 	local scrapEgg = makePart(
 		explore,
 		"ScrapyardHiddenCache",
@@ -1192,7 +1225,14 @@ local function buildWorldZones()
 	local ventOrigin = CFrame.new(-125, 0, -72)
 	makePart(explore, "VentRockFloor", Vector3.new(22, 1.4, 18), ventOrigin * CFrame.new(0, -0.2, 0), Color3.fromRGB(70, 52, 48), Enum.Material.Rock)
 	makePart(explore, "VentGlowRing", Vector3.new(10, 0.6, 10), ventOrigin * CFrame.new(0, 0.4, 0), Color3.fromRGB(255, 110, 40), Enum.Material.Neon, true, false, 0.15)
-	makeSign(explore, "VentSign", ventOrigin.Position + Vector3.new(0, 8, 7), "MAGMA VENT RIDGE", "Explore SW of quarry • Heat-forged cores", Color3.fromRGB(255, 130, 70))
+	makeSign(
+		explore,
+		"VentSign",
+		ventOrigin.Position + Vector3.new(0, 8, 7),
+		"MAGMA VENT RIDGE",
+		"Late mat — unlock with Core strength",
+		Color3.fromRGB(255, 130, 70)
+	)
 	makePart(explore, "VentSpireA", Vector3.new(2.5, 7, 2.5), ventOrigin * CFrame.new(-5, 3.5, -3), Color3.fromRGB(90, 55, 45), Enum.Material.Rock)
 	makePart(explore, "VentSpireB", Vector3.new(2.2, 5.5, 2.2), ventOrigin * CFrame.new(5, 2.8, 2), Color3.fromRGB(100, 60, 48), Enum.Material.Rock)
 	local magmaNode = makePart(
@@ -1203,13 +1243,26 @@ local function buildWorldZones()
 		Color3.fromRGB(255, 96, 36),
 		Enum.Material.CrackedLava
 	)
-	tagMineNode(magmaNode, "MagmaCore", "LAVA VENT", "Mine Magma Cores  |  Tier 3", Color3.fromRGB(255, 140, 70))
+	tagMineNode(
+		magmaNode,
+		"MagmaCore",
+		"LAVA VENT",
+		"→ Collapsing Magma  |  Ground Pound tier",
+		Color3.fromRGB(255, 140, 70)
+	)
 
 	-- GLACIER OUTCROP (far west) — Tier 3
 	local glacierOrigin = CFrame.new(-135, 0, 8)
 	makePart(explore, "GlacierShelf", Vector3.new(24, 1.2, 20), glacierOrigin * CFrame.new(0, -0.2, 0), Color3.fromRGB(190, 230, 245), Enum.Material.Ice)
 	makePart(explore, "GlacierWall", Vector3.new(20, 10, 4), glacierOrigin * CFrame.new(0, 5, -8), Color3.fromRGB(160, 220, 245), Enum.Material.Glacier)
-	makeSign(explore, "GlacierSign", glacierOrigin.Position + Vector3.new(0, 9, 8), "GLACIER OUTCROP", "Explore far west • Frost crystals", Color3.fromRGB(150, 230, 255))
+	makeSign(
+		explore,
+		"GlacierSign",
+		glacierOrigin.Position + Vector3.new(0, 9, 8),
+		"GLACIER OUTCROP",
+		"Late mat — Ice Grip + strength unlock",
+		Color3.fromRGB(150, 230, 255)
+	)
 	makePart(explore, "IceSpikeA", Vector3.new(2, 6, 2), glacierOrigin * CFrame.new(-6, 3.2, 0), Color3.fromRGB(200, 245, 255), Enum.Material.Ice)
 	makePart(explore, "IceSpikeB", Vector3.new(1.6, 4.5, 1.6), glacierOrigin * CFrame.new(5, 2.4, 2), Color3.fromRGB(180, 235, 255), Enum.Material.Ice)
 	local frostNode = makePart(
@@ -1220,7 +1273,13 @@ local function buildWorldZones()
 		Color3.fromRGB(145, 232, 255),
 		Enum.Material.Ice
 	)
-	tagMineNode(frostNode, "FrostCrystal", "FROST CRYSTAL", "Mine for frost  |  Tier 3", Color3.fromRGB(160, 235, 255))
+	tagMineNode(
+		frostNode,
+		"FrostCrystal",
+		"FROST CRYSTAL",
+		"→ Glacier Slalom  |  not a starter piece",
+		Color3.fromRGB(160, 235, 255)
+	)
 
 	-- Phase 2: server rivalry board (updated live by ObbyService)
 	local rivalryAnchor = makePart(
@@ -1284,8 +1343,8 @@ local function buildWorldZones()
 		hub,
 		"ExploreHintSign",
 		Vector3.new(0, 5, 18),
-		"EXPLORE THE MAP",
-		"[E] Tour Grove → Scrap → Vent → Glacier",
+		"EXPLORE ADVANCED MATS",
+		"Unlock with strength — not starter pieces",
 		Color3.fromRGB(120, 210, 255)
 	)
 	local exploreStops = {
@@ -1297,8 +1356,8 @@ local function buildWorldZones()
 	local exploreTourIndexByUserId: { [number]: number } = {}
 	local explorePrompt = Instance.new("ProximityPrompt")
 	explorePrompt.Name = "ExploreTourPrompt"
-	explorePrompt.ActionText = "Tour explore zones"
-	explorePrompt.ObjectText = "Explore the Map"
+	explorePrompt.ActionText = "Tour advanced mats"
+	explorePrompt.ObjectText = "Strength-gated zones"
 	explorePrompt.HoldDuration = 0
 	explorePrompt.MaxActivationDistance = 14
 	explorePrompt.RequiresLineOfSight = false
@@ -1318,7 +1377,7 @@ local function buildWorldZones()
 			player,
 			"Info",
 			0,
-			("Explore: %s (%d/%d) — mine the glowing node!"):format(stop.Name, idx, #exploreStops)
+			("Advanced mat zone: %s (%d/%d) — mine after you get stronger!"):format(stop.Name, idx, #exploreStops)
 		)
 	end)
 

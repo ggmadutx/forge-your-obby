@@ -127,6 +127,13 @@ local function wireObbySmartDock(ctx: any, W: any): any
 	}
 	local lastZoneBannerAt = 0
 	
+	local function merchantUnlocked(): boolean
+		local moments = if type(GameConfig.FirstMoments) == "table" then GameConfig.FirstMoments else nil
+		local minFtue = if moments then math.max(0, math.floor(tonumber(moments.MerchantMinFtueStep) or 5)) else 5
+		local ftueStep = math.max(0, math.floor(tonumber(W.player:GetAttribute("FtueStep")) or 0))
+		return ftueStep >= minFtue
+	end
+
 	local function applyDockContext(zone: string, announce: boolean?)
 		local prevZone = W.currentZone
 		W.currentZone = zone
@@ -136,6 +143,12 @@ local function wireObbySmartDock(ctx: any, W: any): any
 		W.setVisibleMany(W.abilityWidgets, false)
 		W.setVisibleMany(W.laneWidgets, false)
 		W.tabStrip.Visible = zone == "Plaza"
+		-- Phase 3: Lane tab (2x Ring / merchant flex) stays mid-game
+		local midGame = merchantUnlocked()
+		W.btnTabLane.Visible = midGame
+		if not midGame and W.plazaTab == "Lane" then
+			W.paintTab("Build")
+		end
 	
 		if zone == "Quarry" then
 			W.zoneLabel.Text = "EMBER QUARRY"
@@ -150,13 +163,12 @@ local function wireObbySmartDock(ctx: any, W: any): any
 			W.zoneLabel.TextColor3 = Color3.fromRGB(150, 215, 255)
 			if W.plazaTab == "Abilities" then
 				W.setVisibleMany(W.abilityWidgets, true)
-			elseif W.plazaTab == "Lane" then
+			elseif W.plazaTab == "Lane" and midGame then
 				W.setVisibleMany(W.laneWidgets, true)
 			else
 				W.setVisibleMany(W.buildWidgets, true)
 				-- First session: keep advanced catalog tucked away until FTUE finishes
-				local ftueStep = math.max(0, math.floor(tonumber(W.player:GetAttribute("FtueStep")) or 0))
-				if ftueStep < 5 then
+				if not midGame then
 					W.advancedScroll.Visible = false
 				end
 			end
@@ -194,6 +206,13 @@ local function wireObbySmartDock(ctx: any, W: any): any
 	W.player:GetAttributeChangedSignal("FtueStep"):Connect(function()
 		refreshWeeklyPill()
 		applyDockContext(W.currentZone)
+		-- refreshMerchantDisplay is assigned later; defer so mid-game unlock paints stock
+		task.defer(function()
+			local refresh = (W :: any).refreshMerchantDisplay
+			if typeof(refresh) == "function" then
+				refresh()
+			end
+		end)
 	end)
 	
 	local gymTrainCfg = if type(GameConfig.GymTraining) == "table" then GameConfig.GymTraining else nil
@@ -398,21 +417,26 @@ local function wireObbySmartDock(ctx: any, W: any): any
 				btn.BackgroundColor3 = readyColor
 				btn.TextColor3 = Color3.fromRGB(235, 240, 250)
 			else
-				btn.Text = W.keyLabel(hotkey, ("%s · %s"):format(short, reason))
+				-- Phase 3: star soft-gates so mat/ability locks read at a glance
+				local lock = tostring(reason or "Locked")
+				btn.Text = W.keyLabel(hotkey, if string.sub(lock, 1, 1) == "★" then ("%s · %s"):format(short, lock) else ("★ %s · %s"):format(short, lock))
 				btn.BackgroundColor3 = Color3.fromRGB(42, 46, 56)
 				btn.TextColor3 = Color3.fromRGB(190, 195, 210)
 			end
 		end
 		paintStarter(W.b1, "Z", "Stone", "StoneBlock", Color3.fromRGB(42, 48, 62))
-		paintStarter(W.b2, "X", "Gate", "HeavyPushGate", Color3.fromRGB(42, 48, 62))
+		paintStarter(W.b2, "X", "IronGate", "HeavyPushGate", Color3.fromRGB(42, 48, 62))
 		paintStarter(W.b3, "C", "Ledge", "HighLedge", Color3.fromRGB(42, 48, 62))
 		paintStarter(W.b4, "V", "DashGap", "DashGap", Color3.fromRGB(42, 48, 62))
 		paintStarter(W.b5, "N", "Bounce", "BouncePad", Color3.fromRGB(58, 42, 74))
 		paintStarter(W.b6, "M", "Speed", "SpeedStrip", Color3.fromRGB(68, 56, 36))
 		local ringOk, ringReason = W.canPreviewPlace("GoldenTrophyRing")
-		W.b7.Text = if ringOk
-			then ("2x Ring (%s)"):format(W.formatPieceCost("GoldenTrophyRing"))
-			else ("2x Ring · %s"):format(ringReason)
+		if ringOk then
+			W.b7.Text = ("2x Ring (%s)"):format(W.formatPieceCost("GoldenTrophyRing"))
+		else
+			local lock = tostring(ringReason or "Locked")
+			W.b7.Text = if string.sub(lock, 1, 1) == "★" then ("2x Ring · %s"):format(lock) else ("★ 2x Ring · %s"):format(lock)
+		end
 		W.b7.BackgroundColor3 = if ringOk then Color3.fromRGB(78, 66, 32) else Color3.fromRGB(48, 44, 40)
 		W.b7.TextColor3 = if ringOk then Color3.fromRGB(235, 240, 250) else Color3.fromRGB(190, 195, 210)
 	
@@ -434,7 +458,10 @@ local function wireObbySmartDock(ctx: any, W: any): any
 					advBtn.BackgroundColor3 = baseColor
 					advBtn.TextColor3 = Color3.fromRGB(20, 24, 32)
 				else
-					advBtn.Text = ("%s · %s"):format(short, reason)
+					local lock = tostring(reason or "Locked")
+					advBtn.Text = if string.sub(lock, 1, 1) == "★"
+						then ("%s · %s"):format(short, lock)
+						else ("★ %s · %s"):format(short, lock)
 					advBtn.BackgroundColor3 = Color3.fromRGB(42, 46, 56)
 					advBtn.TextColor3 = Color3.fromRGB(190, 195, 210)
 				end
@@ -755,6 +782,18 @@ local function wireObbySmartDock(ctx: any, W: any): any
 	end
 	
 	local function refreshMerchantDisplay()
+		-- Phase 3: merchant is mid-game flex — no FTUE noise
+		if not merchantUnlocked() then
+			merchantHeader.Text = "FORGE MERCHANT — unlocks after Heavy Push"
+			for idx = 1, 3 do
+				activeMerchIds[idx] = nil
+				merchBtns[idx].Text = if idx == 1 then "Train Anvil → unlock Iron Gate first" else "—"
+				merchBtns[idx].BackgroundColor3 = Color3.fromRGB(48, 44, 40)
+				merchBtns[idx].TextColor3 = Color3.fromRGB(190, 195, 210)
+			end
+			return
+		end
+
 		local serverTime = workspace:GetServerTimeNow()
 		local rotSec = GameConfig.Merchant.RotationSeconds
 		local rotIdx = math.floor(serverTime / rotSec)

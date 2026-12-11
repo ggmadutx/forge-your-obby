@@ -632,7 +632,7 @@ GameConfig.ObbyPieces = {
 GameConfig.BuildPalette = {
 	Starter = {
 		{ Id = "StoneBlock", Short = "Stone", Hotkey = "Z", Color = Color3.fromRGB(42, 48, 62) },
-		{ Id = "HeavyPushGate", Short = "Gate", Hotkey = "X", Color = Color3.fromRGB(42, 48, 62) },
+		{ Id = "HeavyPushGate", Short = "IronGate", Hotkey = "X", Color = Color3.fromRGB(42, 48, 62) },
 		{ Id = "HighLedge", Short = "Ledge", Hotkey = "C", Color = Color3.fromRGB(42, 48, 62) },
 		{ Id = "DashGap", Short = "DashGap", Hotkey = "V", Color = Color3.fromRGB(42, 48, 62) },
 		{ Id = "BouncePad", Short = "Bounce", Hotkey = "N", Color = Color3.fromRGB(58, 42, 74) },
@@ -1301,6 +1301,30 @@ GameConfig.FirstMoments = {
 	StarterLaneStoneCount = 3,
 	-- Teleport/face Start Pad while FtueStep < 2 so the first 60s is "run → want more"
 	SpawnAtStartPadWhileFtue = true,
+	-- Phase 3: merchant / blueprints stay mid-game flex until FTUE Heavy Push finishes
+	MerchantMinFtueStep = 5,
+}
+
+-- Phase 3: first ability unlock also teaches the one earned placeable (not the full catalog)
+GameConfig.AbilityUnlockPlaceables = {
+	HeavyPush = "HeavyPushGate",
+	HighJump = "HighLedge",
+	AirDash = "DashGap",
+	Brace = "SweeperBeam",
+	IceGrip = "GlacierSlalom",
+	GroundPound = "CollapsingMagma",
+	WallCling = "WraparoundWall",
+}
+
+GameConfig.OreShortLabels = {
+	Iron = "Fe",
+	Titanium = "Ti",
+	Obsidian = "Obs",
+	Hardwood = "Wd",
+	ScrapGears = "Gear",
+	MagmaCore = "Mag",
+	FrostCrystal = "Fr",
+	AetherShard = "Ae",
 }
 
 -- Temporary warm-up after long absence (never deletes Stats — session rust only until cleared)
@@ -1536,6 +1560,56 @@ function GameConfig.GetAbilityLabel(abilityName: string?): string
 	return abilityName
 end
 
+function GameConfig.FormatCostShort(costTable: any): string
+	if type(costTable) ~= "table" then
+		return ""
+	end
+	local order = {
+		"Iron",
+		"Titanium",
+		"Obsidian",
+		"Hardwood",
+		"ScrapGears",
+		"MagmaCore",
+		"FrostCrystal",
+		"AetherShard",
+	}
+	local shorts = if type(GameConfig.OreShortLabels) == "table" then GameConfig.OreShortLabels else {}
+	local parts: { string } = {}
+	local seen: { [string]: boolean } = {}
+	for _, oreName in ipairs(order) do
+		local n = math.max(0, math.floor(tonumber(costTable[oreName]) or 0))
+		if n > 0 then
+			seen[oreName] = true
+			local short = if type(shorts[oreName]) == "string" then shorts[oreName] else oreName
+			table.insert(parts, ("%s%d"):format(short, n))
+		end
+	end
+	for oreName, qty in pairs(costTable) do
+		local key = tostring(oreName)
+		if not seen[key] then
+			local n = math.max(0, math.floor(tonumber(qty) or 0))
+			if n > 0 then
+				local short = if type(shorts[key]) == "string" then shorts[key] else key
+				table.insert(parts, ("%s%d"):format(short, n))
+			end
+		end
+	end
+	return table.concat(parts, "+")
+end
+
+function GameConfig.GetAbilityUnlockPlaceable(abilityName: string): string?
+	local map = GameConfig.AbilityUnlockPlaceables
+	if type(map) ~= "table" then
+		return nil
+	end
+	local pieceId = map[abilityName]
+	if type(pieceId) == "string" and GameConfig.ObbyPieces[pieceId] then
+		return pieceId
+	end
+	return nil
+end
+
 export type PlaceLockContext = {
 	ObbyCount: number?,
 	MaxObbyPieces: number?,
@@ -1554,6 +1628,14 @@ function GameConfig.GetPlaceLockReason(pieceId: string, ctx: PlaceLockContext): 
 		return "Unknown piece"
 	end
 
+	local costHint = GameConfig.FormatCostShort(def.Cost)
+	local function withCost(msg: string): string
+		if costHint ~= "" then
+			return ("%s · %s"):format(msg, costHint)
+		end
+		return msg
+	end
+
 	local count = math.max(0, math.floor(tonumber(ctx.ObbyCount) or 0))
 	local maxPieces = math.max(1, math.floor(tonumber(ctx.MaxObbyPieces) or 20))
 	local hardCap = math.min(maxPieces, 40)
@@ -1564,21 +1646,21 @@ function GameConfig.GetPlaceLockReason(pieceId: string, ctx: PlaceLockContext): 
 	local reqCap = math.max(1, math.floor(tonumber(def.RequiredObbyCapTier) or 1))
 	local haveCap = math.max(1, math.floor(tonumber(ctx.ObbyCapTier) or 1))
 	if haveCap < reqCap then
-		return ("Architect Cap T%d"):format(reqCap)
+		return withCost(("★ Cap T%d"):format(reqCap))
 	end
 
 	local reqAbility = def.RequiredAbility
 	if type(reqAbility) == "string" and reqAbility ~= "" then
 		local hasAbility = ctx.HasAbility
 		if not hasAbility or not hasAbility(reqAbility) then
-			return ("Need %s"):format(GameConfig.GetAbilityLabel(reqAbility))
+			return withCost(("★ Need %s"):format(GameConfig.GetAbilityLabel(reqAbility)))
 		end
 	end
 
 	if def.Unbuyable == true then
 		local hasMastery = ctx.HasMastery
 		if not hasMastery or not hasMastery(pieceId) then
-			return "Need mastery unlock"
+			return withCost("★ Mastery unlock")
 		end
 	end
 
@@ -1588,9 +1670,9 @@ function GameConfig.GetPlaceLockReason(pieceId: string, ctx: PlaceLockContext): 
 		local bp = if bpFn then bpFn(pieceId) else 0
 		if bp <= 0 then
 			if def.MerchantExclusive == true then
-				return "Buy from Forge Merchant"
+				return "★ Forge Merchant (mid-game)"
 			end
-			return "Forge blueprint first"
+			return withCost("★ Forge blueprint")
 		end
 	end
 
@@ -1604,11 +1686,14 @@ function GameConfig.GetPlaceLockReason(pieceId: string, ctx: PlaceLockContext): 
 	local costTable = def.Cost
 	local matFn = ctx.MaterialCount
 	if type(costTable) == "table" and matFn then
+		local shorts = if type(GameConfig.OreShortLabels) == "table" then GameConfig.OreShortLabels else {}
 		for oreName, qty in pairs(costTable) do
 			local need = math.max(0, math.floor(tonumber(qty) or 0))
 			local have = math.max(0, math.floor(tonumber(matFn(tostring(oreName))) or 0))
 			if have < need then
-				return ("Need %d %s"):format(need, tostring(oreName))
+				local key = tostring(oreName)
+				local short = if type(shorts[key]) == "string" then shorts[key] else key
+				return ("Need %s%d (have %d)"):format(short, need, have)
 			end
 		end
 	end
