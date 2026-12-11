@@ -9,14 +9,45 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerStorage = game:GetService("ServerStorage")
 local Workspace = game:GetService("Workspace")
 
+print("[WorldBuilder] Boot — loading modules…")
+
 local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
-local WorldIdentityBuilder = require(script.Parent:WaitForChild("WorldIdentityBuilder"))
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 local DataManager = require(script.Parent:WaitForChild("DataManager"))
 local SkyController = require(script.Parent:WaitForChild("SkyController"))
 local DressKitBuilder = require(script.Parent:WaitForChild("DressKitBuilder"))
 
-DressKitBuilder.EnsureAll()
+-- Incident P0 recovery: never hang forever if WorldIdentityBuilder failed to sync.
+-- Missing identity module falls back to legacy PlazaAnvil so the core world still builds.
+local WorldIdentityBuilder: any = nil
+do
+	local identityInst = script.Parent:FindFirstChild("WorldIdentityBuilder")
+	if not identityInst then
+		local okWait, waited = pcall(function()
+			return script.Parent:WaitForChild("WorldIdentityBuilder", 8)
+		end)
+		if okWait then
+			identityInst = waited
+		end
+	end
+	if identityInst then
+		local okReq, modOrErr = pcall(require, identityInst)
+		if okReq then
+			WorldIdentityBuilder = modOrErr
+		else
+			warn("[WorldBuilder] WorldIdentityBuilder require failed — using PlazaAnvil fallback:", modOrErr)
+		end
+	else
+		warn("[WorldBuilder] WorldIdentityBuilder missing after 8s — using PlazaAnvil fallback (check Rojo sync)")
+	end
+end
+
+local dressOk, dressErr = pcall(function()
+	DressKitBuilder.EnsureAll()
+end)
+if not dressOk then
+	warn("[WorldBuilder] DressKitBuilder.EnsureAll failed (continuing):", dressErr)
+end
 
 local feedbackEvent = Remotes.GetEvent("ObbyFeedback")
 
@@ -954,12 +985,22 @@ local function buildWorldZones()
 
 	-- Sprint 02A: Grand Forge landmark (replaces small PlazaAnvil). Pedestal-only collision.
 	-- Prefer ServerStorage "GrandForge" mesh kit when authored; else procedural.
+	-- If WorldIdentityBuilder is unavailable, always fall back so HubPlaza still completes.
 	local identity = if type(GameConfig.WorldIdentity) == "table" then GameConfig.WorldIdentity else nil
-	if identity == nil or identity.GrandForgeEnabled ~= false then
-		WorldIdentityBuilder.BuildGrandForge(hub, CFrame.new(0, 0, 10))
-		WorldIdentityBuilder.ApplyPlazaAccents(hub)
-		WorldIdentityBuilder.BuildShowcaseBeacon(hub)
-	else
+	local usedIdentity = false
+	if WorldIdentityBuilder and (identity == nil or identity.GrandForgeEnabled ~= false) then
+		local okId, idErr = pcall(function()
+			WorldIdentityBuilder.BuildGrandForge(hub, CFrame.new(0, 0, 10))
+			WorldIdentityBuilder.ApplyPlazaAccents(hub)
+			WorldIdentityBuilder.BuildShowcaseBeacon(hub)
+		end)
+		if okId then
+			usedIdentity = true
+		else
+			warn("[WorldBuilder] GrandForge identity failed — PlazaAnvil fallback:", idErr)
+		end
+	end
+	if not usedIdentity then
 		placeLandmarkOrFallback(hub, "PlazaAnvil", "PlazaAnvil", CFrame.new(0, 0, 10), 1, true, true, function()
 			buildProceduralPlazaAnvil(hub, "PlazaAnvil", CFrame.new(0, 0, 10))
 		end)
@@ -1148,8 +1189,10 @@ local function buildWorldZones()
 			applyStudTexture(targetPart, iconId, 5, 0.35, Color3.fromRGB(245, 240, 230))
 		end
 		local idCfg = if type(GameConfig.WorldIdentity) == "table" then GameConfig.WorldIdentity else nil
-		if idCfg == nil or idCfg.ResourceDressEnabled ~= false then
-			WorldIdentityBuilder.DressMineNode(targetPart, oreKey)
+		if WorldIdentityBuilder and (idCfg == nil or idCfg.ResourceDressEnabled ~= false) then
+			pcall(function()
+				WorldIdentityBuilder.DressMineNode(targetPart, oreKey)
+			end)
 		end
 	end
 
@@ -1188,8 +1231,10 @@ local function buildWorldZones()
 			applyStudTexture(node, iconId, 5, 0.35, Color3.fromRGB(245, 240, 230))
 		end
 		local idCfg = if type(GameConfig.WorldIdentity) == "table" then GameConfig.WorldIdentity else nil
-		if idCfg == nil or idCfg.ResourceDressEnabled ~= false then
-			WorldIdentityBuilder.DressMineNode(node, oreType)
+		if WorldIdentityBuilder and (idCfg == nil or idCfg.ResourceDressEnabled ~= false) then
+			pcall(function()
+				WorldIdentityBuilder.DressMineNode(node, oreType)
+			end)
 		end
 	end
 
@@ -1556,8 +1601,30 @@ local function buildWorldZones()
 	attachEasterEggPrompt(skyIsland, "SkyIslandAnvil")
 end
 
-setupLighting()
-buildWorldZones()
+local bootOk, bootErr = xpcall(function()
+	setupLighting()
+	buildWorldZones()
+end, function(err)
+	return debug.traceback(tostring(err), 2)
+end)
+
+if bootOk then
+	local zones = Workspace:FindFirstChild("WorldZones")
+	local partCount = 0
+	if zones then
+		for _, d in ipairs(zones:GetDescendants()) do
+			if d:IsA("BasePart") then
+				partCount += 1
+			end
+		end
+	end
+	print(("[WorldBuilder] READY — WorldZones parts=%d (expect hundreds)"):format(partCount))
+	if not zones or partCount < 50 then
+		warn("[WorldBuilder] WorldZones look incomplete — check Output for earlier errors")
+	end
+else
+	warn("[WorldBuilder] FATAL — world build aborted:\n", bootErr)
+end
 
 task.defer(function()
 	local obbyRoot = Workspace:FindFirstChild("PlayerObbies") or Workspace:WaitForChild("PlayerObbies", 30)

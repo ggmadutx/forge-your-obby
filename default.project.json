@@ -18,16 +18,27 @@
       }
     },
     "ServerScriptService": {
+      "$ignoreUnknownInstances": true,
       "Server": {
-        "$path": "src/server"
+        "$path": "src/server",
+        "$ignoreUnknownInstances": true
       }
     },
     "StarterPlayer": {
+      "$ignoreUnknownInstances": true,
       "StarterPlayerScripts": {
+        "$ignoreUnknownInstances": true,
         "Client": {
-          "$path": "src/client"
+          "$path": "src/client",
+          "$ignoreUnknownInstances": true
         }
       }
+    },
+    "Workspace": {
+      "$ignoreUnknownInstances": true
+    },
+    "ServerStorage": {
+      "$ignoreUnknownInstances": true
     }
   }
 }
