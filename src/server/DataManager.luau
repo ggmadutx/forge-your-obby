@@ -381,6 +381,8 @@ local function hydrateProfile(raw: any)
 					DisplayName = if type(entry.DisplayName) == "string" then entry.DisplayName else "",
 					PurchaseId = if type(entry.PurchaseId) == "string" then entry.PurchaseId else "",
 					Attempts = math.max(0, math.floor(tonumber(entry.Attempts) or 0)),
+					-- Fulfilled = chaos already fired; kept until prune save succeeds (anti double-fire)
+					Fulfilled = entry.Fulfilled == true,
 				})
 			end
 		end

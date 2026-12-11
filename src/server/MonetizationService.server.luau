@@ -59,7 +59,9 @@ local function paidChaosKey(userId: number, entry: any): string
 	return tostring(userId) .. ":" .. eventName
 end
 
--- Paid chaos persisted on profile.PendingPaidChaos so crash after receipt still delivers
+-- Paid chaos persisted on profile.PendingPaidChaos so crash after receipt still delivers.
+-- Fulfilled entries = already fired; retained until prune SaveProfileNow succeeds (Bugbot HIGH).
+-- Never drop unfulfilled paid windows after N failures (Bugbot MEDIUM) — keep retrying.
 local function flushPendingPaidChaosForPlayer(player: Player)
 	local profile = DataManager.GetProfile(player)
 	if not profile or type(profile.PendingPaidChaos) ~= "table" or #profile.PendingPaidChaos == 0 then
@@ -70,32 +72,70 @@ local function flushPendingPaidChaosForPlayer(player: Player)
 	end
 	local remaining: { any } = {}
 	local changed = false
+	local needsPrunePersist = false
 	for _, entry in ipairs(profile.PendingPaidChaos) do
 		if type(entry) == "table" and type(entry.EventName) == "string" then
 			local by = if type(entry.TriggeredBy) == "string" and entry.TriggeredBy ~= "" then entry.TriggeredBy else player.Name
 			local display = if type(entry.DisplayName) == "string" and entry.DisplayName ~= "" then entry.DisplayName else player.DisplayName
 			local key = paidChaosKey(player.UserId, entry)
-			if deliveredPaidChaosKeys[key] == true then
-				-- Already delivered this session — drop without re-firing
+			local alreadyFulfilled = entry.Fulfilled == true or deliveredPaidChaosKeys[key] == true
+			if alreadyFulfilled then
+				-- Fired earlier — only drop from pending after a successful prune save
+				entry.Fulfilled = true
+				deliveredPaidChaosKeys[key] = true
+				needsPrunePersist = true
 				changed = true
 			elseif fireChaos(entry.EventName, by) then
 				deliveredPaidChaosKeys[key] = true
+				entry.Fulfilled = true
 				shoutChaosMoment(display, entry.EventName)
+				needsPrunePersist = true
 				changed = true
 			else
 				entry.Attempts = math.max(0, math.floor(tonumber(entry.Attempts) or 0)) + 1
-				if entry.Attempts < 40 then
-					table.insert(remaining, entry)
-				else
-					warn(("[Monetization] Paid chaos %s for %s never started after retries"):format(entry.EventName, by))
-					changed = true
+				-- Durable recovery: never discard a paid unfulfilled window
+				table.insert(remaining, entry)
+				if entry.Attempts == 1 or entry.Attempts % 40 == 0 then
+					warn(
+						("[Monetization] Paid chaos %s for %s still waiting on TriggerChaosBindable (attempt %d)"):format(
+							entry.EventName,
+							by,
+							entry.Attempts
+						)
+					)
+					changed = true -- persist attempt milestones only
 				end
 			end
+		else
+			changed = true
 		end
 	end
-	if changed or #remaining ~= #profile.PendingPaidChaos then
+
+	if not changed and not needsPrunePersist then
+		return
+	end
+
+	if needsPrunePersist then
+		-- Optimistic prune; on save failure re-queue Fulfilled stubs so rejoin will not re-fire
+		local fulfilledStubs: { any } = {}
+		for _, entry in ipairs(profile.PendingPaidChaos) do
+			if type(entry) == "table" and entry.Fulfilled == true then
+				table.insert(fulfilledStubs, entry)
+			end
+		end
 		profile.PendingPaidChaos = remaining
-		-- Persist immediately so a crash cannot re-fire a window already delivered
+		local saved = false
+		if not DataManager.IsProfileBusy(player) then
+			saved = DataManager.SaveProfileNow(player)
+		end
+		if not saved then
+			for _, stub in ipairs(fulfilledStubs) do
+				table.insert(profile.PendingPaidChaos, stub)
+			end
+			DataManager.RequestSaveSoon(player, 0.5)
+		end
+	elseif changed then
+		profile.PendingPaidChaos = remaining
 		if not DataManager.IsProfileBusy(player) then
 			DataManager.SaveProfileNow(player)
 		else
@@ -359,7 +399,7 @@ MarketplaceService.ProcessReceipt = function(receiptInfo)
 		local profile = DataManager.GetProfile(player)
 		if profile and type(profile.PendingPaidChaos) == "table" then
 			for _, entry in ipairs(profile.PendingPaidChaos) do
-				if type(entry) == "table" and entry.EventName == "TrophyFrenzy" then
+				if type(entry) == "table" and entry.EventName == "TrophyFrenzy" and entry.Fulfilled ~= true then
 					stillPending = true
 					break
 				end
@@ -394,7 +434,7 @@ MarketplaceService.ProcessReceipt = function(receiptInfo)
 		local profile = DataManager.GetProfile(player)
 		if profile and type(profile.PendingPaidChaos) == "table" then
 			for _, entry in ipairs(profile.PendingPaidChaos) do
-				if type(entry) == "table" and entry.EventName == "LowGravityMeteor" then
+				if type(entry) == "table" and entry.EventName == "LowGravityMeteor" and entry.Fulfilled ~= true then
 					stillPending = true
 					break
 				end
