@@ -77,6 +77,8 @@ local function createDefaultProfile()
 		FirstJoinAt = 0,
 		LaneFails = 0,
 		LaneClears = 0,
+		-- Sprint 03: real-guest competitive stats (revision-scoped + lifetime); NPC excluded
+		CompetitiveMeta = nil,
 		StarterLaneSeeded = false,
 		StarterPackClaimed = false,
 		-- Paid chaos windows awaiting TriggerChaosBindable (survives ProcessReceipt grant)
@@ -348,6 +350,10 @@ local function hydrateProfile(raw: any)
 	end
 	profile.LaneFails = math.max(0, math.floor(tonumber(profile.LaneFails) or 0))
 	profile.LaneClears = math.max(0, math.floor(tonumber(profile.LaneClears) or 0))
+	do
+		local CourseCompetition = require(ReplicatedStorage.Shared.CourseCompetition)
+		profile.CompetitiveMeta = CourseCompetition.HydrateMeta(profile.CompetitiveMeta)
+	end
 	profile.StarterLaneSeeded = profile.StarterLaneSeeded == true
 	profile.StarterPackClaimed = profile.StarterPackClaimed == true
 	-- Sprint 01 analytics metadata (backward-compatible; EnsureMeta fills defaults)
@@ -737,6 +743,112 @@ function DataManager.RecordLaneOutcome(ownerUserId: number, didClear: boolean)
 		profile.LaneFails = math.max(0, math.floor(tonumber(profile.LaneFails) or 0)) + 1
 		plr:SetAttribute("LaneFails", profile.LaneFails)
 	end
+end
+
+local function syncCompetitiveAttributes(player: Player, profile: any)
+	local CourseCompetition = require(ReplicatedStorage.Shared.CourseCompetition)
+	local meta = CourseCompetition.HydrateMeta(profile.CompetitiveMeta)
+	profile.CompetitiveMeta = meta
+	player:SetAttribute("CompDiff", meta.DifficultyClass)
+	player:SetAttribute("CompDiffSource", meta.DifficultySource)
+	player:SetAttribute("CompRevAttempts", meta.RevAttempts)
+	player:SetAttribute("CompRevClears", meta.RevClears)
+	player:SetAttribute("CompRevWipes", meta.RevWipes)
+	player:SetAttribute("CompRevAbandons", meta.RevAbandons)
+	player:SetAttribute("CompLifeAttempts", meta.LifetimeAttempts)
+	player:SetAttribute("CompLifeClears", meta.LifetimeClears)
+	player:SetAttribute("CompLifeWipes", meta.LifetimeWipes)
+	local fastest = meta.FastestGuestClear
+	player:SetAttribute("CompFastestGuest", if fastest then fastest else 0)
+	local insight = CourseCompetition.BuildInsight(meta)
+	player:SetAttribute("CompInsight", if insight then string.sub(insight, 1, 120) else "")
+end
+
+function DataManager.SyncCompetitiveAttributes(player: Player)
+	local profile = profilesByUserId[player.UserId]
+	if profile then
+		syncCompetitiveAttributes(player, profile)
+	end
+end
+
+-- kind: "attempt" | "cleared" | "wiped" | "abandoned"
+function DataManager.RecordGuestCompetitive(ownerPlayer: Player, kind: string, runnerName: string?, clearTime: number?): boolean
+	local profile = profilesByUserId[ownerPlayer.UserId]
+	if not profile then
+		return false
+	end
+	local CourseCompetition = require(ReplicatedStorage.Shared.CourseCompetition)
+	local meta = CourseCompetition.HydrateMeta(profile.CompetitiveMeta)
+	profile.CompetitiveMeta = meta
+	local name = if type(runnerName) == "string" and runnerName ~= "" then runnerName else "Guest"
+	if kind == "attempt" then
+		meta.RevAttempts += 1
+		meta.LifetimeAttempts += 1
+		CourseCompetition.PushRecent(meta, "Attempt", name, nil)
+	elseif kind == "cleared" then
+		meta.RevClears += 1
+		meta.LifetimeClears += 1
+		local t = tonumber(clearTime)
+		if t and t > 0 then
+			if not meta.FastestGuestClear or t < meta.FastestGuestClear then
+				meta.FastestGuestClear = t
+			end
+			CourseCompetition.PushRecent(meta, "Clear", name, string.format("%.2fs", t))
+		else
+			CourseCompetition.PushRecent(meta, "Clear", name, nil)
+		end
+	elseif kind == "wiped" then
+		meta.RevWipes += 1
+		meta.LifetimeWipes += 1
+		CourseCompetition.PushRecent(meta, "Wipe", name, nil)
+	elseif kind == "abandoned" then
+		meta.RevAbandons += 1
+		meta.LifetimeAbandons += 1
+		CourseCompetition.PushRecent(meta, "Abandon", name, nil)
+	else
+		return false
+	end
+	local class, source = CourseCompetition.Classify(profile.ObbySegments, {
+		GuestAttempts = meta.RevAttempts,
+		GuestClears = meta.RevClears,
+		GuestWipes = meta.RevWipes,
+		GuestAbandons = meta.RevAbandons,
+	})
+	meta.DifficultyClass = class
+	meta.DifficultySource = source
+	syncCompetitiveAttributes(ownerPlayer, profile)
+	return true
+end
+
+function DataManager.RefreshCourseDifficulty(player: Player)
+	local profile = profilesByUserId[player.UserId]
+	if not profile then
+		return
+	end
+	local CourseCompetition = require(ReplicatedStorage.Shared.CourseCompetition)
+	local meta = CourseCompetition.HydrateMeta(profile.CompetitiveMeta)
+	profile.CompetitiveMeta = meta
+	local class, source = CourseCompetition.Classify(profile.ObbySegments, {
+		GuestAttempts = meta.RevAttempts,
+		GuestClears = meta.RevClears,
+		GuestWipes = meta.RevWipes,
+		GuestAbandons = meta.RevAbandons,
+	})
+	meta.DifficultyClass = class
+	meta.DifficultySource = source
+	syncCompetitiveAttributes(player, profile)
+end
+
+function DataManager.OnCourseRevisionBumped(player: Player, newRev: number)
+	local profile = profilesByUserId[player.UserId]
+	if not profile then
+		return
+	end
+	local CourseCompetition = require(ReplicatedStorage.Shared.CourseCompetition)
+	local meta = CourseCompetition.HydrateMeta(profile.CompetitiveMeta)
+	profile.CompetitiveMeta = meta
+	CourseCompetition.ResetRevisionStats(meta, newRev, profile.ObbySegments)
+	syncCompetitiveAttributes(player, profile)
 end
 
 function DataManager.AddPrestigeCharges(player: Player, amount: number, reason: string?): (boolean, string?, string?)
@@ -1540,6 +1652,7 @@ function DataManager.SyncAttributes(player: Player)
 	player:SetAttribute("FirstJoinAt", math.max(0, math.floor(tonumber(profile.FirstJoinAt) or 0)))
 	player:SetAttribute("LaneFails", math.max(0, math.floor(tonumber(profile.LaneFails) or 0)))
 	player:SetAttribute("LaneClears", math.max(0, math.floor(tonumber(profile.LaneClears) or 0)))
+	syncCompetitiveAttributes(player, profile)
 	player:SetAttribute("StarterPackClaimed", profile.StarterPackClaimed == true)
 	player:SetAttribute("LastFriendQuestDayUtc", math.max(0, math.floor(tonumber(profile.LastFriendQuestDayUtc) or 0)))
 	local utcDay = math.floor(os.time() / 86400)

@@ -14,6 +14,7 @@ local REMOTE_EVENTS = {
 	"ClutchAlertEvent",
 	"ServerAnnounce", -- Phase 13: bounty / live-ops shouts
 	"ClientMetric", -- Phase 14: dock zone / UX telemetry
+	"ChallengeInvite", -- Sprint 03: course challenge notification to recipient
 }
 
 local REMOTE_FUNCTIONS = {
@@ -35,6 +36,8 @@ local REMOTE_FUNCTIONS = {
 	"ApplyLaneTemplate", -- Phase 13 builder presets
 	"ClaimFriendDailyQuest",
 	"ClaimWeeklyUpdateGift", -- Soft launch: Saturday Update Gift pattern
+	"SendCourseChallenge", -- Sprint 03: architect → runner invite
+	"RespondCourseChallenge", -- Sprint 03: accept / decline
 }
 
 function Remotes.GetFolder(): Folder

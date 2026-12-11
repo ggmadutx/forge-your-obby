@@ -31,7 +31,7 @@ inviteBtn.BackgroundColor3 = Color3.fromRGB(54, 178, 255)
 inviteBtn.Font = Enum.Font.GothamBold
 inviteBtn.TextSize = 13
 inviteBtn.TextColor3 = Color3.fromRGB(16, 20, 30)
-inviteBtn.Text = "INVITE FRIEND (+15%)"
+inviteBtn.Text = "INVITE · CHALLENGE · WATCH"
 inviteBtn.Parent = gui
 
 local inviteCorner = Instance.new("UICorner")
@@ -78,7 +78,7 @@ local function refreshInviteLabel()
 	inviteBtn.Visible = showSocial
 	autoCamBtn.Visible = showSocial
 	local coop = LocalPlayer:GetAttribute("FriendCoOpActive") == true
-	inviteBtn.Text = if coop then "FRIEND CO-OP ON (+15%)" else "INVITE FRIEND (+15%)"
+	inviteBtn.Text = if coop then "FRIEND CO-OP ON (+15%)" else "INVITE · THEN CHALLENGE"
 	inviteBtn.BackgroundColor3 = if coop then Color3.fromRGB(82, 235, 168) else Color3.fromRGB(54, 178, 255)
 	local questAvail = LocalPlayer:GetAttribute("FriendQuestAvailable") == true
 	questBtn.Visible = showSocial and coop and questAvail
@@ -183,15 +183,22 @@ local targetUserId: number? = nil
 local isSpectating = false
 local hideToken = 0
 
+local spectateCourseLabel = ""
+local spectateRunnerName = ""
+
 local function stopSpectating()
 	isSpectating = false
 	targetUserId = nil
 	spectateBar.Visible = false
 	watchBtn.Text = "SPECTATE"
+	spectateCourseLabel = ""
+	spectateRunnerName = ""
 	local char = LocalPlayer.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	if hum then
-		Workspace.CurrentCamera.CameraSubject = hum
+	local cam = Workspace.CurrentCamera
+	if hum and cam then
+		cam.CameraType = Enum.CameraType.Custom
+		cam.CameraSubject = hum
 	end
 end
 
@@ -199,9 +206,18 @@ local function startSpectating(uid: number)
 	local targetPlr = Players:GetPlayerByUserId(uid)
 	local targetHum = targetPlr and targetPlr.Character and targetPlr.Character:FindFirstChildOfClass("Humanoid")
 	if targetHum then
-		Workspace.CurrentCamera.CameraSubject = targetHum
+		local cam = Workspace.CurrentCamera
+		if cam then
+			cam.CameraType = Enum.CameraType.Custom
+			cam.CameraSubject = targetHum
+		end
 		isSpectating = true
-		watchBtn.Text = "STOP"
+		watchBtn.Text = "EXIT"
+		spectateRunnerName = if targetPlr then targetPlr.DisplayName else "Runner"
+		alertText.Text = ("WATCHING %s · %s — EXIT restores your camera"):format(
+			spectateRunnerName,
+			if spectateCourseLabel ~= "" then spectateCourseLabel else "course"
+		)
 		-- SpectateStarted = actual camera takeover (clutch alert alone does not count)
 		pcall(function()
 			clientMetric:FireServer("SpectateStarted", 1)
@@ -251,7 +267,12 @@ clutchEvent.OnClientEvent:Connect(function(userId: any, runnerName: any, courseL
 		return
 	end
 	targetUserId = uid
-	alertText.Text = ("%s is clutch on %s!"):format(tostring(runnerName or "Runner"), tostring(courseLabel or "Verified Run"))
+	spectateCourseLabel = tostring(courseLabel or "Verified Run")
+	spectateRunnerName = tostring(runnerName or "Runner")
+	alertText.Text = ("%s is clutch on %s — SPECTATE or wait for wipe/clear"):format(
+		spectateRunnerName,
+		spectateCourseLabel
+	)
 	spectateBar.Visible = true
 	hideToken += 1
 	local myToken = hideToken
@@ -260,7 +281,19 @@ clutchEvent.OnClientEvent:Connect(function(userId: any, runnerName: any, courseL
 	if targetPlr then
 		targetPlr.CharacterRemoving:Once(function()
 			if isSpectating and targetUserId == uid then
+				alertText.Text = ("%s wiped / left — camera restored"):format(spectateRunnerName)
 				stopSpectating()
+			end
+		end)
+		targetPlr.CharacterAdded:Connect(function()
+			if isSpectating and targetUserId == uid then
+				-- Rebind subject after respawn mid-spectate
+				task.defer(function()
+					local hum = targetPlr.Character and targetPlr.Character:FindFirstChildOfClass("Humanoid")
+					if hum and Workspace.CurrentCamera then
+						Workspace.CurrentCamera.CameraSubject = hum
+					end
+				end)
 			end
 		end)
 	end
@@ -270,17 +303,155 @@ clutchEvent.OnClientEvent:Connect(function(userId: any, runnerName: any, courseL
 		didAuto = startSpectating(uid)
 	end
 
-	task.delay(8, function()
+	task.delay(10, function()
 		if myToken ~= hideToken then
 			return
 		end
-		-- Auto-cam must release after clutch window (CourseCompleted isn't broadcast to spectators)
 		if didAuto and isSpectating and targetUserId == uid then
 			stopSpectating()
 		elseif not isSpectating and targetUserId == uid then
 			spectateBar.Visible = false
 		end
 	end)
+end)
+
+-- Sprint 03: course challenge invite (accept → teleport toward architect StartPad)
+local challengeInvite = Remotes.GetEvent("ChallengeInvite")
+local respondChallenge = Remotes.GetFunction("RespondCourseChallenge")
+
+local challengeBar = Instance.new("Frame")
+challengeBar.Name = "ChallengeInviteBar"
+challengeBar.Size = UDim2.fromOffset(clampBarWidth(520), if IS_TOUCH then 56 else 50)
+challengeBar.Position = UDim2.new(0.5, 0, 0, 196)
+challengeBar.AnchorPoint = Vector2.new(0.5, 0)
+challengeBar.BackgroundColor3 = Color3.fromRGB(40, 28, 18)
+challengeBar.Visible = false
+challengeBar.Parent = gui
+local challengeCorner = Instance.new("UICorner")
+challengeCorner.CornerRadius = UDim.new(0, 10)
+challengeCorner.Parent = challengeBar
+
+local challengeText = Instance.new("TextLabel")
+challengeText.Size = UDim2.new(1, -168, 1, 0)
+challengeText.Position = UDim2.fromOffset(12, 0)
+challengeText.BackgroundTransparency = 1
+challengeText.Font = Enum.Font.GothamBold
+challengeText.TextSize = 12
+challengeText.TextWrapped = true
+challengeText.TextXAlignment = Enum.TextXAlignment.Left
+challengeText.TextColor3 = Color3.fromRGB(255, 210, 140)
+challengeText.Text = ""
+challengeText.Parent = challengeBar
+
+local acceptBtn = Instance.new("TextButton")
+acceptBtn.Size = UDim2.fromOffset(72, if IS_TOUCH then TOUCH_MIN_PX else 30)
+acceptBtn.Position = UDim2.new(1, -156, 0.5, -15)
+acceptBtn.BackgroundColor3 = Color3.fromRGB(70, 200, 120)
+acceptBtn.Font = Enum.Font.GothamBold
+acceptBtn.TextSize = 12
+acceptBtn.TextColor3 = Color3.fromRGB(16, 24, 20)
+acceptBtn.Text = "ACCEPT"
+acceptBtn.Parent = challengeBar
+local acceptCorner = Instance.new("UICorner")
+acceptCorner.CornerRadius = UDim.new(0, 7)
+acceptCorner.Parent = acceptBtn
+
+local declineBtn = Instance.new("TextButton")
+declineBtn.Size = UDim2.fromOffset(72, if IS_TOUCH then TOUCH_MIN_PX else 30)
+declineBtn.Position = UDim2.new(1, -78, 0.5, -15)
+declineBtn.BackgroundColor3 = Color3.fromRGB(90, 60, 60)
+declineBtn.Font = Enum.Font.GothamBold
+declineBtn.TextSize = 12
+declineBtn.TextColor3 = Color3.fromRGB(240, 220, 220)
+declineBtn.Text = "DECLINE"
+declineBtn.Parent = challengeBar
+local declineCorner = Instance.new("UICorner")
+declineCorner.CornerRadius = UDim.new(0, 7)
+declineCorner.Parent = declineBtn
+
+local pendingInviteId: string? = nil
+local challengeHideToken = 0
+
+local function hideChallenge()
+	pendingInviteId = nil
+	challengeBar.Visible = false
+end
+
+local function findStartPad(userId: number): BasePart?
+	local root = Workspace:FindFirstChild("PlayerObbies")
+	local folder = root and root:FindFirstChild("Obby_" .. tostring(userId))
+	local pad = folder and folder:FindFirstChild("StartPad")
+	if pad and pad:IsA("BasePart") then
+		return pad
+	end
+	return nil
+end
+
+challengeInvite.OnClientEvent:Connect(function(
+	inviteId: any,
+	fromUserId: any,
+	fromName: any,
+	pieces: any,
+	verified: any,
+	diff: any,
+	ttl: any
+)
+	if type(inviteId) ~= "string" then
+		return
+	end
+	if not ftueDone() then
+		return
+	end
+	pendingInviteId = inviteId
+	challengeText.Text = ("%s challenges YOU to their course · %d pcs · %s%s — Accept walks you there (no force)"):format(
+		tostring(fromName or "Architect"),
+		tonumber(pieces) or 0,
+		tostring(diff or "—"),
+		if verified == true then " ★" else ""
+	)
+	challengeBar.Visible = true
+	challengeHideToken += 1
+	local token = challengeHideToken
+	local lifetime = math.clamp(tonumber(ttl) or 75, 20, 120)
+	task.delay(lifetime, function()
+		if token == challengeHideToken and pendingInviteId == inviteId then
+			hideChallenge()
+		end
+	end)
+	-- stash from id on bar for accept teleport
+	challengeBar:SetAttribute("FromUserId", math.floor(tonumber(fromUserId) or 0))
+end)
+
+acceptBtn.MouseButton1Click:Connect(function()
+	local id = pendingInviteId
+	if not id then
+		return
+	end
+	local fromId = math.floor(tonumber(challengeBar:GetAttribute("FromUserId")) or 0)
+	hideChallenge()
+	local ok, msg, ownerId = respondChallenge:InvokeServer(id, true)
+	local toastBus = PlayerGui:FindFirstChild("ForgeToastBus") :: BindableEvent?
+	if toastBus then
+		toastBus:Fire(tostring(msg), if ok then Color3.fromRGB(125, 240, 165) else Color3.fromRGB(255, 140, 120))
+	end
+	local targetId = math.floor(tonumber(ownerId) or fromId)
+	if ok and targetId > 0 then
+		local pad = findStartPad(targetId)
+		local char = LocalPlayer.Character
+		local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if pad and root then
+			root.CFrame = pad.CFrame + Vector3.new(0, 4, 0)
+		end
+	end
+end)
+
+declineBtn.MouseButton1Click:Connect(function()
+	local id = pendingInviteId
+	if not id then
+		return
+	end
+	hideChallenge()
+	respondChallenge:InvokeServer(id, false)
 end)
 
 LocalPlayer.CharacterAdded:Connect(function()

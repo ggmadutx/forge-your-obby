@@ -1596,6 +1596,20 @@ function GameConfig.EstimateLaneDifficulty(segments: { any }): string
 	return "Easy"
 end
 
+--[[
+	Sprint 03 — competitive discovery / difficulty thresholds (no economy multipliers).
+	Full methodology lives in Shared.CourseCompetition.
+]]
+GameConfig.CourseCompetition = {
+	MinAttemptsForOutcomeClass = 5, -- clears+wipes only; abandons excluded
+	ClearRateEasy = 0.55,
+	ClearRateHard = 0.25,
+	RecentActivityMax = 8,
+	ChallengeCooldownSec = 45,
+	ChallengeInviteTtlSec = 75,
+	Methodology = "Provisional composition class from EstimateLaneDifficulty; outcome blend after ≥5 real guest finishes (clears+wipes); abandons/NPC excluded; revision reset on edit.",
+}
+
 function GameConfig.GetMaterialIds(): { string }
 	local ids = {}
 	for materialId, _ in pairs(GameConfig.Materials) do

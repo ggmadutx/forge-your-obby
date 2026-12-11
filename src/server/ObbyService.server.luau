@@ -556,16 +556,30 @@ local function emitGuestTerminal(runnerId: number, state: RunState?, outcome: st
 	state.TerminalEmitted = true
 	state.Active = false
 	local runner = Players:GetPlayerByUserId(runnerId)
-	if not runner then
-		return
-	end
 	local v = if value ~= nil then value else math.max(0, math.floor(os.clock() - (state.StartedAt or os.clock())))
-	if outcome == "cleared" then
-		AnalyticsTracker.LogCustom(runner, "GuestRunCleared", v)
-	elseif outcome == "wiped" then
-		AnalyticsTracker.LogCustom(runner, "GuestRunWiped", v)
-	elseif outcome == "abandoned" then
-		AnalyticsTracker.LogCustom(runner, "GuestRunAbandoned", v)
+	if runner then
+		if outcome == "cleared" then
+			AnalyticsTracker.LogCustom(runner, "GuestRunCleared", v)
+		elseif outcome == "wiped" then
+			AnalyticsTracker.LogCustom(runner, "GuestRunWiped", v)
+		elseif outcome == "abandoned" then
+			AnalyticsTracker.LogCustom(runner, "GuestRunAbandoned", v)
+		end
+	end
+	-- Sprint 03: revision-scoped real-guest stats (NPC excluded; one terminal per RunId)
+	local owner = Players:GetPlayerByUserId(state.TargetOwnerId)
+	if owner then
+		local runnerName = if runner then runner.DisplayName else "Guest"
+		if outcome == "cleared" then
+			-- GuestRunCleared value is clearMs from tryCompleteRun
+			local clearSec = math.max(0.01, v / 1000)
+			DataManager.RecordGuestCompetitive(owner, "cleared", runnerName, clearSec)
+		elseif outcome == "wiped" then
+			DataManager.RecordGuestCompetitive(owner, "wiped", runnerName, nil)
+		elseif outcome == "abandoned" then
+			DataManager.RecordGuestCompetitive(owner, "abandoned", runnerName, nil)
+		end
+		DataManager.RequestSaveSoon(owner, 4)
 	end
 end
 
@@ -1514,6 +1528,7 @@ local function wireStartPadTouch(startPad: BasePart, ownerUserId: number, ownerP
 				notifyLaneOwner(ownerUserId, "VisitorStarted", toucher.DisplayName, segCount)
 				AnalyticsTracker.LogCustom(toucher, "GuestRunStarted", segCount)
 				AnalyticsTracker.MarkRealGuestActivity(currentOwnerProfile)
+				DataManager.RecordGuestCompetitive(ownerPlayer, "attempt", toucher.DisplayName, nil)
 				local runnerProfile = DataManager.GetProfile(toucher)
 				if runnerProfile then
 					AnalyticsTracker.MarkBuilderGuestAttempt(toucher, runnerProfile)
@@ -2096,7 +2111,8 @@ placeFunc.OnServerInvoke = function(player: Player, pieceType: any, turnArg: any
 	end
 
 	-- Sprint 01: revision + guest-edit + builder milestones (piggybacked on this or next save)
-	AnalyticsTracker.BumpCourseRevision(profile)
+	local newRev = AnalyticsTracker.BumpCourseRevision(profile)
+	DataManager.OnCourseRevisionBumped(player, newRev)
 	AnalyticsTracker.TryCourseEditedAfterGuest(player, profile)
 	AnalyticsTracker.MarkBuilderManualPlace(player, profile)
 	if pieceType == "HeavyPushGate" then
@@ -2213,6 +2229,8 @@ clearFunc.OnServerInvoke = function(player: Player): (boolean, string)
 		return false, "Clear failed to save. Please try again."
 	end
 
+	local clearRev = AnalyticsTracker.BumpCourseRevision(profile)
+	DataManager.OnCourseRevisionBumped(player, clearRev)
 	DataManager.SetProfileBusy(player, false)
 	DataManager.SyncAttributes(player)
 	rebuildPlayerObby(player, true)
@@ -2289,6 +2307,8 @@ applyTemplateFunc.OnServerInvoke = function(player: Player, presetIndex: any): (
 		DataManager.SyncAttributes(player)
 		return false, "Template failed to save."
 	end
+	local tmplRev = AnalyticsTracker.BumpCourseRevision(profile)
+	DataManager.OnCourseRevisionBumped(player, tmplRev)
 	DataManager.SetProfileBusy(player, false)
 	DataManager.SyncAttributes(player)
 	rebuildPlayerObby(player, true)

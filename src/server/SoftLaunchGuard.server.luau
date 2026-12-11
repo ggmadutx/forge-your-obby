@@ -32,6 +32,8 @@ local REQUIRED_FUNCTIONS = {
 	"LikeObby",
 	"EquipTrail",
 	"Rebirth",
+	"SendCourseChallenge",
+	"RespondCourseChallenge",
 }
 
 local REQUIRED_EVENTS = {
@@ -44,6 +46,7 @@ local REQUIRED_EVENTS = {
 	"ServerAnnounce",
 	"ClientMetric",
 	"ClutchAlertEvent",
+	"ChallengeInvite",
 }
 
 local REQUIRED_VFX_PACKS = {
@@ -474,6 +477,9 @@ task.spawn(function()
 	print("  Sprint02C: feedback hierarchy L1–L4 · ability SFX identity · clear tiers · architect wipe")
 	print("  Sprint02C: mine debris/dress pulse · craft/train juice · FtueGuide requires HeavyPushGate")
 	print("  Sprint02C: ReducedEffects attr + mobile soft FOV · no invented SFX ids")
+	print("  Sprint03: Course discovery filters · Comp* guest stats · difficulty blend")
+	print("  Sprint03: SendCourseChallenge / ChallengeInvite · spectate EXIT restore")
+	print("  Sprint03: solo showcase labeled · NPC vs real guests separated")
 	local identity = if type(GameConfig.WorldIdentity) == "table" then GameConfig.WorldIdentity else nil
 	if identity then
 		print(("[SoftLaunch] WorldIdentity art=%s · forge=%s · arenas=%s · resources=%s"):format(

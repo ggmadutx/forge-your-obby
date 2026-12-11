@@ -1,6 +1,7 @@
 --!strict
--- Tracks friend co-op bonus in-server and broadcasts clutch spectate alerts.
+-- Tracks friend co-op bonus, clutch spectate alerts, and Sprint 03 course challenges.
 
+local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerScriptService = game:GetService("ServerScriptService")
@@ -8,11 +9,23 @@ local ServerScriptService = game:GetService("ServerScriptService")
 local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 local DataManager = require(ServerScriptService.Server.DataManager)
+local AnalyticsTracker = require(script.Parent:WaitForChild("AnalyticsTracker"))
 
 local clutchAlertEvent = Remotes.GetEvent("ClutchAlertEvent")
 local friendQuestFunc = Remotes.GetFunction("ClaimFriendDailyQuest")
 local feedbackEvent = Remotes.GetEvent("ObbyFeedback")
+local challengeInviteEvent = Remotes.GetEvent("ChallengeInvite")
+local sendChallengeFunc = Remotes.GetFunction("SendCourseChallenge")
+local respondChallengeFunc = Remotes.GetFunction("RespondCourseChallenge")
 local alertCooldownByUser: { [number]: number } = {}
+local lastChallengeSendAt: { [number]: number } = {}
+local pendingChallenges: {
+	[string]: {
+		FromUserId: number,
+		ToUserId: number,
+		ExpiresAt: number,
+	},
+} = {}
 
 local function ensureClutchBroadcastBindable(): BindableEvent
 	local existing = ServerScriptService:FindFirstChild("BroadcastClutchRunner") :: BindableEvent?
@@ -73,6 +86,12 @@ end)
 
 Players.PlayerRemoving:Connect(function(player: Player)
 	alertCooldownByUser[player.UserId] = nil
+	lastChallengeSendAt[player.UserId] = nil
+	for id, pending in pairs(pendingChallenges) do
+		if pending.FromUserId == player.UserId or pending.ToUserId == player.UserId then
+			pendingChallenges[id] = nil
+		end
+	end
 	task.defer(recomputeFriendCoOp)
 end)
 
@@ -114,4 +133,95 @@ friendQuestFunc.OnServerInvoke = function(player: Player): (boolean, string)
 	DataManager.SyncAttributes(player)
 	feedbackEvent:FireClient(player, "Info", 0, ("Friend Co-Op quest! +%d Trophies"):format(reward))
 	return true, ("Claimed +%d Trophies for playing with a friend!"):format(reward)
+end
+
+-- Sprint 03: same-server course challenge (no rewards; StartPad remains authoritative)
+local function challengeCfg(): any
+	local cfg = if type(GameConfig.CourseCompetition) == "table" then GameConfig.CourseCompetition else nil
+	return cfg or {}
+end
+
+sendChallengeFunc.OnServerInvoke = function(player: Player, targetUserIdAny: any): (boolean, string)
+	local targetUserId = math.floor(tonumber(targetUserIdAny) or 0)
+	if targetUserId <= 0 or targetUserId == player.UserId then
+		return false, "Pick another player to challenge."
+	end
+	local target = Players:GetPlayerByUserId(targetUserId)
+	if not target then
+		return false, "That player left this server."
+	end
+	local profile = DataManager.GetProfile(player)
+	if not profile or type(profile.ObbySegments) ~= "table" or #profile.ObbySegments <= 0 then
+		return false, "Build a course before challenging someone."
+	end
+	local cfg = challengeCfg()
+	local cooldown = math.max(15, math.floor(tonumber(cfg.ChallengeCooldownSec) or 45))
+	local now = os.clock()
+	if (lastChallengeSendAt[player.UserId] or 0) + cooldown > now then
+		return false, ("Challenge cooldown — wait %ds."):format(
+			math.ceil((lastChallengeSendAt[player.UserId] or 0) + cooldown - now)
+		)
+	end
+	-- Duplicate pending invite protection
+	for _, pending in pairs(pendingChallenges) do
+		if pending.FromUserId == player.UserId and pending.ToUserId == targetUserId and pending.ExpiresAt > now then
+			return false, "Challenge already pending with that player."
+		end
+	end
+	local ttl = math.max(20, math.floor(tonumber(cfg.ChallengeInviteTtlSec) or 75))
+	local inviteId = HttpService:GenerateGUID(false)
+	pendingChallenges[inviteId] = {
+		FromUserId = player.UserId,
+		ToUserId = targetUserId,
+		ExpiresAt = now + ttl,
+	}
+	lastChallengeSendAt[player.UserId] = now
+	local pieces = #profile.ObbySegments
+	local verified = profile.CourseVerified == true
+	local diff = tostring(player:GetAttribute("CompDiff") or "—")
+	challengeInviteEvent:FireClient(
+		target,
+		inviteId,
+		player.UserId,
+		player.DisplayName,
+		pieces,
+		verified,
+		diff,
+		ttl
+	)
+	AnalyticsTracker.LogCustom(player, "ChallengeSent", 1)
+	feedbackEvent:FireClient(player, "Info", 0, ("Challenge sent to %s — waiting…"):format(target.DisplayName))
+	return true, ("Challenged %s!"):format(target.DisplayName)
+end
+
+respondChallengeFunc.OnServerInvoke = function(player: Player, inviteIdAny: any, acceptAny: any): (boolean, string, number?)
+	if type(inviteIdAny) ~= "string" or inviteIdAny == "" then
+		return false, "Invalid challenge.", nil
+	end
+	local pending = pendingChallenges[inviteIdAny]
+	pendingChallenges[inviteIdAny] = nil
+	if not pending then
+		return false, "Challenge expired or already answered.", nil
+	end
+	if pending.ToUserId ~= player.UserId then
+		return false, "That challenge is not for you.", nil
+	end
+	if os.clock() > pending.ExpiresAt then
+		return false, "Challenge expired.", nil
+	end
+	local from = Players:GetPlayerByUserId(pending.FromUserId)
+	local accept = acceptAny == true
+	if not accept then
+		if from then
+			feedbackEvent:FireClient(from, "Info", 0, ("%s declined your challenge."):format(player.DisplayName))
+		end
+		return true, "Declined.", nil
+	end
+	if not from then
+		return false, "Challenger left the server.", nil
+	end
+	AnalyticsTracker.LogCustom(player, "ChallengeAccepted", 1)
+	feedbackEvent:FireClient(from, "Info", 0, ("%s accepted — watch their wipe!"):format(player.DisplayName))
+	-- Client teleports to FromUserId StartPad; guest-run lifecycle stays authoritative
+	return true, ("Accepted — touch %s's Start Pad to race."):format(from.DisplayName), from.UserId
 end

@@ -5,6 +5,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local GameConfig = require(ReplicatedStorage.Shared.GameConfig)
+local Remotes = require(ReplicatedStorage.Shared.Remotes)
 
 local function createObbyHud(ctx: any): any
 	local player = ctx.player
@@ -611,45 +612,60 @@ local function createObbyHud(ctx: any): any
 	
 	local browseModal = Instance.new("Frame")
 	browseModal.Name = "LaneBrowserModal"
-	local browseW = clampBannerWidth(380, 32)
-	local browseH = math.min(320, math.max(220, math.floor(viewportSize().Y * 0.55)))
+	local browseW = clampBannerWidth(420, 24)
+	local browseH = math.min(420, math.max(280, math.floor(viewportSize().Y * 0.62)))
 	browseModal.Size = UDim2.fromOffset(browseW, browseH)
 	browseModal.Position = UDim2.new(0.5, -math.floor(browseW / 2), 0.5, -math.floor(browseH / 2))
 	styleCard(browseModal, Color3.fromRGB(90, 160, 220), 12)
 	browseModal.Visible = false
 	browseModal.Parent = screenGui
-	
+
 	local browseTitle = Instance.new("TextLabel")
-	browseTitle.Size = UDim2.new(1, -24, 0, 28)
-	browseTitle.Position = UDim2.fromOffset(12, 10)
+	browseTitle.Size = UDim2.new(1, -24, 0, 26)
+	browseTitle.Position = UDim2.fromOffset(12, 8)
 	browseTitle.BackgroundTransparency = 1
 	browseTitle.Font = Enum.Font.GothamBlack
 	browseTitle.TextSize = 16
 	browseTitle.TextXAlignment = Enum.TextXAlignment.Left
 	browseTitle.TextColor3 = Color3.fromRGB(170, 220, 255)
-	browseTitle.Text = "VISIT A LANE"
+	browseTitle.Text = "COURSE DISCOVERY"
 	browseTitle.Parent = browseModal
-	
-	local browseClose = makeActionBtn(browseModal, UDim2.fromOffset(72, 28), UDim2.new(1, -84, 0, 10), "CLOSE", Color3.fromRGB(60, 70, 90), Color3.fromRGB(230, 236, 248))
+
+	local browseClose = makeActionBtn(browseModal, UDim2.fromOffset(72, 28), UDim2.new(1, -84, 0, 8), "CLOSE", Color3.fromRGB(60, 70, 90), Color3.fromRGB(230, 236, 248))
 	browseClose.MouseButton1Click:Connect(function()
 		browseModal.Visible = false
 	end)
-	
+
+	local browseFilter = "All"
+	local filterRow = Instance.new("Frame")
+	filterRow.Name = "BrowseFilters"
+	filterRow.Size = UDim2.new(1, -24, 0, 28)
+	filterRow.Position = UDim2.fromOffset(12, 38)
+	filterRow.BackgroundTransparency = 1
+	filterRow.Parent = browseModal
+	local filterLayout = Instance.new("UIListLayout")
+	filterLayout.FillDirection = Enum.FillDirection.Horizontal
+	filterLayout.Padding = UDim.new(0, 4)
+	filterLayout.Parent = filterRow
+
 	local browseScroll = Instance.new("ScrollingFrame")
-	browseScroll.Size = UDim2.new(1, -24, 1, -56)
-	browseScroll.Position = UDim2.fromOffset(12, 44)
+	browseScroll.Size = UDim2.new(1, -24, 1, -78)
+	browseScroll.Position = UDim2.fromOffset(12, 70)
 	browseScroll.BackgroundTransparency = 1
 	browseScroll.BorderSizePixel = 0
 	browseScroll.ScrollBarThickness = 5
 	browseScroll.CanvasSize = UDim2.fromOffset(0, 0)
 	browseScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
 	browseScroll.Parent = browseModal
-	
+
 	local browseLayout = Instance.new("UIListLayout")
 	browseLayout.Padding = UDim.new(0, 6)
 	browseLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	browseLayout.Parent = browseScroll
-	
+
+	local sendChallengeFunc = Remotes.GetFunction("SendCourseChallenge")
+	local attemptedOwners: { [number]: boolean } = {}
+
 	local function findStartPadForUser(userId: number): BasePart?
 		local root = workspace:FindFirstChild("PlayerObbies")
 		local folder = root and root:FindFirstChild("Obby_" .. tostring(userId))
@@ -659,7 +675,7 @@ local function createObbyHud(ctx: any): any
 		end
 		return nil
 	end
-	
+
 	local function teleportToStartPad(pad: BasePart)
 		local char = player.Character
 		local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
@@ -668,7 +684,7 @@ local function createObbyHud(ctx: any): any
 		end
 		root.CFrame = pad.CFrame + Vector3.new(0, 4, 0)
 	end
-	
+
 	local function retryLastRun()
 		runCard.Visible = false
 		local ownerId = lastRunOwnerId or player.UserId
@@ -678,74 +694,291 @@ local function createObbyHud(ctx: any): any
 			return
 		end
 		teleportToStartPad(pad)
-		showToast("Retry — touch the Start Pad to begin!", Color3.fromRGB(110, 235, 145))
+		if ownerId ~= player.UserId then
+			attemptedOwners[ownerId] = true
+		end
+		showToast("Rematch — touch the Start Pad to begin!", Color3.fromRGB(110, 235, 145))
 	end
-	
+
 	runCardRetry.MouseButton1Click:Connect(retryLastRun)
-	
+
 	local function refreshLaneBrowser()
 		for _, child in ipairs(browseScroll:GetChildren()) do
-			if child:IsA("TextButton") then
+			if child:IsA("TextButton") or child:IsA("TextLabel") or child:IsA("Frame") then
 				child:Destroy()
 			end
 		end
 		local order = 0
-		local function addRow(label: string, userId: number)
+		local function addSection(title: string)
 			order += 1
-			local btn = Instance.new("TextButton")
-			btn.Size = UDim2.new(1, -4, 0, 40)
-			btn.BackgroundColor3 = Color3.fromRGB(36, 44, 58)
-			btn.Font = Enum.Font.GothamBold
-			btn.TextSize = 13
-			btn.TextColor3 = Color3.fromRGB(230, 236, 248)
-			btn.TextXAlignment = Enum.TextXAlignment.Left
-			btn.Text = "  " .. label
-			btn.LayoutOrder = order
-			btn.Parent = browseScroll
-			local c = Instance.new("UICorner")
-			c.CornerRadius = UDim.new(0, 6)
-			c.Parent = btn
-			btn.MouseButton1Click:Connect(function()
-				local pad = findStartPadForUser(userId)
+			local lbl = Instance.new("TextLabel")
+			lbl.Size = UDim2.new(1, -4, 0, 18)
+			lbl.BackgroundTransparency = 1
+			lbl.Font = Enum.Font.GothamBold
+			lbl.TextSize = 11
+			lbl.TextXAlignment = Enum.TextXAlignment.Left
+			lbl.TextColor3 = Color3.fromRGB(140, 190, 230)
+			lbl.Text = title
+			lbl.LayoutOrder = order
+			lbl.Parent = browseScroll
+		end
+
+		local function addCourseRow(opts: {
+			Title: string,
+			Sub: string,
+			UserId: number?,
+			Bg: Color3?,
+			Showcase: boolean?,
+			CanChallenge: boolean?,
+		})
+			order += 1
+			local row = Instance.new("Frame")
+			row.Size = UDim2.new(1, -4, 0, if opts.CanChallenge then 56 else 48)
+			row.BackgroundColor3 = opts.Bg or Color3.fromRGB(36, 44, 58)
+			row.LayoutOrder = order
+			row.Parent = browseScroll
+			local rc = Instance.new("UICorner")
+			rc.CornerRadius = UDim.new(0, 6)
+			rc.Parent = row
+
+			local go = Instance.new("TextButton")
+			go.Size = UDim2.new(1, if opts.CanChallenge then -78 else -4, 1, -4)
+			go.Position = UDim2.fromOffset(2, 2)
+			go.BackgroundTransparency = 1
+			go.Font = Enum.Font.GothamBold
+			go.TextSize = 12
+			go.TextColor3 = Color3.fromRGB(230, 236, 248)
+			go.TextXAlignment = Enum.TextXAlignment.Left
+			go.TextYAlignment = Enum.TextYAlignment.Top
+			go.TextWrapped = true
+			go.Text = ("  %s\n  %s"):format(opts.Title, opts.Sub)
+			go.Parent = row
+			go.MouseButton1Click:Connect(function()
+				if opts.Showcase then
+					showToast("SHOWCASE / PRACTICE — not a live player course. Empty lanes show these holograms.", Color3.fromRGB(200, 210, 230))
+					return
+				end
+				local uid = opts.UserId
+				if not uid then
+					return
+				end
+				local pad = findStartPadForUser(uid)
 				if not pad then
 					showToast("Lane pad not ready yet.", Color3.fromRGB(255, 140, 120))
 					return
 				end
 				browseModal.Visible = false
 				if clientMetric then
-					-- value is always 1 server-side; never send userIds
 					pcall(function()
 						clientMetric:FireServer("LaneBrowserSelect", 1)
 					end)
 				end
 				teleportToStartPad(pad)
-				showToast(("Visiting %s — touch Start Pad to run!"):format(label), Color3.fromRGB(135, 215, 255))
+				if uid ~= player.UserId then
+					attemptedOwners[uid] = true
+				end
+				showToast(("Visiting %s — touch Start Pad to run!"):format(opts.Title), Color3.fromRGB(135, 215, 255))
 			end)
+
+			if opts.CanChallenge and opts.UserId and opts.UserId ~= player.UserId then
+				local ch = Instance.new("TextButton")
+				ch.Size = UDim2.fromOffset(70, 28)
+				ch.Position = UDim2.new(1, -74, 0.5, -14)
+				ch.BackgroundColor3 = Color3.fromRGB(255, 140, 70)
+				ch.Font = Enum.Font.GothamBold
+				ch.TextSize = 11
+				ch.TextColor3 = Color3.fromRGB(20, 16, 12)
+				ch.Text = "CHALLENGE"
+				ch.Parent = row
+				local cc = Instance.new("UICorner")
+				cc.CornerRadius = UDim.new(0, 6)
+				cc.Parent = ch
+				local targetId = opts.UserId
+				ch.MouseButton1Click:Connect(function()
+					local ok, msg = sendChallengeFunc:InvokeServer(targetId)
+					showToast(tostring(msg), if ok then Color3.fromRGB(125, 240, 165) else Color3.fromRGB(255, 140, 120))
+				end)
+			end
 		end
-		addRow(("Your Lane (%s)"):format(player.DisplayName), player.UserId)
-		-- Phase 13 popular board: sort others by likes desc
+
+		-- Own architect performance
+		addSection("YOUR ARENA (real guests this revision)")
+		do
+			local pieces = tonumber(player:GetAttribute("ObbyCount")) or 0
+			local verified = player:GetAttribute("CourseVerified") == true
+			local diff = tostring(player:GetAttribute("CompDiff") or "—")
+			local src = tostring(player:GetAttribute("CompDiffSource") or "")
+			local att = tonumber(player:GetAttribute("CompRevAttempts")) or 0
+			local clears = tonumber(player:GetAttribute("CompRevClears")) or 0
+			local wipes = tonumber(player:GetAttribute("CompRevWipes")) or 0
+			local abandons = tonumber(player:GetAttribute("CompRevAbandons")) or 0
+			local lifeA = tonumber(player:GetAttribute("CompLifeAttempts")) or 0
+			local fastest = tonumber(player:GetAttribute("CompFastestGuest")) or 0
+			local insight = tostring(player:GetAttribute("CompInsight") or "")
+			local vbt = tonumber(player:GetAttribute("VerifiedBestTime"))
+			local sub = ("Rev %d att · %d clear · %d wipe · %d abandon · Life att %d"):format(att, clears, wipes, abandons, lifeA)
+			if fastest > 0 then
+				sub ..= (" · Fast guest %.2fs"):format(fastest)
+			end
+			if vbt and vbt > 0 then
+				sub ..= (" · Your PB %.2fs"):format(vbt)
+			end
+			if insight ~= "" then
+				sub ..= "\n  " .. insight
+			end
+			addCourseRow({
+				Title = ("Yours · %d pcs · %s%s · %s"):format(
+					pieces,
+					diff,
+					if src ~= "" then ("/" .. src) else "",
+					if verified then "Verified" else "Unverified"
+				),
+				Sub = sub,
+				UserId = player.UserId,
+				Bg = Color3.fromRGB(40, 58, 48),
+			})
+		end
+
+		-- Solo-server / showcase fallback (clearly labeled — not live players)
+		if #Players:GetPlayers() <= 1 then
+			addSection("SOLO SERVER — showcase / practice (not live rivals)")
+			addCourseRow({
+				Title = "SHOWCASE: Forge Masterwork / Featured presets",
+				Sub = "Empty player lanes show practice holograms. Invite a friend for real wipes.",
+				Showcase = true,
+				Bg = Color3.fromRGB(48, 42, 58),
+			})
+			addCourseRow({
+				Title = "Improve YOUR course",
+				Sub = "Place gates, verify, then Invite Friend — simulated NPC clears stay separate.",
+				UserId = player.UserId,
+				Bg = Color3.fromRGB(48, 42, 58),
+			})
+		end
+
+		-- Rematch / rivalry
+		if lastRunOwnerId and lastRunOwnerId ~= player.UserId then
+			local rival = Players:GetPlayerByUserId(lastRunOwnerId)
+			if rival then
+				addSection("REMATCH / RIVAL")
+				local pieces = tonumber(rival:GetAttribute("ObbyCount")) or 0
+				local vbt = tonumber(rival:GetAttribute("VerifiedBestTime"))
+				local bounty = if vbt and vbt > 0 then (" · Bounty PB %.2fs"):format(vbt) else ""
+				addCourseRow({
+					Title = ("Rematch %s"):format(rival.DisplayName),
+					Sub = ("%d pcs%s — race again for the wipe"):format(pieces, bounty),
+					UserId = rival.UserId,
+					CanChallenge = true,
+					Bg = Color3.fromRGB(58, 44, 36),
+				})
+			end
+		end
+
 		local others = {}
 		for _, plr in ipairs(Players:GetPlayers()) do
 			if plr ~= player then
 				table.insert(others, plr)
 			end
 		end
+
+		local function matchesFilter(plr: Player): boolean
+			local diff = tostring(plr:GetAttribute("CompDiff") or "Empty")
+			local att = tonumber(plr:GetAttribute("CompRevAttempts")) or 0
+			local pieces = tonumber(plr:GetAttribute("ObbyCount")) or 0
+			if browseFilter == "Beginner" then
+				return diff == "Easy" or (diff == "Empty" and pieces <= 4)
+			elseif browseFilter == "Challenging" then
+				return diff == "Hard" or diff == "Medium"
+			elseif browseFilter == "Active" then
+				return att > 0
+			elseif browseFilter == "New" then
+				return attemptedOwners[plr.UserId] ~= true
+			elseif browseFilter == "Rival" then
+				return lastRunOwnerId == plr.UserId or attemptedOwners[plr.UserId] == true
+			end
+			return true
+		end
+
 		table.sort(others, function(a, b)
 			local la = tonumber(a:GetAttribute("ObbyLikes")) or 0
 			local lb = tonumber(b:GetAttribute("ObbyLikes")) or 0
 			if la == lb then
-				return (tonumber(a:GetAttribute("ObbyCount")) or 0) > (tonumber(b:GetAttribute("ObbyCount")) or 0)
+				local aa = tonumber(a:GetAttribute("CompRevAttempts")) or 0
+				local ba = tonumber(b:GetAttribute("CompRevAttempts")) or 0
+				if aa == ba then
+					return (tonumber(a:GetAttribute("ObbyCount")) or 0) > (tonumber(b:GetAttribute("ObbyCount")) or 0)
+				end
+				return aa > ba
 			end
 			return la > lb
 		end)
-		for rank, plr in ipairs(others) do
-			local likes = tonumber(plr:GetAttribute("ObbyLikes")) or 0
-			local pieces = tonumber(plr:GetAttribute("ObbyCount")) or 0
-			local verified = plr:GetAttribute("CourseVerified") == true
-			local hot = if rank <= 3 and likes > 0 then "🔥 " else ""
-			local tag = if verified then " ★" else ""
-			addRow(("%s#%d %s · %d pcs · %d likes%s"):format(hot, rank, plr.DisplayName, pieces, likes, tag), plr.UserId)
+
+		addSection(if #others > 0 then ("LIVE ARCHITECTS · filter: %s"):format(browseFilter) else "NO OTHER PLAYERS ON SERVER")
+		local shown = 0
+		for _, plr in ipairs(others) do
+			if matchesFilter(plr) then
+				shown += 1
+				local likes = tonumber(plr:GetAttribute("ObbyLikes")) or 0
+				local pieces = tonumber(plr:GetAttribute("ObbyCount")) or 0
+				local verified = plr:GetAttribute("CourseVerified") == true
+				local diff = tostring(plr:GetAttribute("CompDiff") or "—")
+				local att = tonumber(plr:GetAttribute("CompRevAttempts")) or 0
+				local clears = tonumber(plr:GetAttribute("CompRevClears")) or 0
+				local wipes = tonumber(plr:GetAttribute("CompRevWipes")) or 0
+				local fastest = tonumber(plr:GetAttribute("CompFastestGuest")) or 0
+				local vbt = tonumber(plr:GetAttribute("VerifiedBestTime"))
+				local active = att > 0
+				local title = ("%s · %d pcs · %s%s"):format(
+					plr.DisplayName,
+					pieces,
+					diff,
+					if verified then " ★" else ""
+				)
+				local sub = ("%d likes · Rev guests %d att / %d clear / %d wipe%s%s"):format(
+					likes,
+					att,
+					clears,
+					wipes,
+					if active then " · Active" else "",
+					if fastest > 0 then (" · Fast %.2fs"):format(fastest) else ""
+				)
+				if vbt and vbt > 0 then
+					sub ..= (" · Bounty PB %.2fs"):format(vbt)
+				end
+				addCourseRow({
+					Title = title,
+					Sub = sub,
+					UserId = plr.UserId,
+					CanChallenge = pieces > 0,
+				})
+			end
 		end
+		if #others > 0 and shown == 0 then
+			addCourseRow({
+				Title = "No courses match this filter",
+				Sub = "Try All / Active / Beginner",
+				Showcase = true,
+				Bg = Color3.fromRGB(42, 46, 54),
+			})
+		end
+	end
+
+	for _, name in ipairs({ "All", "Beginner", "Challenging", "Active", "New", "Rival" }) do
+		local fb = Instance.new("TextButton")
+		fb.Size = UDim2.fromOffset(if name == "Challenging" then 78 else 58, 26)
+		fb.BackgroundColor3 = Color3.fromRGB(42, 52, 70)
+		fb.Font = Enum.Font.GothamBold
+		fb.TextSize = 10
+		fb.TextColor3 = Color3.fromRGB(210, 220, 235)
+		fb.Text = name
+		fb.Parent = filterRow
+		local fc = Instance.new("UICorner")
+		fc.CornerRadius = UDim.new(0, 6)
+		fc.Parent = fb
+		fb.MouseButton1Click:Connect(function()
+			browseFilter = name
+			refreshLaneBrowser()
+		end)
 	end
 	
 	local function setLastRunMeta(ownerId: number?, ownerName: string?, pb: number?)
@@ -888,8 +1121,8 @@ local function createObbyHud(ctx: any): any
 		local bw = clampBannerWidth(520)
 		offlineBanner.Size = UDim2.fromOffset(bw, offlineBanner.Size.Y.Offset)
 		offlineBanner.Position = UDim2.new(0.5, -math.floor(bw / 2), 0, STACK_OFFLINE_Y)
-		local brW = clampBannerWidth(380, 32)
-		local brH = math.min(320, math.max(220, math.floor(viewportSize().Y * 0.55)))
+		local brW = clampBannerWidth(420, 24)
+		local brH = math.min(420, math.max(280, math.floor(viewportSize().Y * 0.62)))
 		browseModal.Size = UDim2.fromOffset(brW, brH)
 		browseModal.Position = UDim2.new(0.5, -math.floor(brW / 2), 0.5, -math.floor(brH / 2))
 	end

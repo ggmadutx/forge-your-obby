@@ -507,6 +507,7 @@ local function clientMetricAllowed(metricName: string): boolean
 		or metricName == "LaneBrowserSelect"
 		or metricName == "SpectateStarted"
 		or metricName == "PlacementRoundTripMs"
+		or metricName == "ChallengePromptOpen"
 end
 
 local clientMetric = Remotes.GetEvent("ClientMetric")
