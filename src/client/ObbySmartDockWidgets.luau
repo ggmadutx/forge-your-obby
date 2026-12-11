@@ -48,8 +48,9 @@ local function createObbySmartDockWidgets(ctx: any): any
 	}
 	-- 5. Context-Aware Smart Dock + Ghost Snap-Grid (Phase 10B)
 	
-	local GHOST_OK = Color3.fromRGB(60, 220, 120)
-	local GHOST_BAD = Color3.fromRGB(235, 85, 85)
+	-- Sprint 02C: higher-contrast ghost colors for valid/invalid reads at distance
+	local GHOST_OK = Color3.fromRGB(70, 255, 160)
+	local GHOST_BAD = Color3.fromRGB(255, 70, 90)
 	-- Shared PieceSpecs (Size / YOffset) — keep ghost preview in lockstep with server place
 	local GHOST_SPECS = PieceSpecs
 	
@@ -386,7 +387,17 @@ local function createObbySmartDockWidgets(ctx: any): any
 		ctx.selectedTurn = state.selectedTurn
 		refreshTurnButton()
 		state.updateGhostPreview()
-		showToast(("Next piece: %s"):format(tostring(state.selectedTurn)), Color3.fromRGB(170, 210, 255))
+		local t = tostring(state.selectedTurn)
+		local arrow = if t == "Left"
+			then "←"
+			elseif t == "Right"
+			then "→"
+			elseif t == "Up"
+			then "↑"
+			elseif t == "Down"
+			then "↓"
+			else "↑"
+		showToast(("Orientation %s %s — ghost arrow shows facing"):format(arrow, t), Color3.fromRGB(170, 210, 255))
 	end
 	btnTurn.MouseButton1Click:Connect(cycleTurn)
 	refreshTurnButton()

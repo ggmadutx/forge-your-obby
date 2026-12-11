@@ -392,21 +392,55 @@ obbyFeedback.OnClientEvent:Connect(function(kind: any, ...: any)
 		playPack("TrailSummitPortal", nil, { scale = 1.2 }, nil)
 	elseif kind == "PiecePlaced" then
 		local pieceType = tostring(args[1] or "")
+		local placedPart: BasePart? = nil
+		local folder = Workspace:FindFirstChild("PlayerObbies")
+		local mine = folder and folder:FindFirstChild("Obby_" .. tostring(LocalPlayer.UserId))
+		if mine then
+			local bestIdx = -1
+			for _, d in ipairs(mine:GetDescendants()) do
+				if d:IsA("BasePart") then
+					local idx = tonumber(string.match(d.Name, "^Piece_(%d+)_"))
+					if idx and idx > bestIdx then
+						bestIdx = idx
+						placedPart = d
+					end
+				end
+			end
+		end
+		if placedPart then
+			-- Brief highlight + metallic construct flash at the new piece
+			local hl = Instance.new("Highlight")
+			hl.Name = "ConstructHighlight"
+			hl.Adornee = placedPart
+			hl.FillColor = Color3.fromRGB(160, 210, 255)
+			hl.OutlineColor = Color3.fromRGB(220, 235, 255)
+			hl.FillTransparency = 0.45
+			hl.OutlineTransparency = 0.1
+			hl.Parent = placedPart
+			task.delay(0.45, function()
+				if hl.Parent then
+					hl:Destroy()
+				end
+			end)
+			playAtWorld("TrailSummitPortal", placedPart.Position + Vector3.new(0, placedPart.Size.Y * 0.35, 0), { scale = 0.55, speed = 1.25 })
+		end
 		if pieceType == "WindUpdraft" then
-			playPackOrFallback("WindUpdraftVortex", nil, { scale = 1 }, "placeWind")
+			playPackOrFallback("WindUpdraftVortex", placedPart, { scale = 1 }, "placeWind")
 			task.delay(2.2, function()
 				stopLoop("placeWind")
 			end)
 		elseif pieceType == "CollapsingMagma" then
-			playPackOrFallback("PieceMagmaTemper", nil, { scale = 0.85, speed = 1.1 }, nil)
+			playPackOrFallback("PieceMagmaTemper", placedPart, { scale = 0.85, speed = 1.1 }, nil)
 		elseif pieceType == "GlacierSlalom" then
-			playPackOrFallback("PieceGlacierTraction", nil, { scale = 0.8, speed = 1 }, nil)
+			playPackOrFallback("PieceGlacierTraction", placedPart, { scale = 0.8, speed = 1 }, nil)
 		elseif pieceType == "GravityInverter" then
-			playPackOrFallback("PieceGravityInvert", nil, { scale = 0.9, speed = 1 }, nil)
+			playPackOrFallback("PieceGravityInvert", placedPart, { scale = 0.9, speed = 1 }, nil)
 		elseif pieceType == "SweeperBeam" then
-			playPackOrFallback("PieceSweeperHit", nil, { scale = 0.7, speed = 0.9 }, nil)
+			playPackOrFallback("PieceSweeperHit", placedPart, { scale = 0.7, speed = 0.9 }, nil)
 		elseif pieceType == "HeavyPushGate" or pieceType == "BoulderPushGate" then
-			playPackOrFallback("AbilityHeavyPush", nil, { scale = 0.7, speed = 0.95 }, nil)
+			playPackOrFallback("AbilityHeavyPush", placedPart, { scale = 0.7, speed = 0.95 }, nil)
+		elseif not placedPart then
+			playPackOrFallback("TrailSummitPortal", nil, { scale = 0.5, speed = 1.2 }, nil)
 		end
 	end
 end)

@@ -168,9 +168,26 @@ local function onJuice(category: string, combo: number?)
 	elseif category == "Fail" then
 		playOneShot(SFX_IDS.Fail, 0.4, 0.75, 0.85)
 		pulseCameraFov(68, 0.18)
+	elseif category == "PlaceTap" then
+		-- Immediate dock acknowledgement before remote returns
+		playOneShot(SFX_IDS.ObbyPlacement, 0.28, 1.15, 1.25)
+		pulseCameraFov(70.5, 0.06)
+	elseif category == "PlacePending" then
+		playOneShot(SFX_IDS.AnvilHammer, 0.22, 1.08, 1.18)
+	elseif category == "PlaceFail" then
+		if GameConfig.IsLiveAssetId(SFX_IDS.Fail) then
+			playOneShot(SFX_IDS.Fail, 0.42, 0.72, 0.86)
+		else
+			playOneShot(SFX_IDS.ObbyPlacement, 0.32, 0.55, 0.68)
+		end
+		pulseCameraFov(67.5, 0.14)
 	elseif category == "ObbyPlacement" then
-		playOneShot(SFX_IDS.ObbyPlacement, 0.6, 0.96, 1.05)
-		pulseCameraFov(71, 0.1)
+		-- Metallic construction impact: placement + anvil layer
+		playOneShot(SFX_IDS.ObbyPlacement, 0.62, 0.96, 1.05)
+		task.delay(0.04, function()
+			playOneShot(SFX_IDS.AnvilHammer, 0.38, 0.92, 1.04)
+		end)
+		pulseCameraFov(72.5, 0.14)
 	elseif category == "Bounce" then
 		playOneShot(SFX_IDS.BounceSpring, 0.55, 0.95, 1.08)
 	elseif category == "Anvil" then

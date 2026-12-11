@@ -470,6 +470,7 @@ task.spawn(function()
 	print("  Sprint01: mobile banner/shop clamp · Placement* diag · revision-matched verify")
 	print("  Sprint02A: GrandForge + ArchitectArena kit + resource dress + client WorldIdentityFx")
 	print("  Sprint02B: FTUE coach — purpose copy, waypoints, place-gate → verify → compete tip")
+	print("  Sprint02C: placement juice — ghost outline/facing, PlaceTap/Pending/Fail, construct burst")
 	local identity = if type(GameConfig.WorldIdentity) == "table" then GameConfig.WorldIdentity else nil
 	if identity then
 		print(("[SoftLaunch] WorldIdentity art=%s · forge=%s · arenas=%s · resources=%s"):format(

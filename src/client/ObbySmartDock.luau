@@ -1,6 +1,8 @@
 --!strict
 -- Smart dock assembly: widgets module + ghost/zone/holo behavior (200-local safe).
+-- Sprint 02C: placement satisfaction — ghost readability, ack/pending/fail, construct pop.
 local CollectionService = game:GetService("CollectionService")
+local TweenService = game:GetService("TweenService")
 local GameConfig = require(game:GetService("ReplicatedStorage").Shared.GameConfig)
 local LanePath = require(game:GetService("ReplicatedStorage").Shared.LanePath)
 local createObbySmartDockWidgets = require(script.Parent.ObbySmartDockWidgets)
@@ -8,6 +10,15 @@ local createObbySmartDockWidgets = require(script.Parent.ObbySmartDockWidgets)
 local function createObbySmartDockUi(ctx: any): any
 	local W = createObbySmartDockWidgets(ctx)
 	local S = W.state
+	local placePending = false
+	local lastPlaceAckAt = 0.0
+
+	local function fireJuice(category: string)
+		local bus = W.playerGui:FindFirstChild("ForgeJuiceBus") :: BindableEvent?
+		if bus then
+			bus:Fire(category)
+		end
+	end
 
 	local function canPreviewPlace(pieceType: string): (boolean, string)
 		local reason = GameConfig.GetPlaceLockReason(pieceType, {
@@ -25,7 +36,9 @@ local function createObbySmartDockUi(ctx: any): any
 				return math.max(0, math.floor(tonumber(W.player:GetAttribute("Blueprint_" .. pieceId)) or 0))
 			end,
 			MaterialCount = function(oreName: string): number
-				return math.max(0, math.floor(tonumber(W.player:GetAttribute("Ore_" .. oreName)) or 0))
+				local mat = tonumber(W.player:GetAttribute("Mat_" .. oreName))
+				local ore = tonumber(W.player:GetAttribute("Ore_" .. oreName))
+				return math.max(0, math.floor(mat or ore or 0))
 			end,
 		})
 		if reason then
@@ -34,26 +47,128 @@ local function createObbySmartDockUi(ctx: any): any
 		return true, ""
 	end
 
+	local function turnArrow(turn: string): string
+		local t = LanePath.NormalizeTurn(turn)
+		if t == "Left" then
+			return "←"
+		elseif t == "Right" then
+			return "→"
+		elseif t == "Up" then
+			return "↑"
+		elseif t == "Down" then
+			return "↓"
+		end
+		return "↑Fwd"
+	end
+
+	local function playLocalConstructBurst(at: CFrame, okColor: boolean)
+		local ring = Instance.new("Part")
+		ring.Name = "ConstructBurst"
+		ring.Shape = Enum.PartType.Cylinder
+		ring.Material = Enum.Material.Neon
+		ring.Color = if okColor then Color3.fromRGB(180, 220, 255) else Color3.fromRGB(255, 120, 100)
+		ring.Anchored = true
+		ring.CanCollide = false
+		ring.CanQuery = false
+		ring.CanTouch = false
+		ring.CastShadow = false
+		ring.Transparency = 0.15
+		ring.Size = Vector3.new(0.25, 1.2, 1.2)
+		ring.CFrame = at * CFrame.Angles(0, 0, math.rad(90))
+		ring.Parent = workspace
+		local tween = TweenService:Create(ring, TweenInfo.new(0.32, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Size = Vector3.new(0.15, 7.5, 7.5),
+			Transparency = 1,
+		})
+		tween:Play()
+		tween.Completed:Once(function()
+			if ring.Parent then
+				ring:Destroy()
+			end
+		end)
+		local spark = Instance.new("Part")
+		spark.Name = "ConstructSpark"
+		spark.Shape = Enum.PartType.Ball
+		spark.Material = Enum.Material.Metal
+		spark.Color = Color3.fromRGB(220, 230, 245)
+		spark.Anchored = true
+		spark.CanCollide = false
+		spark.CanQuery = false
+		spark.CanTouch = false
+		spark.CastShadow = false
+		spark.Size = Vector3.new(1.4, 1.4, 1.4)
+		spark.CFrame = at
+		spark.Transparency = 0.1
+		spark.Parent = workspace
+		local sparkTween = TweenService:Create(spark, TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+			Size = Vector3.new(0.2, 0.2, 0.2),
+			Transparency = 1,
+		})
+		sparkTween:Play()
+		sparkTween.Completed:Once(function()
+			if spark.Parent then
+				spark:Destroy()
+			end
+		end)
+	end
+
 	local function tryPlace(pieceType: string)
 		S.previewPieceType = pieceType
 		S.buildPreviewMode = true
 		W.btnPreview.Text = "Preview On"
 		W.btnPreview.BackgroundColor3 = Color3.fromRGB(60, 140, 95)
-		local canPlace, lockReason = canPreviewPlace(pieceType)
-		if not canPlace then
-			W.showToast(lockReason, Color3.fromRGB(255, 185, 95))
+
+		-- Immediate input acknowledgement (before any remote wait)
+		local now = os.clock()
+		if now - lastPlaceAckAt > 0.08 then
+			lastPlaceAckAt = now
+			fireJuice("PlaceTap")
+		end
+
+		if placePending then
+			W.showToast("Still forging that piece…", Color3.fromRGB(255, 200, 120))
 			S.updateGhostPreview()
 			return
 		end
+
+		local canPlace, lockReason = canPreviewPlace(pieceType)
+		if not canPlace then
+			fireJuice("PlaceFail")
+			W.showToast(lockReason, Color3.fromRGB(255, 185, 95))
+			if S.ghostPart then
+				playLocalConstructBurst(S.ghostPart.CFrame, false)
+			end
+			S.updateGhostPreview()
+			return
+		end
+
+		placePending = true
+		fireJuice("PlacePending")
+		W.showToast("Forging into the lane…", Color3.fromRGB(180, 210, 255))
+		local ghostCf = if S.ghostPart then S.ghostPart.CFrame else nil
+
 		local t0 = os.clock()
 		local ok, msg = W.placeFunc:InvokeServer(pieceType, S.selectedTurn)
 		local rttMs = math.max(0, math.floor((os.clock() - t0) * 1000))
+		placePending = false
 		if W.clientMetric then
 			pcall(function()
 				W.clientMetric:FireServer("PlacementRoundTripMs", rttMs)
 			end)
 		end
-		W.showToast(tostring(msg), if ok then Color3.fromRGB(130, 240, 165) else Color3.fromRGB(255, 120, 120))
+		if ok then
+			-- ObbyPlacement juice comes from authoritative PiecePlaced (FeedbackJuice)
+			if ghostCf then
+				playLocalConstructBurst(ghostCf, true)
+			end
+			W.showToast(tostring(msg), Color3.fromRGB(130, 240, 165))
+		else
+			fireJuice("PlaceFail")
+			if ghostCf then
+				playLocalConstructBurst(ghostCf, false)
+			end
+			W.showToast(tostring(msg), Color3.fromRGB(255, 120, 120))
+		end
 		S.updateGhostPreview()
 	end
 
@@ -131,54 +246,112 @@ local function createObbySmartDockUi(ctx: any): any
 			part.CanQuery = false
 			part.CanTouch = false
 			part.CastShadow = false
-			part.Material = Enum.Material.SmoothPlastic
-			part.Transparency = 0.55
+			part.Material = Enum.Material.ForceField
+			part.Transparency = 0.35
 			part.Parent = workspace
 			S.ghostPart = part
 
+			local box = Instance.new("SelectionBox")
+			box.Name = "GhostOutline"
+			box.Adornee = part
+			box.LineThickness = 0.05
+			box.SurfaceTransparency = 0.85
+			box.Parent = part
+
+			local arrow = Instance.new("WedgePart")
+			arrow.Name = "GhostFacingArrow"
+			arrow.Anchored = true
+			arrow.CanCollide = false
+			arrow.CanQuery = false
+			arrow.CanTouch = false
+			arrow.CastShadow = false
+			arrow.Material = Enum.Material.Neon
+			arrow.Size = Vector3.new(0.35, 0.9, 1.6)
+			arrow.Transparency = 0.15
+			arrow.Parent = part
+
 			local bb = Instance.new("BillboardGui")
 			bb.Name = "GhostReq"
-			bb.Size = UDim2.fromOffset(180, 40)
-			bb.StudsOffset = Vector3.new(0, spec.Size.Y * 0.5 + 2, 0)
+			bb.Size = UDim2.fromOffset(220, 52)
+			bb.StudsOffset = Vector3.new(0, spec.Size.Y * 0.5 + 2.4, 0)
 			bb.AlwaysOnTop = true
-			bb.MaxDistance = 55
+			bb.MaxDistance = 70
 			bb.Parent = part
 			S.ghostBillboard = bb
 
 			local lbl = Instance.new("TextLabel")
 			lbl.Size = UDim2.fromScale(1, 1)
-			lbl.BackgroundColor3 = Color3.fromRGB(16, 20, 28)
-			lbl.BackgroundTransparency = 0.25
+			lbl.BackgroundColor3 = Color3.fromRGB(12, 16, 24)
+			lbl.BackgroundTransparency = 0.18
 			lbl.Font = Enum.Font.GothamBold
 			lbl.TextSize = 12
+			lbl.TextWrapped = true
 			lbl.TextColor3 = Color3.fromRGB(255, 230, 230)
 			lbl.Parent = bb
 			local lc = Instance.new("UICorner")
 			lc.CornerRadius = UDim.new(0, 6)
 			lc.Parent = lbl
+			local stroke = Instance.new("UIStroke")
+			stroke.Thickness = 1.4
+			stroke.Color = Color3.fromRGB(90, 200, 255)
+			stroke.Parent = lbl
 			S.ghostReqLabel = lbl
 		end
 
 		local part = S.ghostPart :: BasePart
+		local worldCf = LanePath.PieceWorldCFrame(nextTip, nextFacing :: any, pieceType)
 		part.Size = spec.Size
-		part.CFrame = LanePath.PieceWorldCFrame(nextTip, nextFacing :: any, pieceType)
+		part.CFrame = worldCf
 		part.Color = color
-		part.Transparency = 0.55
+		part.Material = if ok then Enum.Material.ForceField else Enum.Material.Neon
+		part.Transparency = if ok then 0.38 else 0.28
+
+		local outline = part:FindFirstChild("GhostOutline") :: SelectionBox?
+		if outline then
+			outline.Color3 = color
+			outline.SurfaceColor3 = color
+			outline.Transparency = if ok then 0.15 else 0.05
+		end
+
+		local arrow = part:FindFirstChild("GhostFacingArrow") :: WedgePart?
+		if arrow then
+			local look = LanePath.FacingVector(nextFacing :: any)
+			arrow.Color = if ok then Color3.fromRGB(120, 255, 200) else Color3.fromRGB(255, 140, 120)
+			arrow.CFrame = CFrame.lookAt(worldCf.Position + look * (spec.Size.Z * 0.55 + 0.8) + Vector3.new(0, spec.Size.Y * 0.35, 0), worldCf.Position + look * 8)
+				* CFrame.Angles(0, math.rad(180), 0)
+		end
 
 		if S.ghostBillboard then
-			S.ghostBillboard.StudsOffset = Vector3.new(0, spec.Size.Y * 0.5 + 2, 0)
+			S.ghostBillboard.StudsOffset = Vector3.new(0, spec.Size.Y * 0.5 + 2.4, 0)
 		end
 		if S.ghostReqLabel then
 			local def = GameConfig.ObbyPieces[pieceType]
 			local label = if def and type(def.Label) == "string" then def.Label else pieceType
+			local costBit = ""
+			if def and type(def.Cost) == "table" and type(GameConfig.FormatCostShort) == "function" then
+				local short = GameConfig.FormatCostShort(def.Cost)
+				if short ~= "" then
+					costBit = " · " .. short
+				end
+			end
+			local facingBit = tostring(nextFacing)
+			local turnBit = ("%s %s"):format(turnArrow(turn), turn)
+			local stroke = S.ghostReqLabel:FindFirstChildOfClass("UIStroke")
 			if ok then
-				S.ghostReqLabel.Text = ("%s · %s · Ready"):format(label, turn)
+				local pendingBit = if placePending then " · FORGING…" else " · Ready"
+				S.ghostReqLabel.Text = ("%s%s\n%s · face %s%s"):format(label, costBit, turnBit, facingBit, pendingBit)
 				S.ghostReqLabel.TextColor3 = Color3.fromRGB(180, 255, 210)
-				S.ghostReqLabel.Visible = S.buildPreviewMode
+				S.ghostReqLabel.Visible = true
+				if stroke then
+					stroke.Color = Color3.fromRGB(90, 230, 160)
+				end
 			else
-				S.ghostReqLabel.Text = ("%s · %s · %s"):format(label, turn, missing)
+				S.ghostReqLabel.Text = ("%s%s\n%s · %s"):format(label, costBit, turnBit, missing)
 				S.ghostReqLabel.TextColor3 = Color3.fromRGB(255, 200, 200)
 				S.ghostReqLabel.Visible = true
+				if stroke then
+					stroke.Color = Color3.fromRGB(255, 120, 120)
+				end
 			end
 		end
 	end
