@@ -944,6 +944,18 @@ feedbackEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any,
 		end
 		setLastRunMeta(lastRunOwnerId, lastRunOwnerName, lastRunPb)
 		showToast(("Run Started on %s's Obby (%d pieces)!"):format(tostring(arg2 or "Your"), tonumber(arg1) or 0), Color3.fromRGB(110, 235, 145))
+	elseif kind == "PiecePlaced" then
+		local pieceType = tostring(arg1 or "")
+		local pieceDef = if type(GameConfig.ObbyPieces) == "table" then GameConfig.ObbyPieces[pieceType] else nil
+		local label = if type(pieceDef) == "table" and type(pieceDef.Label) == "string" then pieceDef.Label else pieceType
+		if pieceType == "HeavyPushGate" and player:GetAttribute("CourseVerified") ~= true then
+			showToast(
+				("%s placed — race your upgraded lane to verify!"):format(label),
+				Color3.fromRGB(120, 220, 255)
+			)
+		else
+			showToast(("%s placed"):format(label), Color3.fromRGB(140, 210, 255))
+		end
 	elseif kind == "CheckpointCleared" then
 		showToast(("Checkpoint %d / %d Cleared!"):format(tonumber(arg1) or 0, tonumber(arg2) or 0), Color3.fromRGB(135, 215, 255))
 	elseif kind == "CourseCompleted" then
@@ -960,7 +972,7 @@ feedbackEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any,
 		showEndOfRunCard(runTime, reward, totalTrophies, isRecord, ownerLabel, firstClearBonus)
 		if firstClearBonus > 0 then
 			showToast(
-				("FIRST CLEAR! +%d · +%d starter — mine west, then forge/train east to build bigger"):format(
+				("Arena cleared! +%d · +%d starter — mine Iron, forge Anvil Dumbbells, unlock Heavy Push"):format(
 					reward,
 					firstClearBonus
 				),

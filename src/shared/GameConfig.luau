@@ -1312,6 +1312,9 @@ GameConfig.FirstMoments = {
 	SpawnAtStartPadWhileFtue = true,
 	-- Phase 3: merchant / blueprints stay mid-game flex until FTUE Heavy Push finishes
 	MerchantMinFtueStep = 5,
+	-- Sprint 02B: FTUE coach continues past step 5 for place-gate → verify → compete tip
+	-- (client-only continuation; no second tutorial system / no analytics funnel changes)
+	ActivationCoachContinueAfterFtue = true,
 }
 
 -- Phase 3: first ability unlock also teaches the one earned placeable (not the full catalog)

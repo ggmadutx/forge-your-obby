@@ -776,15 +776,15 @@ local function createObbyHud(ctx: any): any
 		end
 		local courseLine = if ownerLabel and ownerLabel ~= "" then ("\nCourse: %s"):format(ownerLabel) else ""
 		if runCardFirstClear then
-			runCardTitle.Text = "FIRST CLEAR!"
+			runCardTitle.Text = "ARENA CLEARED!"
 			runCardTitle.TextColor3 = Color3.fromRGB(255, 235, 120)
-			runCardBody.Text = ("Time: %.2fs\nClear: +%d · Starter: +%d · Bag: %d\nWant a nastier lane?\nMine west → forge & train east!"):format(
+			runCardBody.Text = ("Time: %.2fs\nClear: +%d · Starter: +%d · Bag: %d\nNext: forge gear → unlock Heavy Push\n→ place an Iron Gate and make them wipe!"):format(
 				runTime,
 				reward,
 				starter,
 				totalTrophies
 			)
-			runCardClose.Text = "GO MINE"
+			runCardClose.Text = "UPGRADE LANE"
 			runCardClose.BackgroundColor3 = Color3.fromRGB(255, 155, 70)
 			runCardClose.TextColor3 = Color3.fromRGB(24, 18, 12)
 			runCardRetry.Text = "RUN AGAIN"

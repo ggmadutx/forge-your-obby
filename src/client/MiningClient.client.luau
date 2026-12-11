@@ -289,9 +289,38 @@ feedbackEvent.OnClientEvent:Connect(function(kind: string, arg1: any, arg2: any,
 		if part and combo >= 2 then
 			spawnWorldPrompt(part.Position, ("+CRIT x%d!"):format(combo), Color3.fromRGB(255, 210, 70))
 		end
-		notify(("Mined +%d %s"):format(tonumber(arg3) or 1, tostring(arg2)), Color3.fromRGB(125, 240, 165))
+		local oreType = tostring(arg2)
+		local yield = math.max(1, math.floor(tonumber(arg3) or 1))
+		local step = math.max(0, math.floor(tonumber(player:GetAttribute("FtueStep")) or 0))
+		notify(("Mined +%d %s"):format(yield, oreType), Color3.fromRGB(125, 240, 165))
 		if juiceBus then
 			juiceBus:Fire("Mine", combo)
+		end
+		-- After SyncAttributes, surface craft/place readiness without inventing new thresholds
+		if oreType == "Iron" and ((step >= 2 and step <= 3) or (step >= 5 and player:GetAttribute("Ability_HeavyPush") == true and player:GetAttribute("CourseVerified") ~= true)) then
+			task.defer(function()
+				local have = math.max(0, math.floor(tonumber(player:GetAttribute("Mat_Iron") or player:GetAttribute("Ore_Iron")) or 0))
+				if step >= 2 and step <= 3 then
+					local anvil = if type(GameConfig.GymEquipment) == "table" then GameConfig.GymEquipment.AnvilDumbbells else nil
+					local need = if type(anvil) == "table" and type(anvil.Cost) == "table" then math.floor(tonumber(anvil.Cost.Iron) or 8) else 8
+					if have >= need then
+						notify("Iron ready — forge Anvil Dumbbells at the gym", Color3.fromRGB(255, 210, 120))
+					else
+						notify(("Anvil needs Iron %d/%d"):format(math.min(have, need), need), Color3.fromRGB(200, 215, 230))
+					end
+				else
+					local gate = if type(GameConfig.ObbyPieces) == "table" then GameConfig.ObbyPieces.HeavyPushGate else nil
+					local cost = if type(gate) == "table" then gate.Cost else nil
+					if type(cost) == "table" and type(cost.Iron) == "number" then
+						local need = math.floor(tonumber(cost.Iron) or 6)
+						if have >= need then
+							notify("Materials ready — place Iron Gate on your lane", Color3.fromRGB(255, 210, 120))
+						else
+							notify(("Gate needs Iron %d/%d"):format(math.min(have, need), need), Color3.fromRGB(200, 215, 230))
+						end
+					end
+				end
+			end)
 		end
 	elseif kind == "TooWeak" then
 		local nodeId = tostring(arg1)

@@ -41,7 +41,14 @@ local function tryCraft(equipName: string)
 		return
 	end
 	local ok, msg = craftFunc:InvokeServer(equipName)
-	notify(tostring(msg), if ok then Color3.fromRGB(125, 240, 165) else Color3.fromRGB(255, 120, 120))
+	if ok and equipName == "AnvilDumbbells" then
+		local abilities = GameConfig.Abilities
+		local heavy = if type(abilities) == "table" then abilities.HeavyPush else nil
+		local req = if type(heavy) == "table" then math.floor(tonumber(heavy.Required) or 26) else 26
+		notify(("Forged! Hold Upper to unlock Heavy Push (need Upper %d)"):format(req), Color3.fromRGB(125, 240, 165))
+	else
+		notify(tostring(msg), if ok then Color3.fromRGB(125, 240, 165) else Color3.fromRGB(255, 120, 120))
+	end
 end
 
 local function tryTrain(equipName: string)
@@ -105,7 +112,7 @@ trainingFeedbackEvent.OnClientEvent:Connect(function(kindOrMessage: any, extra1:
 				local cost = GameConfig.FormatCostShort(if type(pieceDef) == "table" then pieceDef.Cost else nil)
 				local costBit = if cost ~= "" then (" · %s"):format(cost) else ""
 				notify(
-					("Earned placeable: %s%s — mine & place it on your lane!"):format(pieceLabel, costBit),
+					("NEW OBSTACLE: %s%s — open Build and place it to make racers wipe!"):format(pieceLabel, costBit),
 					Color3.fromRGB(255, 210, 120)
 				)
 			end

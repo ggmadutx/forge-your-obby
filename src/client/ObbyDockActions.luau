@@ -434,7 +434,11 @@ local function wireObbySmartDock(ctx: any, W: any): any
 			end
 		end
 		paintStarter(W.b1, "Z", "Stone", "StoneBlock", Color3.fromRGB(42, 48, 62))
-		paintStarter(W.b2, "X", "IronGate", "HeavyPushGate", Color3.fromRGB(42, 48, 62))
+		-- Sprint 02B: highlight Iron Gate when Heavy Push unlock makes it the next construction beat
+		local gateReadyColor = if W.player:GetAttribute("Ability_HeavyPush") == true
+			then Color3.fromRGB(55, 120, 170)
+			else Color3.fromRGB(42, 48, 62)
+		paintStarter(W.b2, "X", "IronGate", "HeavyPushGate", gateReadyColor)
 		paintStarter(W.b3, "C", "Ledge", "HighLedge", Color3.fromRGB(42, 48, 62))
 		paintStarter(W.b4, "V", "DashGap", "DashGap", Color3.fromRGB(42, 48, 62))
 		paintStarter(W.b5, "N", "Bounce", "BouncePad", Color3.fromRGB(58, 42, 74))
